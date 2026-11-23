@@ -81,8 +81,8 @@ $runRoot = Join-Path $outputRoot ('runs\' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $toolRoot,$runRoot -Force | Out-Null
 $driverProject = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj'
 $pigProject = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.GuineaPig\TabDock.GuineaPig.csproj'
-$driverBuild = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.ValidationDriver\bin\Release\net8.0-windows'
-$pigBuild = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.GuineaPig\bin\Release\net8.0-windows'
+$driverBuild = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.ValidationDriver\bin\Release\net10.0-windows'
+$pigBuild = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.GuineaPig\bin\Release\net10.0-windows'
 $driverBuilt = Join-Path $driverBuild 'TabDock.ValidationDriver.exe'
 $pigBuilt = Join-Path $pigBuild 'TabDock.GuineaPig.exe'
 if (-not $SkipBuildTooling) {

@@ -267,8 +267,8 @@ its own release eligibility. The Stage B gate enforces:
   issuer, validity window, code-signing EKU) and RFC3161 timestamper
   identity (subject, thumbprint);
 - the CURRENT release-policy schema contract: the manifest must record
-  `releasePolicySchemaVersion >= 3` (older candidates fail closed — they
-  are never evaluated under their own historical policy);
+  `releasePolicySchemaVersion >= 4` and a stable .NET 10.0 runtime in the
+  trusted Stage A build identity (older candidates fail closed);
 - the CURRENT trusted publisher policy (`SIGNING_EXPECTED_SUBJECT`): the
   Stage B gate requires CURRENT policy == manifest `signingCertificateSubject`
   == the certificate subject read from the actual downloaded bytes. Merely

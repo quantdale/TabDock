@@ -187,7 +187,9 @@ pwsh -File scripts\export-qualification-package.ps1 `
   -ValidationDriver <matching>\ValidationDriver.exe
 ```
 
-On the Windows 10/11 machine, the operator runs:
+On the Windows 10/11 machine, install the x64 .NET Desktop Runtime required by
+`TabDock.ValidationDriver.runtimeconfig.json` (currently .NET 10). The candidate
+itself is self-contained, but the driver and GuineaPig are not. Then run:
 
 ```powershell
 pwsh -File scripts\run-qualification-package.ps1 `

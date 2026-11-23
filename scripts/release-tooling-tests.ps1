@@ -204,12 +204,13 @@ function New-TestManifest {
         qualificationStatus    = $QualificationStatus
         productionReleaseEligibility = 'BLOCKED_EXTERNAL'
         releaseMode            = $ReleaseMode
-        releasePolicySchemaVersion = 3
+        releasePolicySchemaVersion = Get-ReleasePolicySchemaVersion
         workflowRunId          = $WorkflowRunId
         buildIdentity          = [ordered]@{
             semanticVersion      = if ($BuildIdentitySemantic) { $BuildIdentitySemantic } else { $Version }
             informationalVersion = if ($BuildIdentityInfo) { $BuildIdentityInfo } else { $Version + '+abcdef1' }
             selfReportedSha256   = 'unavailable'
+            runtimeDescription   = '.NET 10.0.15'
         }
     }
 }
@@ -2425,7 +2426,7 @@ try {
     New-TestCase 'stale-policy-schema-fails-production' {
         $art = New-SyntheticArtifactDir $testRoot 'tb-stale-schema' -SourceSha $goodSha -Version $goodVersion
         Set-SyntheticSignedManifest $art.ManifestPath $art.ArtifactSha256
-        Update-TestManifest $art.ManifestPath @{ releasePolicySchemaVersion = 2 }
+        Update-TestManifest $art.ManifestPath @{ releasePolicySchemaVersion = 3 }
         $evidencePath = Join-Path $art.Dir 'release-external-evidence.json'
         Save-TestEvidence $evidencePath (New-TestEvidence -SourceSha $goodSha -ArtifactSha $art.ArtifactSha256)
         $gate = Test-PublicationEligibility -ArtifactDir $art.Dir -ExpectedSourceSha $goodSha -ExpectedVersion $goodVersion -EvidencePath $evidencePath -RequireSigning -ExpectedCandidateRunId $goodRunId -ExpectedCandidateArtifactName $goodArtifactName -ExpectedPublisherSubject $goodPublisherSubject
@@ -2433,12 +2434,54 @@ try {
         Assert-True (($gate.Failures -join ';') -match 'minimum accepted production policy schema') 'failure must cite the minimum schema requirement'
     }
 
+    New-TestCase 'sdk-setup-follows-checked-out-revision' {
+        foreach ($name in @('build.yml', 'qualify-candidate.yml', 'prepare-release-candidate.yml')) {
+            $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../.github/workflows/$name") -Raw
+            $steps = [regex]::Matches($workflow, '(?m)^      - uses: actions/setup-dotnet@[^\r\n]+\r?\n        with:\r?\n          [^\r\n]+')
+            Assert-True ($steps.Count -gt 0) "$name must install a .NET SDK"
+            foreach ($step in $steps) {
+                Assert-True ($step.Value -match 'global-json-file: global\.json$') "$name must install the checked-out SDK"
+            }
+        }
+    }
+
+    New-TestCase 'historical-comparison-selects-each-projects-framework-output' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'qa-split.ps1'), [ref]$null, [ref]$null)
+        $functionAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-BuiltArtifact' }, $true)
+        . ([scriptblock]::Create($functionAst.Extent.Text))
+        foreach ($framework in @('net8.0-windows', 'net10.0-windows')) {
+            $fixture = Join-Path $testRoot "sdk-checkout-$framework"
+            $expectedDir = Join-Path $fixture "bin/Release/$framework/win-x64"
+            New-Item -ItemType Directory -Path $expectedDir -Force | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $fixture 'bin/Release/net99.0-windows/win-x64') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $fixture 'TabDock.csproj') "<Project><PropertyGroup><TargetFramework>$framework</TargetFramework></PropertyGroup></Project>"
+            $expectedExe = Join-Path $expectedDir 'TabDock.exe'
+            Set-Content -LiteralPath $expectedExe 'declared framework'
+            Set-Content -LiteralPath (Join-Path $fixture 'bin/Release/net99.0-windows/win-x64/TabDock.exe') 'stale output'
+            Assert-True ((Resolve-BuiltArtifact $fixture 'TabDock.csproj' 'TabDock.exe') -eq $expectedExe) "comparison must select the declared $framework output"
+        }
+    }
+
+    New-TestCase 'runtime-proof-required-under-current-production-policy' {
+        foreach ($runtime in @('', '.NET 8.0.34', '.NET 10.0.16-preview.1')) {
+            $art = New-SyntheticArtifactDir $testRoot ('tb-runtime-' + [guid]::NewGuid().ToString('N')) -SourceSha $goodSha -Version $goodVersion
+            $manifest = Get-Content -LiteralPath $art.ManifestPath -Raw | ConvertFrom-Json -AsHashtable
+            $manifest.buildIdentity.runtimeDescription = $runtime
+            Update-TestManifest $art.ManifestPath @{ buildIdentity = $manifest.buildIdentity }
+            $evidencePath = Join-Path $art.Dir 'release-external-evidence.json'
+            Save-TestEvidence $evidencePath (New-TestEvidence -SourceSha $goodSha -ArtifactSha $art.ArtifactSha256)
+            $gate = Test-PublicationEligibility -ArtifactDir $art.Dir -ExpectedSourceSha $goodSha -ExpectedVersion $goodVersion -EvidencePath $evidencePath -ExpectedCandidateRunId $goodRunId -ExpectedCandidateArtifactName $goodArtifactName -ExpectedPublisherSubject $goodPublisherSubject
+            Assert-True (-not $gate.Eligible) "invalid runtime '$runtime' must block publication"
+            Assert-True (($gate.Failures -join ';') -match 'runtimeDescription') 'failure must cite the runtime proof'
+        }
+    }
+
     New-TestCase 'current-policy-schema-accepted' {
-        Assert-True ((Get-ReleasePolicySchemaVersion) -eq 3) 'the CURRENT policy schema must be 3'
-        Assert-True ((Get-MinimumAcceptedProductionPolicySchema) -eq 3) 'the minimum accepted production policy schema must be 3'
+        Assert-True ((Get-ReleasePolicySchemaVersion) -eq 4) 'the CURRENT policy schema must be 4'
+        Assert-True ((Get-MinimumAcceptedProductionPolicySchema) -eq 4) 'the minimum accepted production policy schema must be 4'
         $art = New-SyntheticArtifactDir $testRoot 'tb-current-schema' -SourceSha $goodSha -Version $goodVersion
         $onDisk = Get-Content -LiteralPath $art.ManifestPath -Raw | ConvertFrom-Json
-        Assert-True ([int]$onDisk.releasePolicySchemaVersion -eq 3) 'synthetic manifests must record the current schema'
+        Assert-True ([int]$onDisk.releasePolicySchemaVersion -eq 4) 'synthetic manifests must record the current schema'
         $evidencePath = Join-Path $art.Dir 'release-external-evidence.json'
         Save-TestEvidence $evidencePath (New-TestEvidence -SourceSha $goodSha -ArtifactSha $art.ArtifactSha256)
         $gate = Test-PublicationEligibility -ArtifactDir $art.Dir -ExpectedSourceSha $goodSha -ExpectedVersion $goodVersion -EvidencePath $evidencePath -ExpectedCandidateRunId $goodRunId -ExpectedCandidateArtifactName $goodArtifactName -ExpectedPublisherSubject $goodPublisherSubject

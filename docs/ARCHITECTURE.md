@@ -1,13 +1,12 @@
 # TabDock — Architecture Map
 
-A compact system map for agents and developers working on TabDock: a C#/.NET 8 WPF utility
+A compact system map for agents and developers working on TabDock: a C#/.NET 10 WPF utility
 that merges independent top-level windows into a tabbed container under the **Shepherd**
 model — guests are positioned, z-ordered, shown and hidden over the container's content
-area, but *never reparented or restyled* (`Services/WindowShepherdService.cs`). The
-only added package is the stable Microsoft-maintained
-`System.Threading.AccessControl` ACL surface used by the product mutation
-lease; no unrelated third-party NuGet dependencies are used, and all native
-interop goes through `NativeMethods.cs`. Every
+area, but *never reparented or restyled* (`Services/WindowShepherdService.cs`).
+The product mutation lease uses the runtime's `System.Threading.AccessControl`
+ACL surface. The product has no direct third-party NuGet dependencies, and all
+native interop goes through `NativeMethods.cs`. Every
 claim below was verified against current source; citations are symbol-level
 (file plus class/method where useful) rather than brittle line numbers.
 

@@ -33,7 +33,7 @@
 
 .PARAMETER Published
     Measure the self-contained publish output
-    (bin\<Configuration>\net8.0-windows\win-x64\publish\TabDock.exe) instead of
+    (bin\<Configuration>\net10.0-windows\win-x64\publish\TabDock.exe) instead of
     the development build.
 
 .PARAMETER Runs
@@ -85,7 +85,7 @@ $logPath = Join-Path $productRoot 'logs\TabDock.log'
 $startupCompleteMarker = 'TabDock startup complete.'
 
 if ([string]::IsNullOrWhiteSpace($Exe)) {
-    $base = Join-Path $repoRoot "bin\$Configuration\net8.0-windows\win-x64"
+    $base = Join-Path $repoRoot "bin\$Configuration\net10.0-windows\win-x64"
     $Exe = if ($Published) { Join-Path $base 'publish\TabDock.exe' } else { Join-Path $base 'TabDock.exe' }
 }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path

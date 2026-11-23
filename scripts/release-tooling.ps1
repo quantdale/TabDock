@@ -1061,7 +1061,7 @@ function Get-ReleasePolicySchemaVersion {
         production manifest (release-manifest.json releasePolicySchemaVersion)
         so the schema contract is part of the candidate's provenance.
     #>
-    return 3
+    return 4
 }
 
 function Get-MinimumAcceptedProductionPolicySchema {
@@ -1080,10 +1080,11 @@ function Get-MinimumAcceptedProductionPolicySchema {
           2 = provider-allowlist era (approved-provider + CLOUD_HSM key
               protection policy, but no schema contract, no mandatory
               publisher identity, no timestamper identity)
-          3 = current: schema contract + mandatory publisher identity +
+          3 = schema contract + mandatory publisher identity +
               timestamper identity + trusted-policy isolation
+          4 = current: .NET 10 runtime observed and bound in buildIdentity
     #>
-    return 3
+    return 4
 }
 
 function Test-ReleasePolicySchema {
@@ -1096,13 +1097,13 @@ function Test-ReleasePolicySchema {
     #>
     param([Parameter(Mandatory = $true)]$Manifest)
     $raw = [string]$Manifest.releasePolicySchemaVersion
-    if ($raw -notmatch '^\d+$') {
+    $schema = 0
+    if ($raw -notmatch '^[0-9]+$' -or -not [int]::TryParse($raw, [ref]$schema)) {
         return [pscustomobject]@{
             Valid   = $false
             Failure = "manifest releasePolicySchemaVersion is absent or malformed ('$raw'); a candidate produced before the current release-policy schema contract is never evaluated under the CURRENT policy"
         }
     }
-    $schema = [int]$raw
     $minimum = Get-MinimumAcceptedProductionPolicySchema
     if ($schema -lt $minimum) {
         return [pscustomobject]@{
@@ -1111,6 +1112,11 @@ function Test-ReleasePolicySchema {
         }
     }
     return [pscustomobject]@{ Valid = $true; Failure = '' }
+}
+
+function Test-ProductionRuntimeDescription {
+    param([string]$Description)
+    return $Description -cmatch '\A\.NET 10\.0\.[0-9]+\z'
 }
 
 function Get-PublisherIdentityPolicy {
@@ -1257,6 +1263,11 @@ function Test-PublicationEligibility {
         }
         elseif ($biSemantic -ne [string]$manifest.semanticVersion) {
             $failures.Add("manifest buildIdentity.semanticVersion $biSemantic != manifest semanticVersion $($manifest.semanticVersion)")
+        }
+        $runtimeDescription = $buildIdentity.PSObject.Properties['runtimeDescription']
+        if ($null -eq $runtimeDescription -or $runtimeDescription.Value -isnot [string] -or
+            -not (Test-ProductionRuntimeDescription $runtimeDescription.Value)) {
+            $failures.Add('manifest buildIdentity.runtimeDescription must record a stable .NET 10.0 runtime observed by Stage A')
         }
         $biInfo = [string]$buildIdentity.informationalVersion
         if ([string]::IsNullOrWhiteSpace($biInfo)) {

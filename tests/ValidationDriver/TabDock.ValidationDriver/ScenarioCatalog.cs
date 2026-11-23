@@ -473,7 +473,7 @@ internal static partial class Scenarios
         SelectedRid = rid;
         TabDockExe = ResolveArtifact(
             tabDockPath,
-            Path.Combine("bin", configuration, "net8.0-windows"),
+            Path.Combine("bin", configuration, "net10.0-windows"),
             "TabDock.exe",
             rid);
         bool shouldResolveDefaultPig = string.IsNullOrWhiteSpace(guineaPigPath)
@@ -498,7 +498,7 @@ internal static partial class Scenarios
             {
                 PigExe = ResolveArtifact(
                     guineaPigPath,
-                    Path.Combine("tests", "ValidationDriver", "TabDock.GuineaPig", "bin", configuration, "net8.0-windows"),
+                    Path.Combine("tests", "ValidationDriver", "TabDock.GuineaPig", "bin", configuration, "net10.0-windows"),
                     "TabDock.GuineaPig.exe",
                     rid);
             }

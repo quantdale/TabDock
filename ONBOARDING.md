@@ -21,12 +21,12 @@ Credentials, API keys, signing material, account logins, licensed assets, and ot
 
 **Required machine tools**
 - Git
-- .NET 8 SDK, feature band 8.0.4xx or later within .NET 8 (`global.json`)
+- .NET 10 SDK meeting the minimum version in `global.json`
 - PowerShell 7+ (`pwsh`; CI and the canonical validation scripts run under pwsh)
 - Node.js/npm for pinned OpenSpec tooling
 
 **Task-dependent / optional tools**
-- Visual Studio 2022 with Windows desktop/.NET tooling, or another C#/XAML editor
+- An up-to-date Visual Studio 2026 with Windows desktop/.NET tooling, or another C#/XAML editor
 - Repowise CLI for the committed repository-intelligence MCP
 - Windows UI Automation/browser installs for qualification lanes
 - approved signing provider credentials only for production release Stage A

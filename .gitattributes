@@ -1,6 +1,6 @@
 ##
 # TabDock .gitattributes
-# Repository: TabDock (.NET 8 / WPF / C# 12, Windows desktop utility)
+# Repository: TabDock (.NET 10 / WPF / C# 12, Windows desktop utility)
 #
 # Line-ending policy. The working tree intentionally mixes CRLF sources
 # (C#/XAML/MSBuild files expected by Visual Studio and the WPF toolchain)

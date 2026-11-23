@@ -4,17 +4,11 @@
 
 .DESCRIPTION
     Verifies that the machine can build and publish TabDock from a fresh
-    clone. The most common failure is a missing .NET 8 SDK: TabDock pins the
-    .NET 8 SDK family in global.json, so a machine that only has the .NET 9
-    SDK installed will report "A compatible .NET SDK was not found" even
-    though the .NET 9 SDK is present and working. This script detects that
-    class of problem and prints actionable remediation.
+    clone, using the SDK policy declared in global.json.
 
     Checks performed:
       * dotnet is resolvable on PATH.
-      * A .NET 8.x SDK that satisfies global.json is installed.
-      * Inside the repository, `dotnet --version` actually resolves to a
-        compatible 8.0.x SDK (the real resolver semantics, not an assumption).
+      * Inside the repository, `dotnet --version` resolves a compatible SDK.
       * Node/npm are available when CI-style OpenSpec validation is wanted
         (reported, non-fatal).
 
@@ -77,13 +71,6 @@ Write-Host "  rollForward          : $rollForward"
 Write-Header 'Installed SDKs'
 $list = & dotnet --list-sdks 2>&1
 foreach ($line in $list) { Write-Host "  $line" }
-$installed8 = @($list | Where-Object { $_ -match '^(\d+\.\d+\.\d+)\s+\[' } | ForEach-Object {
-        if ($_ -match '^(?<v>\d+\.\d+\.\d+)') { $Matches['v'] }
-    } | Where-Object { $_.StartsWith('8.') })
-
-if ($installed8.Count -eq 0) {
-    Add-Problem "No .NET 8 SDK is installed. global.json requires $requiredVersion ($rollForward)."
-}
 
 # --- actual resolution inside the repo -------------------------------------
 Write-Header 'Resolved SDK inside repository'
@@ -100,9 +87,6 @@ if ($resolveExit -ne 0) {
 }
 else {
     Write-Host "  dotnet --version => $resolved"
-    if (-not $resolved.StartsWith('8.')) {
-        Add-Problem "Resolved SDK '$resolved' is not a .NET 8 SDK. global.json requires an 8.x SDK; .NET 9 alone is insufficient."
-    }
 }
 
 # --- optional CI tooling ----------------------------------------------------
@@ -123,7 +107,7 @@ if ($problems.Count -eq 0) {
     Write-Host '  Build    : dotnet build TabDock.sln -c Release --nologo' -ForegroundColor Gray
     Write-Host '  Validate : .\scripts\validate.ps1 -Configuration Release -Ci -Publish' -ForegroundColor Gray
     Write-Host '  Publish  : dotnet publish TabDock.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:IncludeNativeLibrariesForSelfExtract=true' -ForegroundColor Gray
-    Write-Host '  Output   : bin\Release\net8.0-windows\win-x64\publish\TabDock.exe' -ForegroundColor Gray
+    Write-Host '  Output   : bin\Release\net10.0-windows\win-x64\publish\TabDock.exe' -ForegroundColor Gray
     exit 0
 }
 
@@ -132,8 +116,7 @@ foreach ($p in $problems) { Write-Host "  - $p" -ForegroundColor Red }
 
 Write-Host ''
 Write-Host 'Remediation:' -ForegroundColor White
-Write-Host '  Install a current .NET 8 SDK side-by-side with any newer SDK' -ForegroundColor Gray
-Write-Host '  (do NOT uninstall newer SDKs and do NOT retarget TabDock to .NET 9):' -ForegroundColor Gray
-Write-Host '    winget install Microsoft.DotNet.SDK.8' -ForegroundColor Gray
+Write-Host "  Install an SDK compatible with global.json ($requiredVersion), alongside any other SDKs:" -ForegroundColor Gray
+Write-Host '    winget install Microsoft.DotNet.SDK.10' -ForegroundColor Gray
 Write-Host '  Then re-open the shell and re-run this script.' -ForegroundColor Gray
 exit 1

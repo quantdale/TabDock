@@ -481,8 +481,7 @@ internal static class Program
         string childArtifactBase,
         string parentRunId)
     {
-        // A managed DLL must never be executed directly: CreateProcess starts a
-        // host that fails CLR assembly binding ("System.Runtime, Version=8.0.0.0").
+        // A managed DLL needs a CLR host; don't use it as a native executable.
         // Prefer the apphost beside the assembly; fall back to a real dotnet host.
         string assemblyLocation = Assembly.GetExecutingAssembly().Location;
         string? apphost = string.IsNullOrEmpty(assemblyLocation)

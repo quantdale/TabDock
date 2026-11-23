@@ -338,16 +338,21 @@ SHALL NOT dictate the semantic version contract.
   the manifest never claims a version the project does not declare
 
 ### Requirement: Reproducibility policy is explicit
-The .NET SDK SHALL be pinned via `global.json` within the .NET 8 feature band
-with roll-forward that never leaves .NET 8. NuGet restore SHALL remain
-ordinary (no strict lock mode) with a mandatory CI vulnerability audit, and
-OpenSpec tooling SHALL remain pinned through its lockfile.
+The current build SHALL target .NET 10 LTS and ship a self-contained win-x64
+artifact. `global.json` SHALL declare the minimum compatible SDK and allow
+roll-forward only within .NET 10.0. Hosted build and qualification SHALL
+install the SDK declared by the checked-out revision. NuGet restore SHALL
+remain ordinary (no strict lock mode) with a mandatory CI vulnerability audit,
+and OpenSpec tooling SHALL remain pinned through its lockfile.
 
 #### Scenario: A newer major SDK is not silently selected
-- **WHEN** only a .NET 9+ SDK is installed alongside the pinned .NET 8 band
-- **THEN** `global.json` keeps the build on a .NET 8 SDK (or the build fails
-  with a clear SDK-resolution error) rather than silently compiling with an
-  unqualified SDK
+- **WHEN** a newer major SDK is installed
+- **THEN** `global.json` keeps the current build on a compatible .NET 10 SDK
+  or fails with an SDK-resolution error if no compatible SDK is installed
+
+#### Scenario: Historical qualification honors the checked-out toolchain
+- **WHEN** a historical comparison or qualification builds a revision that declares .NET 8
+- **THEN** it uses that checkout's SDK configuration and looks for its own declared build outputs rather than the current revision's .NET 10 paths
 
 ### Requirement: Production publication is a two-stage, no-rebuild chain
 Production publication SHALL be split into two distinct stages that share no
@@ -551,7 +556,7 @@ candidate helper).
 Stage A production manifests SHALL record `releasePolicySchemaVersion` (the
 CURRENT trusted policy schema under which the candidate was produced). The
 CURRENT Stage B policy SHALL require a manifest schema at least the current
-minimum (`Get-MinimumAcceptedProductionPolicySchema`, currently 3) and SHALL
+minimum (`Get-MinimumAcceptedProductionPolicySchema`, currently 4) and SHALL
 reject candidates with an absent or stale schema (fail closed). An old
 candidate SHALL NOT become valid merely because its old policy would have
 accepted itself. Current production policy SHALL additionally require all
@@ -559,12 +564,19 @@ mandatory production fields: `signingProvider`, `signingKeyProtection`,
 `timestampStatus`, `signingCertificateSubject`, `signingCertificateThumbprint`,
 `signingCertificateIssuer`, `signingCertificateValidFrom`,
 `signingCertificateValidTo`, `signingCertificateEku`, `releaseMode ==
-PRODUCTION`, `finalSignedSha256`, and `workflowRunId`.
+PRODUCTION`, `finalSignedSha256`, and `workflowRunId`. Stage A SHALL record the
+stable .NET 10.0 runtime observed from the exact unsigned candidate in
+`buildIdentity.runtimeDescription`; Stage B SHALL validate the retained field
+without executing that candidate.
 
 #### Scenario: Missing or stale schema is rejected
 - **WHEN** a manifest has no `releasePolicySchemaVersion` or a schema below
   the current minimum
 - **THEN** the publication gate rejects the candidate
+
+#### Scenario: An unsupported runtime is not published
+- **WHEN** the Stage A record lacks runtime proof or claims .NET 8 or a preview runtime
+- **THEN** Stage B refuses publication even if the source and artifact hashes agree
 
 ### Requirement: Stage A production preparation uses the trusted dispatch contract
 Production candidate preparation SHALL be dispatched from `main` with the

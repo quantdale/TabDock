@@ -2,7 +2,8 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <LangVersion>12.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <UseWPF>true</UseWPF>
@@ -42,13 +43,6 @@
     <AssemblyMetadata Include="RuntimeIdentifier" Value="$(RuntimeIdentifier)" />
     <AssemblyMetadata Include="SelfContained" Value="$(SelfContained)" />
     <AssemblyMetadata Include="SourceRevisionId" Value="$(SourceRevisionId)" Condition="'$(SourceRevisionId)' != ''" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- Stable .NET 8 ACL support for the secured Global product-mutation
-         mutex. This package is Microsoft-maintained and has no net8.0
-         transitive dependencies. -->
-    <PackageReference Include="System.Threading.AccessControl" Version="10.0.11" />
   </ItemGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

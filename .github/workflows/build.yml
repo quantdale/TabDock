@@ -29,10 +29,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # Current setup action: Node 24 action runtime; SDK remains .NET 8.
+      # Install the SDK declared by this checkout's global.json.
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.1.0
         with:
-          dotnet-version: 8.0.x
+          global-json-file: global.json
 
       # OpenSpec 1.8.0 declares Node >=20.19.0; Node 24 is compatible and
       # avoids the deprecated Node 20 runtime on the hosted runner. This is
@@ -99,7 +99,11 @@ jobs:
         run: |
           $root = Join-Path $env:RUNNER_TEMP ("tabdock-qualification-" + $env:GITHUB_SHA_VALUE)
           New-Item -ItemType Directory -Path $root -Force | Out-Null
-          $env:TABDOCK_VALIDATION_DRIVER_PATH = Join-Path $env:GITHUB_WORKSPACE 'tests\ValidationDriver\TabDock.ValidationDriver\bin\Release\net8.0-windows\TabDock.ValidationDriver.exe'
+          $driverRoot = 'tests/ValidationDriver/TabDock.ValidationDriver'
+          $driverBin = "$driverRoot/bin/Release/net10.0-windows"
+          $driverExe = "$driverBin/TabDock.ValidationDriver.exe"
+          $workspace = $env:GITHUB_WORKSPACE
+          $env:TABDOCK_VALIDATION_DRIVER_PATH = Join-Path $workspace $driverExe
           $env:TABDOCK_VALIDATION_ARTIFACT_ROOT = $root
           $env:TABDOCK_VALIDATION_RUN_KIND = 'deterministic'
           dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj -c Release --no-restore --no-build -- --selftest all --configuration Release --rid none
@@ -136,11 +140,13 @@ jobs:
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.1.0
         with:
-          dotnet-version: 8.0.x
+          global-json-file: global.json
 
       - name: Build Release for native ABI evidence
         run: dotnet build TabDock.sln -c Release --nologo
 
       - name: Run native ABI self-test (real user32 placement contract)
         shell: pwsh
-        run: .\bin\Release\net8.0-windows\win-x64\TabDock.exe --selftest-native-abi
+        run: |
+          $exe = '.\bin\Release\net10.0-windows\win-x64\TabDock.exe'
+          & $exe --selftest-native-abi

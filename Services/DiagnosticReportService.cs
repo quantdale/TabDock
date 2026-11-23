@@ -75,6 +75,7 @@ public static class DiagnosticReportService
         builder.AppendLine($"commit: {identity.CommitHash}");
         builder.AppendLine($"configuration: {identity.BuildConfiguration}");
         builder.AppendLine($"runtime: {identity.RuntimeIdentifier}");
+        builder.AppendLine($"runtimeDescription: {identity.RuntimeDescription}");
         builder.AppendLine($"buildTimestampUtc: {identity.BuildTimestampUtc}");
         builder.AppendLine($"informationalVersion: {identity.InformationalVersion}");
         builder.AppendLine($"executable: {identity.ExecutablePath}");

@@ -9,10 +9,10 @@ non-elevated terminal and do not start the main UI or WinEvent hooks:
 
 ```powershell
 dotnet build TabDock.csproj -c Release
-& .\bin\Release\net8.0-windows\win-x64\TabDock.exe --version
-& .\bin\Release\net8.0-windows\win-x64\TabDock.exe --doctor
-& .\bin\Release\net8.0-windows\win-x64\TabDock.exe --pending-recovery
-& .\bin\Release\net8.0-windows\win-x64\TabDock.exe --selftest-native-abi
+& .\bin\Release\net10.0-windows\win-x64\TabDock.exe --version
+& .\bin\Release\net10.0-windows\win-x64\TabDock.exe --doctor
+& .\bin\Release\net10.0-windows\win-x64\TabDock.exe --pending-recovery
+& .\bin\Release\net10.0-windows\win-x64\TabDock.exe --selftest-native-abi
 ```
 
 `--doctor` must exit 0 when state is absent, malformed, or an optional native

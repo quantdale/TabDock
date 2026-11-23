@@ -2,22 +2,19 @@
 
 A universal window tab-grouping tool for Windows. Merge multiple independent application windows (browser, terminal, editor, etc.) into a single container window with a browser-style tab strip.
 
-Built with C# / .NET 8 / WPF, using only P/Invoke for native interop.
+Built with C# / .NET 10 LTS / WPF, using only P/Invoke for native interop.
 
 For development, start with [onboarding](ONBOARDING.md) and the
 [documentation map](docs/README.md).
 
 ## Requirements
 
-- Windows 10 (recent builds) or Windows 11
-- **.NET 8 SDK** — `global.json` pins the project to the .NET 8 SDK family
-  (`version: 8.0.400`, `rollForward: latestFeature`). A machine with only the
-  .NET 9 SDK installed will fail with *"A compatible .NET SDK was not found"*,
-  because `rollForward` stays within .NET 8 and does **not** roll forward to 9.
-  Install a current .NET 8 SDK *side-by-side* with any newer SDK; do not
-  uninstall newer SDKs and do not retarget the app to .NET 9.
-- A .NET 8 *runtime* is not required for self-contained publish builds.
-- Visual Studio 2022 or `dotnet` CLI.
+- Windows 11 or a Windows 10 edition still [supported by .NET 10](https://learn.microsoft.com/dotnet/core/install/windows#supported-versions), x64.
+- **.NET 10 SDK** for development. `global.json` sets the minimum SDK and
+  accepts later .NET 10.0 feature bands, not .NET 11. Install it alongside any
+  other SDKs.
+- No separate .NET runtime is required to run the self-contained executable.
+- Use the `dotnet` CLI or an up-to-date Visual Studio 2026 with desktop tooling.
 - PowerShell 7 (`pwsh`) for the canonical `scripts/validate.ps1` qualification
   (CI uses `pwsh`; the script also runs under Windows PowerShell 5.1).
 
@@ -30,11 +27,11 @@ incompatible .NET SDK and prints the exact remediation:
 .\scripts\dev-doctor.ps1
 ```
 
-Install the .NET 8 SDK if the preflight reports it missing (keep any newer
+Install the .NET 10 SDK if the preflight reports it missing (keep any newer
 SDK installed):
 
 ```powershell
-winget install Microsoft.DotNet.SDK.8
+winget install Microsoft.DotNet.SDK.10
 ```
 
 ## Build and run
@@ -45,9 +42,7 @@ winget install Microsoft.DotNet.SDK.8
 dotnet build TabDock.sln
 ```
 
-`global.json` pins the .NET 8 SDK feature band (roll-forward stays within
-.NET 8); any installed .NET 8 SDK with feature band 8.0.4xx or later satisfies
-it. NuGet restore is ordinary — strict NuGet lock mode is deliberately
+NuGet restore is ordinary — strict NuGet lock mode is deliberately
 avoided because SDK-generated `Microsoft.NET.ILLink.Tasks` differences make
 lock results unstable across supported SDKs — and CI enforces a mandatory
 vulnerability audit (`NuGetAuditMode=all`, warnings as errors).
@@ -55,7 +50,7 @@ vulnerability audit (`NuGetAuditMode=all`, warnings as errors).
 Run the app:
 
 ```powershell
-.\bin\Debug\net8.0-windows\win-x64\TabDock.exe
+.\bin\Debug\net10.0-windows\win-x64\TabDock.exe
 ```
 
 ### Publish a single-file executable
@@ -67,7 +62,7 @@ dotnet publish TabDock.csproj -c Release -r win-x64 --self-contained true -p:Pub
 The resulting single executable is at:
 
 ```
-.\bin\Release\net8.0-windows\win-x64\publish\TabDock.exe
+.\bin\Release\net10.0-windows\win-x64\publish\TabDock.exe
 ```
 
 ### Full qualification
@@ -492,8 +487,10 @@ commit signatures are unrelated to Authenticode and are never conflated.
 
 ### Reproducibility
 
-`global.json` pins the .NET 8 SDK feature band; NuGet restore is ordinary
-with a mandatory CI vulnerability audit (strict lock mode deliberately
+`global.json` sets the minimum .NET 10 SDK for local and hosted builds.
+Refresh that version with Microsoft servicing releases: updating a machine's
+installed runtime does not patch previously published self-contained binaries.
+NuGet restore is ordinary with a mandatory CI vulnerability audit (strict lock mode deliberately
 avoided); OpenSpec tooling is pinned through `tools/openspec/package-lock.json`
 and installed with `npm ci --ignore-scripts`.
 

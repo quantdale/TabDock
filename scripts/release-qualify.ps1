@@ -165,7 +165,10 @@ $manifest = [ordered]@{
     finalSignedSha256   = $null
     targetRuntimeIdentifier = 'win-x64'
     configuration       = 'Release'
-    buildIdentity       = [ordered]@{ semanticVersion = 'unavailable'; informationalVersion = 'unavailable'; selfReportedSha256 = 'unavailable' }
+    buildIdentity       = [ordered]@{
+        semanticVersion = 'unavailable'; informationalVersion = 'unavailable'; selfReportedSha256 = 'unavailable'
+        runtimeDescription = 'unavailable'
+    }
     signingStatus       = 'NOT_CONFIGURED'
     signatureVerification = 'NOT_PERFORMED'
     signingProvider     = 'not-configured'
@@ -311,6 +314,11 @@ try {
     $manifest.buildIdentity.semanticVersion = $binarySemanticVersion
     $manifest.buildIdentity.informationalVersion = $infoVersion
     $manifest.buildIdentity.selfReportedSha256 = $selfSha
+    $framework = [regex]::Match($versionRun.Stdout, '(?m)^runtimeDescription:[ \t]*([^\r\n]+)\r?$').Groups[1].Value
+    $manifest.buildIdentity.runtimeDescription = $framework
+    if (-not (Test-ProductionRuntimeDescription $framework)) {
+        throw "Published executable runtimeDescription '$framework' is not a stable .NET 10.0 runtime"
+    }
     if ($commitLine -ne $actualSha) {
         throw "Published executable reports commit $commitLine but the candidate SHA is $actualSha"
     }

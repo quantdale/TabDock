@@ -498,8 +498,8 @@ jobs:
           $lines.Add("- Executable SHA-256: $sha")
           $lines.Add("- Authenticode signing: $($manifest.signingStatus) (verification: $($manifest.signatureVerification), RFC3161 timestamp: $($manifest.timestampStatus))")
           $lines.Add("- Signing provider: $($manifest.signingProvider) (key protection $($manifest.signingKeyProtection); signing certificate $($manifest.signingCertificateSubject))")
-          $lines.Add('- Runtime: .NET 8 self-contained, win-x64 single file (no install required)')
-          $lines.Add('- Supported OS: Windows 10 (recent builds) and Windows 11, 64-bit')
+          $runtime = $manifest.buildIdentity.runtimeDescription
+          $lines.Add("- Runtime: $runtime, self-contained win-x64")
           $lines.Add("- Published from the immutable Stage A candidate artifact (run $($manifest.workflowRunId)); no rebuild, no re-sign")
           $lines.Add('')
           $lines.Add('## Qualification')

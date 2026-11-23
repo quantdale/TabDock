@@ -131,12 +131,21 @@ function Invoke-BrowserTier {
 function Resolve-BuiltArtifact {
     param(
         [string]$Root,
-        [string]$RelativeDirectory,
+        [string]$RelativeProject,
         [string]$FileName
     )
+    $projectPath = Join-Path $Root $RelativeProject
+    # Comparison can span runtime generations. Resolve from each checkout's
+    # project, not from the driver TFM or leftover build directories.
+    $framework = [string]([xml](Get-Content -LiteralPath $projectPath -Raw)).Project.PropertyGroup.TargetFramework
+    if ($framework -notmatch '^net\d+\.\d+-windows$') {
+        throw "Could not resolve a supported target framework from '$projectPath'."
+    }
+    $projectDirectory = Split-Path -Parent $projectPath
+    $artifactDirectory = Join-Path $projectDirectory "bin\Release\$framework"
     $candidates = @(
-        (Join-Path $Root (Join-Path $RelativeDirectory (Join-Path 'win-x64' $FileName))),
-        (Join-Path $Root (Join-Path $RelativeDirectory $FileName))
+        (Join-Path $artifactDirectory 'win-x64' $FileName),
+        (Join-Path $artifactDirectory $FileName)
     )
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
@@ -217,17 +226,25 @@ function Invoke-HistoricalComparison {
         $oldSolution = Join-Path $worktree 'TabDock.sln'
         $oldPigProject = Join-Path $worktree 'tests\ValidationDriver\TabDock.GuineaPig\TabDock.GuineaPig.csproj'
         Write-Host "Building historical $Label application..." -ForegroundColor DarkCyan
-        & dotnet build $oldSolution -c Release --nologo | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            throw "historical $Label solution build failed"
+        # The SDK resolver starts at the working directory, not at the project
+        # path passed to dotnet. Honor this specific revision's global.json.
+        Push-Location $worktree
+        try {
+            & dotnet build $oldSolution -c Release --nologo | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                throw "historical $Label solution build failed"
+            }
+            & dotnet build $oldPigProject -c Release --nologo | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                throw "historical $Label GuineaPig build failed"
+            }
         }
-        & dotnet build $oldPigProject -c Release --nologo | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            throw "historical $Label GuineaPig build failed"
+        finally {
+            Pop-Location
         }
 
-        $oldTabDock = Resolve-BuiltArtifact $worktree 'bin\Release\net8.0-windows' 'TabDock.exe'
-        $oldPig = Resolve-BuiltArtifact $worktree 'tests\ValidationDriver\TabDock.GuineaPig\bin\Release\net8.0-windows' 'TabDock.GuineaPig.exe'
+        $oldTabDock = Resolve-BuiltArtifact $worktree 'TabDock.csproj' 'TabDock.exe'
+        $oldPig = Resolve-BuiltArtifact $worktree 'tests\ValidationDriver\TabDock.GuineaPig\TabDock.GuineaPig.csproj' 'TabDock.GuineaPig.exe'
         if ($null -eq $oldTabDock -or $null -eq $oldPig) {
             throw "historical $Label build did not produce explicit TabDock/GuineaPig executables"
         }
@@ -277,8 +294,8 @@ function Invoke-Comparison {
     }
 
     Invoke-Deterministic
-    $candidateTabDock = Resolve-BuiltArtifact $candidate 'bin\Release\net8.0-windows' 'TabDock.exe'
-    $candidatePig = Resolve-BuiltArtifact $candidate 'tests\ValidationDriver\TabDock.GuineaPig\bin\Release\net8.0-windows' 'TabDock.GuineaPig.exe'
+    $candidateTabDock = Resolve-BuiltArtifact $candidate 'TabDock.csproj' 'TabDock.exe'
+    $candidatePig = Resolve-BuiltArtifact $candidate 'tests\ValidationDriver\TabDock.GuineaPig\TabDock.GuineaPig.csproj' 'TabDock.GuineaPig.exe'
     if ($null -eq $candidateTabDock -or $null -eq $candidatePig) {
         throw "candidate path is not built: $candidate"
     }

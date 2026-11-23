@@ -85,7 +85,7 @@ jobs:
 
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.1.0
         with:
-          dotnet-version: 8.0.x
+          global-json-file: global.json
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.1.0
         with:

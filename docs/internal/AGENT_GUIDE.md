@@ -6,7 +6,7 @@ This is the detailed, progressively-loaded reference for AI coding agents workin
 
 ## Project overview
 
-TabDock is a Windows desktop utility that merges multiple independent application windows (browser, terminal, editor, etc.) into a single container window with a browser-style tab strip. It is implemented as a C# / .NET 8 / WPF application and uses P/Invoke for native interop plus the stable Microsoft-maintained `System.Threading.AccessControl` package for the secured product-mutation mutex; it has no unrelated third-party NuGet packages.
+TabDock is a Windows desktop utility that merges multiple independent application windows (browser, terminal, editor, etc.) into a single container window with a browser-style tab strip. It is implemented as a C# / .NET 10 / WPF application and uses P/Invoke for native interop plus the runtime's `System.Threading.AccessControl` for the secured product-mutation mutex.
 
 A captured window is never reparented: TabDock positions it over the container's content area and z-orders it in place (the "Shepherd" model — see `WindowShepherdService` in the Services table below), so it remains, from Windows' point of view, an ordinary independent top-level window the whole time it's captured.
 
@@ -29,11 +29,11 @@ If `.repowise/` is absent, initialize it with `repowise init --no-prose --yes`; 
 | Layer | Technology |
 |-------|------------|
 | Language | C# 12 |
-| Runtime | .NET 8 (`net8.0-windows`) |
+| Runtime | .NET 10 (`net10.0-windows`) |
 | UI framework | WPF (Windows Presentation Foundation) |
 | Native interop | P/Invoke to `user32.dll`, `kernel32.dll`, `advapi32.dll`, `shell32.dll`, `gdi32.dll`, `dwmapi.dll` |
 | Serialization | System.Text.Json with source-generated `TabDockJsonContext` |
-| Build system | SDK-style MSBuild project files, Visual Studio 2022 / `dotnet` CLI |
+| Build system | SDK-style MSBuild project files, Visual Studio 2026 / `dotnet` CLI |
 | Target platform | Windows 10/11, x64 (primary RID `win-x64`) |
 
 The main project disables implicit usings and enables nullable reference types:
@@ -291,7 +291,7 @@ these OpenSpec workflow copies.
 
 - **Elevation:** TabDock ships as a standard-user application. It detects elevated target processes and rejects the capture with a clear message rather than auto-elevating itself.
 - **UIPI:** Capturing a window owned by a higher-integrity process is blocked by OS-level checks; a non-elevated TabDock cannot position or foreground such a window either.
-- **Dependency surface:** The project uses only the Microsoft-maintained `System.Threading.AccessControl` package for the ACL-backed product-mutation mutex; no unrelated third-party NuGet packages are used. Local builds default to offline-friendly NuGet audit settings; CI Release qualification enables full vulnerability auditing and fails on audit warnings.
+- **Dependency surface:** The product uses the .NET runtime ACL API for the product-mutation mutex and has no direct third-party NuGet dependencies. Local builds default to offline-friendly NuGet audit settings; CI Release qualification enables full vulnerability auditing and fails on audit warnings.
 - **Persistence:** Only metadata is written to `%APPDATA%\TabDock\state.json`; the separate versioned crash journal contains identity and reversible presentation state needed for rescue. No application content or credentials are persisted. Future or unreadable state is preserved rather than overwritten.
 - **Logs:** Diagnostic logs are written to `%APPDATA%\TabDock\logs\TabDock.log` and rotated at 1 MB. If the directory is unavailable, logging degrades to a bounded in-memory tail with a visible startup warning; capture still requires durable journal storage.
 

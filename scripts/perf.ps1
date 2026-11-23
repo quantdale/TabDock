@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $repoRoot 'tests\Performance\TabDock.Performance.csproj'
-$runner = Join-Path $repoRoot "tests\Performance\bin\$Configuration\net8.0-windows\win-x64\TabDock.Performance.exe"
+$runner = Join-Path $repoRoot "tests\Performance\bin\$Configuration\net10.0-windows\win-x64\TabDock.Performance.exe"
 $sha = (git -C $repoRoot rev-parse HEAD).Trim()
 $env:TABDOCK_PERF_CONFIGURATION = $Configuration
 $env:TABDOCK_PERF_GIT_SHA = $sha

@@ -72,8 +72,8 @@ separated:
   (no version self-report, no native-ABI self-test, no helper process).
 
 All policy evaluation is performed by CURRENT trusted policy code, and the
-release-policy schema contract (`releasePolicySchemaVersion`, minimum 3)
-rejects candidates produced under older policy generations (fail closed).
+release-policy schema contract (`releasePolicySchemaVersion`, minimum 4)
+rejects candidates produced before the .NET 10 runtime qualification policy.
 
 ### Why Stage B does not execute the candidate
 
@@ -103,6 +103,8 @@ reads — it never asks the candidate binary to self-report:
 - `manifest.buildIdentity.semanticVersion` and
   `.informationalVersion` == `manifest.semanticVersion` (the `buildIdentity`
   record was generated and verified by TRUSTED Stage A);
+- `manifest.buildIdentity.runtimeDescription` records a stable .NET 10.0
+  runtime observed by Stage A when executing the exact unsigned candidate;
 - on-disk SHA == `manifest.artifactSha256` == `SHA256SUMS.txt` ==
   `finalSignedSha256`;
 - `workflowRunId` and artifact-name bindings;
@@ -231,7 +233,7 @@ A separate, manually dispatched publication workflow split into TWO jobs
    hash (file == manifest == SHA256SUMS),
    manifest provenance (`releaseMode == PRODUCTION`,
    `workflowRunId == run-id`), CURRENT release-policy schema contract
-   (`releasePolicySchemaVersion >= 3`), signing provenance (approved
+   (`releasePolicySchemaVersion >= 4`), runtime proof, signing provenance (approved
    production provider + approved non-exportable key protection, certificate
    identity, CURRENT trusted publisher policy == manifest subject == actual
    certificate subject, verified timestamp + timestamper identity),
@@ -613,9 +615,9 @@ artifact retained by Stage A — byte-identical, never rebuilt, never re-signed.
 
 ## Windows compatibility gate
 
-v1.1.0 advertises Windows 10 (recent builds) and Windows 11 x64, so the
-production evidence schema REQUIRES `windowsCompatibility` with PASS entries
-for both:
+The project targets Microsoft-supported Windows 10 editions and Windows 11 on
+x64. The production evidence schema requires `windowsCompatibility` with PASS
+entries for both OS families; the runtime migration does not remove either gate:
 
 - **Windows 10 x64** (real machine, build recorded, `--selftest-native-abi`
   PASS recorded) — missing Windows 10 evidence blocks production publication.
