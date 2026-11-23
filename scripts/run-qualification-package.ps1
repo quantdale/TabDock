@@ -230,7 +230,12 @@ else {
         (Get-QualificationProperty $lab 'passed') -ne $true) {
         throw 'deterministic virtual topology report is invalid or not PASS'
     }
-    $rows = @(Get-QualificationProperty $lab 'topologies')
+    # The seeded stress result describes the number of sampled topologies,
+    # not a monitor count for any one layout.
+    $rows = @(Get-QualificationProperty $lab 'topologies' | Where-Object {
+        (Get-QualificationProperty $_ 'name') -ne 'seeded-transition-stress'
+    })
+    if ($rows.Count -eq 0) { throw 'deterministic virtual topology report contains no fixed topology rows' }
     $topology = [ordered]@{
         syntheticTopology = $true
         replayOnly = $false
