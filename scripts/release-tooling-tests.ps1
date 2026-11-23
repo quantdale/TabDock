@@ -930,6 +930,26 @@ try {
         Assert-True ($result.Bundle.syntheticTopology -eq $false) 'normal bundle must not claim synthetic topology'
     }
 
+    New-TestCase 'portable-topology-privacy-accepts-only-the-bounded-title-counter' {
+        $labPath = 'qualification/runs/one/virtual-topology-lab.json'
+        $failures = [System.Collections.Generic.List[string]]::new()
+        $lab = '{"topologies":[{"titleAssertionCount":18}]}' | ConvertFrom-Json
+        Test-QualificationPrivacyObject -Value $lab -Path $labPath -Failures $failures
+        Assert-True ($failures.Count -eq 0) ($failures -join '; ')
+
+        $privateLookalikes = @(
+            @{ Json = '{"topologies":[{"titleAssertionCount":"Private document"}]}'; Path = $labPath },
+            @{ Json = '{"topologies":[{"titleAssertionCount":-1}]}'; Path = $labPath },
+            @{ Json = '{"topologies":[{"titleAssertionCount":18}]}'; Path = 'result.json' },
+            @{ Json = '{"topologies":[{"title":"Private document"}]}'; Path = $labPath }
+        )
+        foreach ($fixture in $privateLookalikes) {
+            $failures.Clear()
+            Test-QualificationPrivacyObject -Value ($fixture.Json | ConvertFrom-Json) -Path $fixture.Path -Failures $failures
+            Assert-True ($failures.Count -gt 0) 'the count exception must not exempt arbitrary title data'
+        }
+    }
+
     New-TestCase 'qualification-bundle-visual-performance-validates-and-physical-gate-rejects-synthetic' {
         $pkg = New-TestQualificationPackage -Name 'bundle-visual-performance' -SyntheticTopology $true -IncludeVisualPerformance $true
         $result = Test-QualificationBundle -BundlePath $pkg.BundlePath
@@ -2432,6 +2452,50 @@ try {
         $gate = Test-PublicationEligibility -ArtifactDir $art.Dir -ExpectedSourceSha $goodSha -ExpectedVersion $goodVersion -EvidencePath $evidencePath -RequireSigning -ExpectedCandidateRunId $goodRunId -ExpectedCandidateArtifactName $goodArtifactName -ExpectedPublisherSubject $goodPublisherSubject
         Assert-True (-not $gate.Eligible) 'a manifest with a stale policy schema must fail production'
         Assert-True (($gate.Failures -join ';') -match 'minimum accepted production policy schema') 'failure must cite the minimum schema requirement'
+    }
+
+    New-TestCase 'portable-planning-passes-explicit-artifacts-and-refuses-wrong-identity' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run-qualification-package.ps1'), [ref]$null, [ref]$null)
+        $functionAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-PackageQualificationPlan' }, $true)
+        Assert-True ($null -ne $functionAst) 'portable planning must expose a testable no-input seam'
+        . ([scriptblock]::Create($functionAst.Extent.Text))
+        $root = Join-Path $testRoot 'portable package fixture'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        $driverPath = Join-Path $root 'fixture-driver.ps1'
+        $candidatePath = Join-Path $root 'packaged candidate.exe'
+        $pigPath = Join-Path $root 'packaged pig.exe'
+        $planPath = Join-Path $root 'saved-plan.json'
+        $candidateHash = 'c' * 64
+        $driverHash = 'd' * 64
+        $env:TABDOCK_PORTABLE_TEST_CAPTURE = Join-Path $root 'args.json'
+        try {
+            Set-Content -LiteralPath $driverPath @'
+[IO.File]::WriteAllText($env:TABDOCK_PORTABLE_TEST_CAPTURE, (ConvertTo-Json -InputObject @($args)))
+[ordered]@{ candidateSha = ('a' * 40); candidateExecutableSha = ('c' * 64); driverSha = ('d' * 64) } | ConvertTo-Json
+exit 0
+'@
+            foreach ($supervised in @($false, $true)) {
+                $pig = if ($supervised) { $pigPath } else { $null }
+                $plan = Invoke-PackageQualificationPlan -DriverPath $driverPath -CandidatePath $candidatePath -PigPath $pig -PlanPath $planPath `
+                    -SourceSha ('a' * 40) -CandidateSha $candidateHash -DriverSha $driverHash -Supervised:$supervised
+                $actual = @(Get-Content -LiteralPath $env:TABDOCK_PORTABLE_TEST_CAPTURE -Raw | ConvertFrom-Json)
+                $expected = @('--plan', 'physicalMixedDpi', '--configuration', 'Release', '--rid', 'none', '--tabdock', $candidatePath)
+                if ($supervised) { $expected += @('--guineapig', $pigPath, '--yes') }
+                Assert-True (($actual -join '|') -ceq ($expected -join '|')) 'planner must bind packaged paths and require explicit supervision'
+                Assert-True ($plan.candidateExecutableSha -eq $candidateHash) 'matching plan must be returned'
+            }
+            $rejected = $false
+            try {
+                Invoke-PackageQualificationPlan -DriverPath $driverPath -CandidatePath $candidatePath -PlanPath $planPath `
+                    -SourceSha ('a' * 40) -CandidateSha ('b' * 64) -DriverSha $driverHash | Out-Null
+            }
+            catch {
+                if ($_.Exception.Message -notmatch 'does not bind the exact package') { throw }
+                $rejected = $true
+            }
+            Assert-True $rejected 'a substituted candidate identity must be refused'
+        }
+        finally { Remove-Item Env:TABDOCK_PORTABLE_TEST_CAPTURE -ErrorAction SilentlyContinue }
     }
 
     New-TestCase 'sdk-setup-follows-checked-out-revision' {

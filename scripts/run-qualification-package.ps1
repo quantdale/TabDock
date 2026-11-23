@@ -20,6 +20,28 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-tooling.ps1')
 
+function Invoke-PackageQualificationPlan {
+    param($DriverPath, $CandidatePath, $PigPath, $PlanPath, $SourceSha, $CandidateSha, $DriverSha, [switch]$Supervised)
+
+    # Portable apphosts have no repository above them. Pass exact package
+    # paths for planning as well as execution; never resolve checkout defaults.
+    $argsList = @('--plan', 'physicalMixedDpi', '--configuration', 'Release', '--rid', 'none', '--tabdock', $CandidatePath)
+    if ($null -ne $PigPath) { $argsList += @('--guineapig', $PigPath) }
+    if ($Supervised) { $argsList += '--yes' }
+    $planOutput = @(& $DriverPath @argsList 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "ValidationDriver qualification plan failed with exit code $LASTEXITCODE" }
+    [IO.File]::WriteAllText($PlanPath, ($planOutput -join "`n"), [Text.UTF8Encoding]::new($false))
+    $planJson = Read-QualificationJsonFile $PlanPath
+    $plan = $planJson.Value
+    if (@($planJson.DuplicateFailures).Count -gt 0 -or
+        [string](Get-QualificationProperty $plan 'candidateSha') -ne $SourceSha -or
+        [string](Get-QualificationProperty $plan 'candidateExecutableSha') -ne $CandidateSha -or
+        [string](Get-QualificationProperty $plan 'driverSha') -ne $DriverSha) {
+        throw 'qualification plan does not bind the exact package source, candidate and driver'
+    }
+    return $plan
+}
+
 $packageRoot = [IO.Path]::GetFullPath($PackageDir)
 $packageCheck = Test-QualificationPackage -PackagePath $packageRoot
 if (-not $packageCheck.Valid) { throw "qualification package is invalid: $($packageCheck.Failures -join '; ')" }
@@ -110,25 +132,11 @@ try {
     Remove-Item Env:TABDOCK_VALIDATION_RESULT_ROOT -ErrorAction SilentlyContinue
     $env:GITHUB_SHA = $sourceSha
     $env:TABDOCK_VALIDATION_DRIVER_PATH = $driverPath
-    # The portable apphost has no repository above it. Use the exact package
-    # paths for planning as well as execution; never resolve checkout defaults.
     $env:TABDOCK_VALIDATION_ARTIFACT_ROOT = Join-Path $outputRoot 'plan-evidence'
     $env:TABDOCK_VALIDATION_RUN_KIND = 'plan'
-    $planArgs = @('--plan', 'physicalMixedDpi', '--configuration', 'Release', '--rid', 'none', '--tabdock', $candidatePath)
-    if ($null -ne $pigPath) { $planArgs += @('--guineapig', $pigPath) }
-    if ($physicalRunnable) { $planArgs += '--yes' }
-    $planOutput = @(& $driverPath @planArgs 2>&1)
-    if ($LASTEXITCODE -ne 0) { throw "ValidationDriver qualification plan failed with exit code $LASTEXITCODE" }
-    $planPath = Join-Path $outputRoot 'qualification-plan.json'
-    [IO.File]::WriteAllText($planPath, ($planOutput -join "`n"), [Text.UTF8Encoding]::new($false))
-    $planJson = Read-QualificationJsonFile $planPath
-    $plan = $planJson.Value
-    if (@($planJson.DuplicateFailures).Count -gt 0 -or
-        [string](Get-QualificationProperty $plan 'candidateSha') -ne $sourceSha -or
-        [string](Get-QualificationProperty $plan 'candidateExecutableSha') -ne $candidateSha -or
-        [string](Get-QualificationProperty $plan 'driverSha') -ne $packageCheck.DriverSha256) {
-        throw 'qualification plan does not bind the exact package source, candidate and driver'
-    }
+    $plan = Invoke-PackageQualificationPlan -DriverPath $driverPath -CandidatePath $candidatePath -PigPath $pigPath `
+        -PlanPath (Join-Path $outputRoot 'qualification-plan.json') -SourceSha $sourceSha `
+        -CandidateSha $candidateSha -DriverSha $packageCheck.DriverSha256 -Supervised:$physicalRunnable
 
     $env:TABDOCK_VALIDATION_ARTIFACT_ROOT = $runRoot
     $env:TABDOCK_VALIDATION_RUN_KIND = if ($physicalRunnable) { 'all' } else { 'deterministic' }

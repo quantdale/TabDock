@@ -543,7 +543,9 @@ internal static class TestRunProvenance
                 {
                     pid = record.Identity.ProcessId,
                     startTimeUtcTicks = record.Identity.ProcessStartTimeUtcTicks,
-                    executable = RedactPath(record.Identity.ExePath),
+                    // The evidence may travel off-machine. Native checks keep
+                    // the full path in ProcessIdentity; only export its basename.
+                    executable = Path.GetFileName(record.Identity.ExePath),
                     role = record.Role,
                     ownership = record.Ownership.ToString().ToUpperInvariant(),
                     launchRootPid = record.LaunchRootPid,

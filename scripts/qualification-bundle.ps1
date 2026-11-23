@@ -321,6 +321,15 @@ function Get-QualificationManifestSummary {
     }
 }
 
+function Test-QualificationTopologyCounter {
+    param([string]$Name, [string]$Path, $Value)
+    # Historical and current lab reports emit a numeric count, never a title.
+    # The exception is confined to the exact schema location and scalar type.
+    return $Name -ceq 'titleAssertionCount' -and
+        $Path -cmatch '(?:^|/)virtual-topology-lab\.json\.topologies\[[0-9]+\]$' -and
+        ($Value -is [int] -or $Value -is [long]) -and $Value -ge 0 -and $Value -le [int]::MaxValue
+}
+
 function Test-QualificationPrivacyObject {
     param(
         [AllowNull()][object]$Value,
@@ -340,7 +349,7 @@ function Test-QualificationPrivacyObject {
         }
         return
     }
-    if ($Value -is [System.Collections.IEnumerable]) {
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [System.Collections.IDictionary]) {
         $index = 0
         foreach ($item in $Value) {
             Test-QualificationPrivacyObject -Value $item -Path "$Path[$index]" -Failures $Failures
@@ -352,7 +361,8 @@ function Test-QualificationPrivacyObject {
         foreach ($key in $Value.Keys) {
             $propertyName = [string]$key
             $privacyContractProperty = $propertyName -in @('privacySafe', 'containsRawDesktopData', 'containsTitles', 'containsUrls', 'containsUserPaths')
-            if (-not $privacyContractProperty -and $propertyName -match '(?i)(title|url|document(text)?|raw(window|desktop)|user(path|name)|absolute(path)?|password|secret|token)') {
+            if (-not $privacyContractProperty -and $propertyName -match '(?i)(title|url|document(text)?|raw(window|desktop)|user(path|name)|absolute(path)?|password|secret|token)' -and
+                -not (Test-QualificationTopologyCounter $propertyName $Path $Value[$key])) {
                 [void]$Failures.Add("privacy-sensitive property '$Path.$propertyName' is not permitted")
             }
             Test-QualificationPrivacyObject -Value $Value[$key] -Path "$Path.$propertyName" -Failures $Failures
@@ -362,7 +372,8 @@ function Test-QualificationPrivacyObject {
     if ($Value -is [pscustomobject]) {
         foreach ($property in $Value.PSObject.Properties) {
             $privacyContractProperty = $property.Name -in @('privacySafe', 'containsRawDesktopData', 'containsTitles', 'containsUrls', 'containsUserPaths')
-            if (-not $privacyContractProperty -and $property.Name -match '(?i)(title|url|document(text)?|raw(window|desktop)|user(path|name)|absolute(path)?|password|secret|token)') {
+            if (-not $privacyContractProperty -and $property.Name -match '(?i)(title|url|document(text)?|raw(window|desktop)|user(path|name)|absolute(path)?|password|secret|token)' -and
+                -not (Test-QualificationTopologyCounter $property.Name $Path $property.Value)) {
                 [void]$Failures.Add("privacy-sensitive property '$Path.$($property.Name)' is not permitted")
             }
             Test-QualificationPrivacyObject -Value $property.Value -Path "$Path.$($property.Name)" -Failures $Failures
