@@ -2454,6 +2454,28 @@ try {
         Assert-True (($gate.Failures -join ';') -match 'minimum accepted production policy schema') 'failure must cite the minimum schema requirement'
     }
 
+    New-TestCase 'retained-candidate-bridge-refuses-unproven-tool-builds' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'qualify-release-candidate.ps1'), [ref]$null, [ref]$null)
+        $functionAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-QualificationToolBuild' }, $true)
+        Assert-True ($null -ne $functionAst) 'tool build provenance check is missing'
+        . ([scriptblock]::Create($functionAst.Extent.Text))
+        $fixture = Join-Path $testRoot 'retained-candidate-tools'
+        New-Item -ItemType Directory -Path $fixture | Out-Null
+        foreach ($extension in @('exe', 'dll', 'deps.json')) {
+            New-DummyArtifact -Path (Join-Path $fixture "TabDock.ValidationDriver.$extension")
+        }
+        $sha = 'a' * 40
+        $reason = ''
+        try { Assert-QualificationToolBuild $fixture 'TabDock.ValidationDriver' $sha }
+        catch { $reason = $_.Exception.Message }
+        Assert-True ($reason -match 'missing TabDock.ValidationDriver.runtimeconfig.json') 'partial tooling must be refused'
+        Set-Content -LiteralPath (Join-Path $fixture 'TabDock.ValidationDriver.runtimeconfig.json') '{}'
+        $reason = ''
+        try { Assert-QualificationToolBuild $fixture 'TabDock.ValidationDriver' $sha }
+        catch { $reason = $_.Exception.Message }
+        Assert-True ($reason -match 'stale or unstamped') 'a complete file set without its source stamp must still be refused'
+    }
+
     New-TestCase 'portable-planning-passes-explicit-artifacts-and-refuses-wrong-identity' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'run-qualification-package.ps1'), [ref]$null, [ref]$null)
         $functionAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-PackageQualificationPlan' }, $true)

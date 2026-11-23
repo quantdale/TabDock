@@ -83,38 +83,50 @@ $driverProject = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.Valid
 $pigProject = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.GuineaPig\TabDock.GuineaPig.csproj'
 $driverBuild = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.ValidationDriver\bin\Release\net10.0-windows'
 $pigBuild = Join-Path $sourceRootFull 'tests\ValidationDriver\TabDock.GuineaPig\bin\Release\net10.0-windows'
-$driverBuilt = Join-Path $driverBuild 'TabDock.ValidationDriver.exe'
-$pigBuilt = Join-Path $pigBuild 'TabDock.GuineaPig.exe'
+function Assert-QualificationToolBuild {
+    param([string]$BuildDirectory, [string]$AssemblyName, [string]$ExpectedSha)
+    foreach ($extension in @('exe', 'dll', 'deps.json', 'runtimeconfig.json')) {
+        $file = Join-Path $BuildDirectory "$AssemblyName.$extension"
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            throw "Matching $AssemblyName tooling is incomplete: missing $AssemblyName.$extension. Build from the candidate checkout."
+        }
+    }
+    # The generated apphost may be byte-identical across source commits; the
+    # managed assembly is what carries the tool's SDK-generated source stamp.
+    $assemblyFile = Join-Path $BuildDirectory "$AssemblyName.dll"
+    $productVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($assemblyFile).ProductVersion
+    $requiredSuffix = '+' + $ExpectedSha
+    if ([string]::IsNullOrWhiteSpace($productVersion) -or
+        -not $productVersion.EndsWith($requiredSuffix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Matching $AssemblyName tooling is stale or unstamped (expected source $ExpectedSha). Build from the candidate checkout."
+    }
+}
+
 if (-not $SkipBuildTooling) {
-    if (-not (Test-Path -LiteralPath $driverBuilt -PathType Leaf)) {
-        dotnet build $driverProject -c Release --nologo
-        if ($LASTEXITCODE -ne 0) { throw 'matching ValidationDriver tooling build failed' }
+    Push-Location $sourceRootFull
+    try {
+        # Existence in bin/ is not provenance: a clean checkout can still
+        # contain ignored output built before the checkout's HEAD changed.
+        foreach ($project in @($driverProject, $pigProject)) {
+            dotnet build $project -c Release --nologo
+            if ($LASTEXITCODE -ne 0) { throw "matching qualification tooling build failed: $project" }
+        }
     }
-    if (($Tier -in @('physical', 'all')) -and -not (Test-Path -LiteralPath $pigBuilt -PathType Leaf)) {
-        dotnet build $pigProject -c Release --nologo
-        if ($LASTEXITCODE -ne 0) { throw 'matching GuineaPig tooling build failed' }
+    finally { Pop-Location }
+}
+Assert-QualificationToolBuild $driverBuild 'TabDock.ValidationDriver' $sourceSha
+$includePig = (-not $SkipBuildTooling) -or $Tier -in @('physical', 'all')
+if ($includePig) { Assert-QualificationToolBuild $pigBuild 'TabDock.GuineaPig' $sourceSha }
+
+foreach ($tool in @(@{ Name = 'TabDock.ValidationDriver'; Build = $driverBuild }, @{ Name = 'TabDock.GuineaPig'; Build = $pigBuild })) {
+    if ($tool.Name -eq 'TabDock.GuineaPig' -and -not $includePig) { continue }
+    foreach ($extension in @('exe', 'dll', 'deps.json', 'runtimeconfig.json')) {
+        $fileName = "$($tool.Name).$extension"
+        Copy-Item -LiteralPath (Join-Path $tool.Build $fileName) -Destination (Join-Path $toolRoot $fileName) -Force
     }
 }
-if (-not (Test-Path -LiteralPath $driverBuilt -PathType Leaf)) { throw "matching ValidationDriver executable is unavailable: $driverBuilt" }
 $driverPath = Join-Path $toolRoot 'TabDock.ValidationDriver.exe'
-Copy-Item -LiteralPath $driverBuilt -Destination $driverPath -Force
-$driverStem = [IO.Path]::GetFileNameWithoutExtension($driverBuilt)
-foreach ($companion in @(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($driverBuilt)) -File | Where-Object {
-    $_.Name -in @("$driverStem.dll", "$driverStem.deps.json", "$driverStem.runtimeconfig.json")
-})) {
-    Copy-Item -LiteralPath $companion.FullName -Destination (Join-Path $toolRoot $companion.Name) -Force
-}
-$pigPath = $null
-if (Test-Path -LiteralPath $pigBuilt -PathType Leaf) {
-    $pigPath = Join-Path $toolRoot 'TabDock.GuineaPig.exe'
-    Copy-Item -LiteralPath $pigBuilt -Destination $pigPath -Force
-    $pigStem = [IO.Path]::GetFileNameWithoutExtension($pigBuilt)
-    foreach ($companion in @(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($pigBuilt)) -File | Where-Object {
-        $_.Name -in @("$pigStem.dll", "$pigStem.deps.json", "$pigStem.runtimeconfig.json")
-    })) {
-        Copy-Item -LiteralPath $companion.FullName -Destination (Join-Path $toolRoot $companion.Name) -Force
-    }
-}
+$pigPath = if ($includePig) { Join-Path $toolRoot 'TabDock.GuineaPig.exe' } else { $null }
 
 $physicalLease = [string]$env:TABDOCK_VALIDATION_DESKTOP_LEASE -eq 'exclusive-supervised'
 $physicalRequested = $Tier -in @('physical', 'all')

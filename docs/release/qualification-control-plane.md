@@ -166,9 +166,12 @@ pwsh -File scripts\qualify-release-candidate.ps1 `
 ```
 
 The bridge verifies `release-manifest.json`, `SHA256SUMS.txt`, signing state
-when applicable, source `HEAD`, and the exact candidate bytes. It may build or
-copy matching ValidationDriver/GuineaPig tooling, but it never rebuilds,
-replaces, signs, or qualifies a different candidate path. Deterministic output
+when applicable, source `HEAD`, and the exact candidate bytes. It builds the
+ValidationDriver and GuineaPig from the matching checkout and checks their
+managed assembly source stamps before staging. `-SkipBuildTooling` still
+requires complete, correctly stamped prebuilt tooling (the GuineaPig is
+required for physical and all tiers). The bridge never rebuilds, replaces,
+signs, or qualifies a different candidate path. Deterministic output
 is explicitly synthetic. Physical/all execution additionally requires
 `-AllowPhysical` and `TABDOCK_VALIDATION_DESKTOP_LEASE=exclusive-supervised`;
 otherwise the request records `BLOCKED_SUPERVISED` and runs only native-free
@@ -196,8 +199,9 @@ pwsh -File scripts\run-qualification-package.ps1 `
   -PackageDir <portable-package-directory>
 ```
 
-The default tier is deterministic and marked `syntheticTopology=true`. A
-physical run is opt-in and guarded:
+The default tier is deterministic and marked `syntheticTopology=true`. For a
+physical run, also pass `-GuineaPig <matching>\TabDock.GuineaPig.exe` when
+exporting. Physical execution is opt-in and guarded:
 
 ```powershell
 pwsh -File scripts\run-qualification-package.ps1 `

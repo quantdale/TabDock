@@ -1,8 +1,8 @@
 # TabDock agent state
 
-## Active — 2026-11-23 successor hardening
+## 2026-11-23 successor hardening — local work complete
 
-See the [active plan](plans/successor-hardening-2026-11-23.md). Clean baseline `203b99d` passed hosted build `43555902620` and fresh local Release/CI/publish with 1,102 tests. The successor migrated to .NET 10 LTS, verified persistence recovery and inline search fixes, and reproduced a portable-plan startup failure outside the checkout. The local Release/CI/publish gate passed on .NET 10.0.15 with 1,115 tests; exact unsigned artifact and portable package qualification are in progress. Native supervision, cross-machine evidence, signing and publication are not implied by this campaign.
+See the [campaign plan and evidence](plans/successor-hardening-2026-11-23.md). Migrated the self-contained artifact to .NET 10 LTS, fixed persistence salvage and inline search discoverability, and repaired portable qualification planning, tooling provenance and evidence privacy. Release/Debug passed 1,115 tests; native-free driver passed 211; release tooling passed 190; storage safety passed 24. Same-host unsigned candidate export/run/import passed with synthetic topology; the physical gate rejected that evidence. Resolve branch and SHA from Git. Qualified native desktop, an independent Windows matrix, real signing and publication remain external.
 
 ## Historical — 2026-11-13 audit campaign
 

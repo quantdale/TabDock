@@ -225,6 +225,11 @@ claim that a measured budget or supervised visual acceptance exists.
   content, path/privacy violation, or invalid visual/performance binding
 - **THEN** import fails closed and no external release gate changes
 
+#### Scenario: Stale qualification tooling is not bound to a retained candidate
+
+- **WHEN** a clean candidate checkout has ignored build output from a different source commit or missing companion files
+- **THEN** the bridge builds matching tooling or refuses prebuilt tooling whose managed assembly source stamp or runtime file set does not match, without replacing the retained candidate
+
 #### Scenario: A portable machine package plans without a source checkout
 
 - **WHEN** the packaged driver runs on a Windows machine without a TabDock checkout
