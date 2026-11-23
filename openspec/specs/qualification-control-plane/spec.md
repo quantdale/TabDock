@@ -225,6 +225,12 @@ claim that a measured budget or supervised visual acceptance exists.
   content, path/privacy violation, or invalid visual/performance binding
 - **THEN** import fails closed and no external release gate changes
 
+#### Scenario: A portable machine package plans without a source checkout
+
+- **WHEN** the packaged driver runs on a Windows machine without a TabDock checkout
+- **THEN** planning uses the package's explicit candidate and driver identities and rejects a mismatched plan before scenario execution
+- **AND** the machine report summarizes native monitor observations only for a physical run, or the actual virtual topology lab for a deterministic run
+
 #### Scenario: Planning runs without input
 
 - **WHEN** a visual/performance plan is requested

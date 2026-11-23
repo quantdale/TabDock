@@ -91,13 +91,6 @@ if ($null -ne $pigEntry) {
     }
 }
 
-$planOutput = @(& $driverPath --plan physicalMixedDpi --configuration Release --rid none 2>&1)
-if ($LASTEXITCODE -ne 0) { throw "ValidationDriver qualification plan failed with exit code $LASTEXITCODE" }
-$planPath = Join-Path $outputRoot 'qualification-plan.json'
-[IO.File]::WriteAllText($planPath, ($planOutput -join "`n"), [Text.UTF8Encoding]::new($false))
-$planJson = Read-QualificationJsonFile $planPath
-$plan = $planJson.Value
-
 $nativeTemp = [IO.Path]::GetTempFileName()
 $nativeExit = -1
 try {
@@ -114,11 +107,31 @@ $oldRunKind = $env:TABDOCK_VALIDATION_RUN_KIND
 $oldGithubSha = $env:GITHUB_SHA
 $oldDriverPath = $env:TABDOCK_VALIDATION_DRIVER_PATH
 try {
-    $env:TABDOCK_VALIDATION_ARTIFACT_ROOT = $runRoot
     Remove-Item Env:TABDOCK_VALIDATION_RESULT_ROOT -ErrorAction SilentlyContinue
-    $env:TABDOCK_VALIDATION_RUN_KIND = if ($physicalRunnable) { 'all' } else { 'deterministic' }
     $env:GITHUB_SHA = $sourceSha
     $env:TABDOCK_VALIDATION_DRIVER_PATH = $driverPath
+    # The portable apphost has no repository above it. Use the exact package
+    # paths for planning as well as execution; never resolve checkout defaults.
+    $env:TABDOCK_VALIDATION_ARTIFACT_ROOT = Join-Path $outputRoot 'plan-evidence'
+    $env:TABDOCK_VALIDATION_RUN_KIND = 'plan'
+    $planArgs = @('--plan', 'physicalMixedDpi', '--configuration', 'Release', '--rid', 'none', '--tabdock', $candidatePath)
+    if ($null -ne $pigPath) { $planArgs += @('--guineapig', $pigPath) }
+    if ($physicalRunnable) { $planArgs += '--yes' }
+    $planOutput = @(& $driverPath @planArgs 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "ValidationDriver qualification plan failed with exit code $LASTEXITCODE" }
+    $planPath = Join-Path $outputRoot 'qualification-plan.json'
+    [IO.File]::WriteAllText($planPath, ($planOutput -join "`n"), [Text.UTF8Encoding]::new($false))
+    $planJson = Read-QualificationJsonFile $planPath
+    $plan = $planJson.Value
+    if (@($planJson.DuplicateFailures).Count -gt 0 -or
+        [string](Get-QualificationProperty $plan 'candidateSha') -ne $sourceSha -or
+        [string](Get-QualificationProperty $plan 'candidateExecutableSha') -ne $candidateSha -or
+        [string](Get-QualificationProperty $plan 'driverSha') -ne $packageCheck.DriverSha256) {
+        throw 'qualification plan does not bind the exact package source, candidate and driver'
+    }
+
+    $env:TABDOCK_VALIDATION_ARTIFACT_ROOT = $runRoot
+    $env:TABDOCK_VALIDATION_RUN_KIND = if ($physicalRunnable) { 'all' } else { 'deterministic' }
     if ($physicalRunnable) {
         if ($null -eq $pigPath) { throw 'physical qualification requires matching GuineaPig tooling in the package' }
         $driverArgs = @('--yes', '--configuration', 'Release', '--rid', 'none', '--tabdock', $candidatePath, '--guineapig', $pigPath, 'all')
@@ -175,23 +188,53 @@ $bundle = New-QualificationBundle -BundleRoot $outputRoot -OutputPath $bundlePat
     -CapabilityObservations @{ physicalLease = $physicalLease; desktopLease = if ($physicalRunnable) { 'exclusive-supervised' } else { 'not-proven' } } `
     -SyntheticTopology:(-not $physicalRunnable)
 
-$planTopology = Get-QualificationProperty $plan 'topology'
-$observedDpis = @(Get-QualificationProperty $planTopology 'dpiValues') | ForEach-Object { [int]$_ }
-$physicalTopologyEligible = $physicalRunnable -and
-    [int](Get-QualificationProperty $planTopology 'monitorCount') -ge 2 -and
-    [bool](Get-QualificationProperty $planTopology 'mixedDpi') -and
-    @($observedDpis | Where-Object { $_ -ne 96 }).Count -gt 0
-$topology = [ordered]@{
-    syntheticTopology = -not $physicalRunnable
-    replayOnly = $false
-    physicalGateEligible = $physicalTopologyEligible
-    source = if ($physicalRunnable) { 'native-monitor-observation' } else { 'virtual-topology-lab' }
-    labGeneration = if ($physicalRunnable) { $null } else { 'virtual-topology-lab-2026-08-24-v1' }
-    seed = if ($physicalRunnable) { $null } else { 20260824 }
-    monitorCount = [int](Get-QualificationProperty $planTopology 'monitorCount')
-    mixedDpi = [bool](Get-QualificationProperty $planTopology 'mixedDpi')
-    dpiValues = $observedDpis
-    negativeCoordinates = [bool](Get-QualificationProperty $planTopology 'negativeCoordinates')
+if ($physicalRunnable) {
+    $planTopology = Get-QualificationProperty $plan 'topology'
+    $monitors = @(Get-QualificationProperty $planTopology 'monitors' | Where-Object { $null -ne $_ })
+    $observedDpis = @($monitors | ForEach-Object { [int](Get-QualificationProperty $_ 'effectiveDpi') } | Sort-Object -Unique)
+    $negative = @($monitors | Where-Object {
+        $bounds = Get-QualificationProperty $_ 'bounds'
+        [int](Get-QualificationProperty $bounds 'left') -lt 0 -or [int](Get-QualificationProperty $bounds 'top') -lt 0
+    }).Count -gt 0
+    $mixed = $observedDpis.Count -ge 2 -and $observedDpis[0] -gt 0
+    $topology = [ordered]@{
+        syntheticTopology = $false
+        replayOnly = $false
+        physicalGateEligible = $monitors.Count -ge 2 -and $mixed
+        source = 'native-monitor-observation'
+        labGeneration = $null
+        seed = $null
+        monitorCount = $monitors.Count
+        mixedDpi = $mixed
+        dpiValues = $observedDpis
+        negativeCoordinates = $negative
+    }
+}
+else {
+    # Report the actual deterministic lab, not native preflight values or a
+    # hard-coded lab generation. The run bundle separately indexes this JSON.
+    $labFiles = @(Get-ChildItem -LiteralPath $runRoot -Recurse -File -Filter 'virtual-topology-lab.json')
+    if ($labFiles.Count -ne 1) { throw 'deterministic run did not emit exactly one virtual topology report' }
+    $labJson = Read-QualificationJsonFile $labFiles[0].FullName
+    $lab = $labJson.Value
+    if (@($labJson.DuplicateFailures).Count -gt 0 -or
+        (Get-QualificationProperty $lab 'syntheticTopology') -ne $true -or
+        (Get-QualificationProperty $lab 'passed') -ne $true) {
+        throw 'deterministic virtual topology report is invalid or not PASS'
+    }
+    $rows = @(Get-QualificationProperty $lab 'topologies')
+    $topology = [ordered]@{
+        syntheticTopology = $true
+        replayOnly = $false
+        physicalGateEligible = $false
+        source = 'virtual-topology-lab'
+        labGeneration = Get-QualificationProperty $lab 'labGeneration'
+        seed = Get-QualificationProperty $lab 'seed'
+        monitorCount = [int](($rows | ForEach-Object { Get-QualificationProperty $_ 'monitorCount' } | Measure-Object -Maximum).Maximum)
+        mixedDpi = @($rows | Where-Object { @(Get-QualificationProperty $_ 'dpiValues' | Sort-Object -Unique).Count -ge 2 }).Count -gt 0
+        dpiValues = @($rows | ForEach-Object { Get-QualificationProperty $_ 'dpiValues' } | Sort-Object -Unique)
+        negativeCoordinates = @($rows | Where-Object { (Get-QualificationProperty $_ 'negativeCoordinates') -eq $true -or (Get-QualificationProperty $_ 'aboveOrigin') -eq $true }).Count -gt 0
+    }
 }
 $osInfo = Get-CimInstance Win32_OperatingSystem
 $osFamily = if ([string]$osInfo.Caption -match 'Windows 11') { 'Windows 11' } elseif ([string]$osInfo.Caption -match 'Windows 10') { 'Windows 10' } else { 'Unknown' }
