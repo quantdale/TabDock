@@ -363,6 +363,73 @@ public class PersistenceServiceClassificationTests : IDisposable
         Assert.All(saved.Groups, group => Assert.All(group.Tabs, tab => Assert.NotNull(tab)));
     }
 
+    [Theory]
+    [InlineData(1, "A")]
+    [InlineData(2, "B")]
+    [InlineData(3, "B")]
+    [InlineData(4, "C")]
+    [InlineData(5, "C")]
+    [InlineData(int.MaxValue, "C")]
+    public void Salvage_PreservesActiveTabIdentityOrChoosesTheNextSurvivor(int savedIndex, string expectedTitle)
+    {
+        string path = Path.Combine(_root, "salvaged-active-tab.json");
+        File.WriteAllText(path, $$"""
+            {"Version":2,"Groups":[{"Name":"Work","ActiveIndex":{{savedIndex}},
+                "Tabs":[null,{"OriginalTitle":"A"},false,{"OriginalTitle":"B"},{"OriginalTitle":"C"},null]}]}
+            """);
+        var persistence = new PersistenceService(_log, path);
+
+        List<Group> restored = persistence.Load();
+        Group group = Assert.Single(restored);
+        Assert.Equal(new[] { "A", "B", "C" }, group.PersistedTabs.Select(t => t.OriginalTitle));
+        Assert.Equal(expectedTitle, group.PersistedTabs[group.PersistedActiveIndex].OriginalTitle);
+        persistence.Save(restored);
+        Group reloaded = Assert.Single(new PersistenceService(_log, path).Load());
+        Assert.Equal(expectedTitle, reloaded.PersistedTabs[reloaded.PersistedActiveIndex].OriginalTitle);
+    }
+
+    [Theory]
+    [InlineData("[null,false]", true)]
+    [InlineData("[{\"Name\":\"Legacy empty\",\"Tabs\":[]},{\"Tabs\":[null,42]}]", true)]
+    [InlineData("[{\"Tabs\":42}]", false)]
+    public void WhollyDamagedPrimary_DoesNotBecomeAnAuthoritativeEmptyLayout(string groups, bool hasValidBackup)
+    {
+        string path = Path.Combine(_root, "damaged-primary.json");
+        string backup = path + ".bak";
+        string primaryJson = "{\"Version\":2,\"Groups\":" + groups + "}";
+        string backupJson = hasValidBackup ? StateJson("Backup", 2) : "not-json";
+        File.WriteAllText(path, primaryJson);
+        File.WriteAllText(backup, backupJson);
+        var persistence = new PersistenceService(_log, path);
+
+        List<Group> restored = persistence.Load();
+        Assert.Equal(!hasValidBackup, persistence.StateLoadFailed);
+        if (hasValidBackup)
+            Assert.Equal("Backup", Assert.Single(restored).Name);
+        else
+            Assert.Empty(restored);
+
+        persistence.Save(restored);
+        Assert.Equal(primaryJson, File.ReadAllText(Assert.Single(FindCorruptCopies(path))));
+        Assert.Equal(backupJson, File.ReadAllText(backup));
+        Assert.Equal(hasValidBackup, File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("[{\"Name\":\"Legacy empty\",\"Tabs\":[]},{\"Tabs\":null}]")]
+    public void CleanEmptyPrimary_DoesNotResurrectAnOlderBackup(string groups)
+    {
+        string path = Path.Combine(_root, "empty-primary.json");
+        File.WriteAllText(path, "{\"Version\":2,\"Groups\":" + groups + "}");
+        File.WriteAllText(path + ".bak", StateJson("Deleted workspace", 2));
+        var persistence = new PersistenceService(_log, path);
+
+        Assert.Empty(persistence.Load());
+        Assert.False(persistence.StateLoadFailed);
+        Assert.Empty(FindCorruptCopies(path));
+    }
+
     [Fact]
     public void MixedCaseFutureVersion_IsPreservedAndBlocksLaterSaves()
     {

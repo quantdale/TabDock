@@ -377,6 +377,12 @@ MAY shrink/trim, but SHALL not overlap required caption controls.
 - **WHEN** the picker is displayed on a small work area at high scaling with long candidate paths
 - **THEN** search, selection, list scrolling, refresh, primary action, and cancel remain reachable without horizontal overflow or clipped status
 
+#### Scenario: Inline capture search identifies itself without taking another row
+
+- **WHEN** the inline search field is empty
+- **THEN** it shows a visible search cue without intercepting pointer or keyboard input
+- **AND** the cue disappears when text is entered while the field retains its accessible name
+
 #### Scenario: Long workspace and tab labels preserve chrome actions
 
 - **WHEN** a workspace, application title, or split member has a long label

@@ -10,6 +10,15 @@ Covers robustness of persisted group metadata in `state.json`, including toleran
 - **WHEN** `state.json` contains three groups, one of which is malformed (null entry, null `Tabs`, or otherwise unrestorable)
 - **THEN** the two well-formed groups are restored normally, the malformed one is skipped and logged, and the load does not throw
 
+#### Scenario: Damage does not turn the layout into an authoritative empty state
+- **WHEN** malformed entries are skipped and no materialized group survives
+- **THEN** the file is treated as corrupt under the preservation and backup rules, rather than overriding a recoverable backup with an empty layout
+- **AND** an intact empty primary (including valid legacy zero-tab shells) still takes precedence over the backup
+
+#### Scenario: Tab salvage preserves saved active intent
+- **WHEN** malformed tabs are omitted from a materialized group
+- **THEN** the surviving saved active tab retains selection after compaction; if it was omitted, the next surviving tab is selected or the last surviving tab if there is no next tab
+
 ### Requirement: Restored group identifiers are unique
 `PersistenceService.Load` SHALL retain every otherwise-restorable group while
 replacing an empty or duplicate persisted group ID with a newly generated

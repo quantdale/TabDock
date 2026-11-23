@@ -163,6 +163,51 @@ public sealed class FrontendInteractionRegressionTests
     }
 
     [Theory]
+    [InlineData(420, 300)]
+    [InlineData(980, 640)]
+    public void InlineSearch_ShowsAnEmptyCueWithoutInterceptingInput(int width, int height)
+    {
+        StaDispatcherFixture.Run(dispatcher =>
+        {
+            using var fixture = new Fixture();
+            using var picker = fixture.Picker(dispatcher);
+            using var host = HiddenVisualHost.Create();
+            using var motion = MotionProfile.OverrideReducedMotion(true);
+            FrameworkElement root = LoadLayout("Views/ContainerWindow.xaml");
+            root.Width = width;
+            root.Height = height;
+            root.DataContext = fixture.Workspace;
+            var panel = (Border)root.FindName("CapturePanel");
+            panel.DataContext = picker;
+            panel.Visibility = Visibility.Visible;
+            host.Root.Children.Add(root);
+            host.Realize();
+
+            TextBox search = Descendants<TextBox>(panel).Single();
+            TextBlock cue = Assert.IsType<TextBlock>(root.FindName("CaptureSearchPrompt"));
+            Assert.Equal("Search windows to add", AutomationProperties.GetName(search));
+            Assert.Equal("Search windows", cue.Text);
+            Assert.True(cue.IsVisible);
+            Assert.False(cue.IsHitTestVisible);
+            Assert.False(cue.Focusable);
+            RenderIfRequested(root, $"inline-search-{width}-empty");
+
+            search.Text = "Terminal";
+            Assert.Equal("Terminal", picker.SearchText);
+            Assert.Equal("Terminal", Assert.Single(picker.FilteredWindows).Title);
+            Assert.False(cue.IsVisible);
+            host.Realize();
+            StaDispatcherFixture.Settle(dispatcher);
+            root.UpdateLayout();
+            RenderIfRequested(root, $"inline-search-{width}-filtered");
+
+            search.Clear();
+            Assert.True(cue.IsVisible);
+            Assert.Equal(2, picker.FilteredWindows.Count);
+        });
+    }
+
+    [Theory]
     [InlineData("Views/MainWindow.xaml", 604, 460, true, false)]
     [InlineData("Views/MainWindow.xaml", 604, 460, true, true)]
     [InlineData("Views/MainWindow.xaml", 604, 460, false, true)]

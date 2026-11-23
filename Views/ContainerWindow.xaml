@@ -453,11 +453,30 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox Grid.Column="0" Style="{StaticResource TdTextBox}"
-                             MinHeight="32" Padding="9,5"
-                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                             AutomationProperties.Name="Search windows to add"
-                             ToolTip="Filter by window title, executable path, or class" />
+                    <Grid Grid.Column="0">
+                        <TextBox x:Name="CaptureSearch" Style="{StaticResource TdTextBox}"
+                                 MinHeight="32" Padding="9,5"
+                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Search windows to add"
+                                 ToolTip="Filter by window title, executable path, or class" />
+                        <TextBlock x:Name="CaptureSearchPrompt" Text="Search windows"
+                                   FontFamily="{Binding FontFamily, ElementName=CaptureSearch}"
+                                   FontSize="{Binding FontSize, ElementName=CaptureSearch}"
+                                   Foreground="{StaticResource TdTextMutedBrush}" Margin="10,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   IsHitTestVisible="False" Focusable="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=CaptureSearch}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
                         <Button Style="{StaticResource TdToolbarButton}"
                                 Content="&#xE72C;" FontFamily="{StaticResource TdIconFont}" FontSize="14"

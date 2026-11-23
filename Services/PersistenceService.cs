@@ -543,6 +543,7 @@ public sealed class PersistenceService
             };
             int skippedGroups = 0;
             int skippedTabs = 0;
+            bool hasMaterializedGroup = false;
             int groupIndex = 0;
             foreach (JsonElement groupElement in groups.EnumerateArray())
             {
@@ -561,12 +562,24 @@ public sealed class PersistenceService
                 }
                 skippedTabs += groupSkippedTabs;
                 if (group != null)
+                {
                     state.Groups.Add(group);
+                    hasMaterializedGroup |= group.Tabs.Count > 0;
+                }
                 groupIndex++;
             }
 
             if (skippedGroups > 0 || skippedTabs > 0)
             {
+                // An intact empty layout is authoritative. A damaged layout
+                // with nothing salvageable is not: preserve it and let the
+                // existing quarantine/backup policy decide what can be loaded.
+                if (!hasMaterializedGroup)
+                {
+                    reason = $"no materialized groups survived ({skippedGroups} malformed groups, {skippedTabs} malformed tabs)";
+                    state = null;
+                    return StateReadKind.Corrupt;
+                }
                 _log.Log($"PersistenceService.Load salvaged valid records; skipped {skippedGroups} group record(s) and {skippedTabs} nested tab record(s).");
             }
 
@@ -641,6 +654,7 @@ public sealed class PersistenceService
         }
 
         int tabIndex = 0;
+        int survivingTabsBeforeActive = 0;
         foreach (JsonElement tabElement in tabsElement.EnumerateArray())
         {
             if (tabElement.ValueKind == JsonValueKind.Null || tabElement.ValueKind != JsonValueKind.Object)
@@ -664,6 +678,8 @@ public sealed class PersistenceService
                 else
                 {
                     restored.Tabs.Add(tab);
+                    if (tabIndex < restored.ActiveIndex)
+                        survivingTabsBeforeActive++;
                 }
             }
             catch (JsonException ex)
@@ -674,6 +690,10 @@ public sealed class PersistenceService
             tabIndex++;
         }
 
+        // Keep the original selected tab after compacting the list. If it was
+        // malformed, this points at the next survivor; RestoreGroups clamps
+        // to the last survivor when nothing remains after the original slot.
+        restored.ActiveIndex = survivingTabsBeforeActive;
         group = restored;
         return true;
     }
