@@ -135,6 +135,10 @@ public sealed class HiddenWindowJournalFile
 [JsonSerializable(typeof(PersistedTab))]
 [JsonSerializable(typeof(HiddenWindowJournalFile))]
 [JsonSerializable(typeof(UserSettings))]
+[JsonSerializable(typeof(WorkspaceTemplatesDocument))]
+[JsonSerializable(typeof(WorkspaceTemplate))]
+[JsonSerializable(typeof(WorkspaceTemplateSlot))]
+[JsonSerializable(typeof(WorkspaceRule))]
 public partial class TabDockJsonContext : JsonSerializerContext
 {
 }

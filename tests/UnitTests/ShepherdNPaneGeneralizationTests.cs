@@ -6,6 +6,7 @@ using Xunit;
 
 namespace TabDock.UnitTests;
 
+[Collection("GuestDpiPositionScope")]
 public sealed class ShepherdNPaneGeneralizationTests : IDisposable
 {
     private readonly Func<IntPtr, IntPtr> _origGetWindow;

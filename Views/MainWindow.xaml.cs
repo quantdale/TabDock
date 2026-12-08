@@ -9,9 +9,10 @@ using TabDock.ViewModels;
 namespace TabDock.Views;
 
 /// <summary>
-/// The application's main launcher/control window. A row is a live affordance:
-/// double-clicking it (or pressing Enter on the selection) opens that group's
-/// container through the registry-first OpenContainer path.
+/// The application's compact Workspaces &amp; Templates dashboard window.
+/// A row is a live affordance: double-clicking it (or pressing Enter on the
+/// selection) opens that group's container through the registry-first
+/// OpenContainer path.
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -33,7 +34,50 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => WindowChromeTheme.ApplyDarkChrome(this);
         GroupsListView.MouseDoubleClick += OnGroupsListDoubleClick;
         GroupsListView.PreviewKeyDown += OnGroupsListKeyDown;
+        GroupsListView.MouseRightButtonUp += OnGroupsListRightClick;
         MotionProfile.PlayEntrance((FrameworkElement)Content);
+    }
+
+    private void OnGroupsListRightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (FindRowGroup(e.OriginalSource) is not Group group)
+            return;
+
+        ViewModel.SelectedGroup = group;
+        var menu = new ContextMenu { PlacementTarget = GroupsListView };
+
+        var renameItem = new MenuItem { Header = "Rename" };
+        renameItem.Click += (_, _) =>
+        {
+            ViewModel.BeginRename(group);
+            DashboardRenameBox.Focus();
+            DashboardRenameBox.SelectAll();
+        };
+        menu.Items.Add(renameItem);
+
+        var saveTemplateItem = new MenuItem
+        {
+            Header = "Save as template",
+            IsEnabled = ViewModel.SaveGroupAsTemplateCommand.CanExecute(group),
+        };
+        saveTemplateItem.Click += (_, _) => ViewModel.SaveGroupAsTemplateCommand.Execute(group);
+        menu.Items.Add(saveTemplateItem);
+
+        if (group.HasSavedTabsToRestore)
+        {
+            var restoreItem = new MenuItem { Header = "Restore" };
+            restoreItem.Click += (_, _) => ViewModel.RestoreGroupCommand.Execute(group);
+            menu.Items.Add(restoreItem);
+        }
+
+        menu.Items.Add(new Separator());
+
+        var deleteItem = new MenuItem { Header = "Delete" };
+        deleteItem.Click += (_, _) => ViewModel.DeleteGroupCommand.Execute(group);
+        menu.Items.Add(deleteItem);
+
+        menu.IsOpen = true;
+        e.Handled = true;
     }
 
     private void OnGroupsListDoubleClick(object sender, MouseButtonEventArgs e)
@@ -55,6 +99,20 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             ViewModel.OpenSelectedGroupCommand.Execute(group);
+        }
+    }
+
+    private void DashboardRenameBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            ViewModel.CommitRename();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            ViewModel.CancelRename();
         }
     }
 

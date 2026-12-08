@@ -13,6 +13,7 @@ namespace TabDock.UnitTests;
 /// always restores. Covers aware vs unaware, unknown, destroyed HWND,
 /// failed context switch, mixed pair, nested, and exception paths.
 /// </summary>
+[Collection("GuestDpiPositionScope")]
 public class GuestDpiPositionScopeTests : IDisposable
 {
     private readonly Func<IntPtr, IntPtr> _origGetWindow;

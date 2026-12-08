@@ -24,6 +24,11 @@ public sealed class Group : INotifyPropertyChanged
     private string _accentColor = "#2196F3";
     private int _activeIndex;
 
+    public Group()
+    {
+        Members.CollectionChanged += (_, _) => NotifyWorkspaceStatusChanged();
+    }
+
     public Guid Id { get; set; } = Guid.NewGuid();
 
     public string Name
@@ -69,6 +74,35 @@ public sealed class Group : INotifyPropertyChanged
     /// metadata even though their HWNDs are not restored automatically.
     /// </summary>
     public bool HasMaterializedTabs => Members.Count > 0 || PersistedTabs.Count > 0;
+
+    /// <summary>
+    /// True when this workspace currently has no live captured windows but
+    /// holds saved tab metadata from a prior session that can be restored.
+    /// </summary>
+    public bool HasSavedTabsToRestore => Members.Count == 0 && PersistedTabs.Count > 0;
+
+    /// <summary>
+    /// Accurate singular/plural live-vs-saved status text for dashboard rows
+    /// (e.g. "1 window", "2 windows", "3 saved", or "Empty").
+    /// </summary>
+    public string WorkspaceStatusSummary
+    {
+        get
+        {
+            if (Members.Count > 0)
+                return Members.Count == 1 ? "1 window" : $"{Members.Count} windows";
+            if (PersistedTabs.Count > 0)
+                return PersistedTabs.Count == 1 ? "1 saved" : $"{PersistedTabs.Count} saved";
+            return "Empty";
+        }
+    }
+
+    internal void NotifyWorkspaceStatusChanged()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasMaterializedTabs)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasSavedTabsToRestore)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WorkspaceStatusSummary)));
+    }
 
     /// <summary>
     /// The active-tab index saved from the previous session, kept alongside

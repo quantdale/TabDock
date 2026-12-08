@@ -23,6 +23,8 @@
     <Compile Include="..\..\..\Models\CapturedWindow.cs" Link="CapturedWindow.cs" />
     <Compile Include="..\..\..\Models\PersistedState.cs" Link="PersistedState.cs" />
     <Compile Include="..\..\..\Models\UserSettings.cs" Link="UserSettings.cs" />
+    <Compile Include="..\..\..\Models\WorkspaceRule.cs" Link="WorkspaceRule.cs" />
+    <Compile Include="..\..\..\Models\WorkspaceTemplate.cs" Link="WorkspaceTemplate.cs" />
     <Compile Include="..\..\..\Models\LayoutComposite.cs" Link="LayoutComposite.cs" />
     <Compile Include="..\..\..\Models\SplitPresentationPolicy.cs" Link="SplitPresentationPolicy.cs" />
   </ItemGroup>

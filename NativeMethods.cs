@@ -652,6 +652,7 @@ public static partial class NativeMethods
     public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
     public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
 
+    public const int OBJID_WINDOW = 0;
     public const int OBJID_CLIENT = -4;
     public const int CHILDID_SELF = 0;
 

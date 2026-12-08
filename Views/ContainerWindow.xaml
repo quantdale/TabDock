@@ -774,6 +774,173 @@
             </Grid>
         </Border>
 
+        <!-- Non-blocking, airspace-safe inline workspace restoration sheet.
+             Shares Grid.Row="2" and local null DataContext with CapturePanel
+             so it never inherits GroupViewModel or logs binding errors. -->
+        <Border Grid.Row="2" x:Name="RestorePanel" Visibility="Collapsed"
+                DataContext="{x:Null}"
+                Background="{StaticResource TdSurfaceRaisedBrush}"
+                BorderBrush="{StaticResource TdBorderStrongBrush}"
+                BorderThickness="0,0,0,1" Padding="12,8"
+                AutomationProperties.AutomationId="WorkspaceRestorePanel">
+            <Border.MaxHeight>
+                <MultiBinding Converter="{StaticResource RemainingHeight}" ConverterParameter="360">
+                    <Binding ElementName="WorkspaceLayout" Path="ActualHeight" />
+                    <Binding ElementName="CaptionBand" Path="ActualHeight" />
+                    <Binding ElementName="WorkspaceBand" Path="ActualHeight" />
+                </MultiBinding>
+            </Border.MaxHeight>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding Heading}"
+                               Foreground="{StaticResource TdTextBrush}"
+                               FontSize="12.5" FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               AutomationProperties.AutomationId="RestorePanelHeading" />
+                    <Button Grid.Column="1" Style="{StaticResource TdToolbarButton}"
+                            Content="&#xE72C;" FontFamily="{StaticResource TdIconFont}" FontSize="13"
+                            Width="28" MinHeight="28" Padding="0"
+                            Command="{Binding RefreshCommand}"
+                            AutomationProperties.AutomationId="RestoreRefresh"
+                            AutomationProperties.Name="Refresh matching windows"
+                            ToolTip="Refresh matching windows" />
+                </Grid>
+
+                <Border Grid.Row="1" Style="{StaticResource TdCard}" Padding="6">
+                    <ListBox ItemsSource="{Binding Items}" MaxHeight="190"
+                             Background="Transparent" BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             AutomationProperties.AutomationId="RestoreSlotList"
+                             AutomationProperties.Name="Saved windows to restore">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,0,0,3" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border CornerRadius="6" Padding="8,6"
+                                        Background="{StaticResource TdSurfaceRaisedBrush}"
+                                        BorderBrush="{StaticResource TdBorderBrush}" BorderThickness="1">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0" Style="{StaticResource TdCheckBox}"
+                                                  IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  VerticalAlignment="Center" Margin="0,0,8,0"
+                                                  AutomationProperties.Name="{Binding DisplayName, StringFormat='Restore {0}'}" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding DisplayName}" Foreground="{StaticResource TdTextBrush}"
+                                                       FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding ExeFileName}" Foreground="{StaticResource TdTextSubtleBrush}"
+                                                       FontFamily="{StaticResource TdMonoFont}" FontSize="9.5"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <ComboBox Grid.Column="2"
+                                                  ItemsSource="{Binding CandidateOptions}"
+                                                  SelectedItem="{Binding SelectedCandidate, Mode=TwoWay}"
+                                                  MinWidth="130" MaxWidth="190" Margin="0,0,8,0"
+                                                  VerticalAlignment="Center"
+                                                  AutomationProperties.Name="{Binding DisplayName, StringFormat='Choose window for {0}'}">
+                                            <ComboBox.Style>
+                                                <Style TargetType="ComboBox" BasedOn="{StaticResource TdComboBox}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsAmbiguous}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ComboBox.Style>
+                                        </ComboBox>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox Content="Launch"
+                                                      IsChecked="{Binding LaunchIfMissing, Mode=TwoWay}"
+                                                      Margin="0,0,8,0" VerticalAlignment="Center">
+                                                <CheckBox.Style>
+                                                    <Style TargetType="CheckBox" BasedOn="{StaticResource TdCheckBox}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding CanLaunch}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </CheckBox.Style>
+                                            </CheckBox>
+                                            <Border Style="{StaticResource TdBadge}" ToolTip="{Binding StatusDetail}">
+                                                <TextBlock Text="{Binding StatusText}" FontSize="10"
+                                                           Foreground="{StaticResource TdTextMutedBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
+
+                <Grid Grid.Row="2" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding SummaryText}"
+                               Foreground="{StaticResource TdTextMutedBrush}" FontSize="10.5"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               AutomationProperties.AutomationId="RestoreSummary"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Content="Retry"
+                                MinHeight="30" Padding="10,4" Margin="0,0,6,0"
+                                Command="{Binding RetryCommand}"
+                                AutomationProperties.AutomationId="RestoreRetry">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CanRetry}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Style="{StaticResource TdSecondaryButton}" Content="Close"
+                                MinHeight="30" Padding="10,4" Margin="0,0,6,0"
+                                Command="{Binding CloseCommand}"
+                                AutomationProperties.AutomationId="RestoreClose" />
+                        <Button Style="{StaticResource TdPrimaryButton}" Content="Restore"
+                                MinHeight="30" Padding="12,4"
+                                Command="{Binding RestoreCommand}"
+                                AutomationProperties.AutomationId="RestoreExecute" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+
         <!-- The native marker remains the single content-area authority. It is
              deliberately not a keyboard tab stop: focusing the marker HWND
              would park keyboard focus on a pane with no interactive behavior. -->
@@ -800,6 +967,7 @@
                                         <Condition Binding="{Binding Tabs.Count}" Value="0" />
                                         <Condition Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
                                         <Condition Binding="{Binding Visibility, ElementName=CapturePanel}" Value="Collapsed" />
+                                        <Condition Binding="{Binding Visibility, ElementName=RestorePanel}" Value="Collapsed" />
                                     </MultiDataTrigger.Conditions>
                                     <Setter Property="IsOpen" Value="True" />
                                 </MultiDataTrigger>

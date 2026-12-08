@@ -66,6 +66,7 @@ public partial class ContainerWindow : Window
     private readonly IconService _icons;
     private readonly SettingsService? _settings;
     private CapturePickerViewModel? _capturePicker;
+    private WorkspaceRestoreViewModel? _restoreViewModel;
     private readonly Dictionary<CapturedWindow, long> _tabMruTicks = new();
     private QuickSwitcherViewModel? _quickSwitcherVm;
     private IInputElement? _preQuickSwitcherFocus;
@@ -208,6 +209,9 @@ public partial class ContainerWindow : Window
 
     public event EventHandler<GroupSelectionEventArgs>? GroupSelectedRequested;
     public event EventHandler? NewGroupRequested;
+    public event EventHandler? DashboardRequested;
+    public event EventHandler<Group>? SaveAsTemplateRequested;
+    public event EventHandler<Group>? RestoreWorkspaceRequested;
     public event EventHandler<TabTransferRequestedEventArgs>? TabTransferRequested;
     public event EventHandler<TabActivationRequestedEventArgs>? TabActivationRequested;
 
@@ -218,6 +222,9 @@ public partial class ContainerWindow : Window
 
     /// <summary>True while the inline capture surface is open.</summary>
     public bool IsCapturePanelOpen => _capturePicker != null;
+
+    /// <summary>True while the inline workspace restore sheet is open.</summary>
+    public bool IsRestorePanelOpen => _restoreViewModel != null;
 
     /// <summary>
     /// The native marker HWND that defines exactly where the content area sits
@@ -902,9 +909,16 @@ public partial class ContainerWindow : Window
                 e.Handled = true;
                 return;
             }
+            if (IsRestorePanelOpen && !_viewModel.IsRenaming)
+            {
+                CloseRestorePanel();
+                e.Handled = true;
+                return;
+            }
             if (IsCapturePanelOpen && !_viewModel.IsRenaming)
             {
                 CloseCapturePanel();
+        CloseRestorePanel();
                 e.Handled = true;
                 return;
             }
@@ -1182,6 +1196,7 @@ public partial class ContainerWindow : Window
         DisarmSplitPresentationSettle();
         _activateReassertTimer.Cancel();
         CloseCapturePanel();
+        CloseRestorePanel();
         _constraintRefreshTimer.Cancel();
         _paneContainment.InvalidateAll();
         _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
@@ -1434,6 +1449,7 @@ public partial class ContainerWindow : Window
         _stateSettledTimer.Cancel();
         _restoreMinimizedTimer.Cancel();
         CloseCapturePanel();
+        CloseRestorePanel();
         _viewModel.ClearReleasedTabsAfterSessionEnding();
     }
 
@@ -1856,6 +1872,7 @@ public partial class ContainerWindow : Window
         if (TabOverflowContextMenu.IsOpen) return true;
         if (QuickSwitcherOverlay.IsOpen) return true;
         if (IsCapturePanelOpen) return true;
+        if (IsRestorePanelOpen) return true;
         if (_viewModel.IsRenaming) return true;
         if (_renamingTab != null) return true;
         // The close-group/delete-group confirm dialog is an owned modal over the
@@ -2033,6 +2050,26 @@ public partial class ContainerWindow : Window
 
         if (GroupContextMenu.Items.Count > 0)
             GroupContextMenu.Items.Add(new Separator());
+
+        var dashboardItem = new MenuItem { Header = "Dashboard", Tag = "DASHBOARD" };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(dashboardItem, "OpenDashboard");
+        dashboardItem.Click += (_, _) => DashboardRequested?.Invoke(this, EventArgs.Empty);
+        GroupContextMenu.Items.Add(dashboardItem);
+
+        if (Group.PersistedTabs.Count > 0)
+        {
+            var restoreItem = new MenuItem { Header = "Restore workspace", Tag = "RESTORE-WORKSPACE" };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(restoreItem, "RestoreWorkspace");
+            restoreItem.Click += (_, _) => RestoreWorkspaceRequested?.Invoke(this, Group);
+            GroupContextMenu.Items.Add(restoreItem);
+        }
+
+        var saveTemplateItem = new MenuItem { Header = "Save as template", Tag = "SAVE-TEMPLATE" };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(saveTemplateItem, "SaveAsTemplate");
+        saveTemplateItem.Click += (_, _) => SaveAsTemplateRequested?.Invoke(this, Group);
+        GroupContextMenu.Items.Add(saveTemplateItem);
+
+        GroupContextMenu.Items.Add(new Separator());
 
         var newGroup = new MenuItem { Header = "+ New group", Tag = "NEW-GROUP" };
         System.Windows.Automation.AutomationProperties.SetAutomationId(newGroup, "NewGroup");
@@ -2373,6 +2410,7 @@ public partial class ContainerWindow : Window
         if (_capturePicker != null || !_manager.CaptureAllowed)
             return;
 
+        CloseRestorePanel();
         _capturePicker = new CapturePickerViewModel(_manager, _icons, _log);
         _capturePicker.SelectedGroupOption = _capturePicker.Groups
             .FirstOrDefault(g => g.Id == Group.Id) ?? _capturePicker.Groups.FirstOrDefault();
@@ -2406,6 +2444,7 @@ public partial class ContainerWindow : Window
             }
         }
         CloseCapturePanel();
+        CloseRestorePanel();
         if (failures.Count > 0)
         {
             ShowElevatedContainerMessageBox(
@@ -2501,6 +2540,38 @@ public partial class ContainerWindow : Window
         _capturePicker = null;
         CapturePanel.DataContext = null;
         CapturePanel.Visibility = Visibility.Collapsed;
+        UpdateLayout();
+        RelayoutGuests();
+    }
+
+    public void OpenRestorePanel(WorkspaceRestoreViewModel viewModel)
+    {
+        if (viewModel == null)
+            return;
+
+        CloseCapturePanel();
+        CloseRestorePanel();
+
+        _restoreViewModel = viewModel;
+        _restoreViewModel.CloseRequested += InlineRestore_CloseRequested;
+        RestorePanel.DataContext = _restoreViewModel;
+        RestorePanel.Visibility = Visibility.Visible;
+        UpdateLayout();
+        RelayoutGuests();
+    }
+
+    private void InlineRestore_CloseRequested(object? sender, EventArgs e) => CloseRestorePanel();
+
+    public void CloseRestorePanel()
+    {
+        if (_restoreViewModel == null)
+            return;
+
+        _restoreViewModel.CloseRequested -= InlineRestore_CloseRequested;
+        _restoreViewModel.Dispose();
+        _restoreViewModel = null;
+        RestorePanel.DataContext = null;
+        RestorePanel.Visibility = Visibility.Collapsed;
         UpdateLayout();
         RelayoutGuests();
     }
