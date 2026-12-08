@@ -263,9 +263,24 @@ internal static class ResourceSoakRunner
         if (main == IntPtr.Zero)
             throw new InvalidOperationException("resource target main window did not appear within 20 seconds");
 
-        int sampleCount = options.ResourceDurationSeconds > 0
-            ? Math.Max(8, options.ResourceDurationSeconds * 10)
-            : Math.Max(8, cycles);
+        // Wait for startup rendering, deferred initialization, and JIT work to
+        // settle before capturing the idle measurement window so startup CPU
+        // spikes are never misclassified as steady-state idle CPU violations.
+        const int startupSettleMs = 5_000;
+        const int settleStepMs = 250;
+        for (int waited = 0; waited < startupSettleMs; waited += settleStepMs)
+        {
+            Util.ThrowIfCancelled();
+            Thread.Sleep(settleStepMs);
+        }
+
+        const int sampleIntervalMs = 500;
+        const int warmupSampleCount = 3;
+        int settledDurationSeconds = options.ResourceDurationSeconds > 0
+            ? options.ResourceDurationSeconds
+            : 30;
+        int settledSampleCount = Math.Max(10, (settledDurationSeconds * 1_000) / sampleIntervalMs);
+        int sampleCount = warmupSampleCount + settledSampleCount;
         var snapshots = new List<ResourceSnapshot>(sampleCount);
         ResourceSnapshot? previous = null;
         for (int i = 0; i < sampleCount; i++)
@@ -274,14 +289,14 @@ internal static class ResourceSoakRunner
             ResourceSnapshotProbe.TryCapture(
                 pid,
                 i + 1,
-                i < 3 ? "warmup" : "settled",
+                i < warmupSampleCount ? "warmup" : "settled",
                 out ResourceSnapshot snapshot,
                 out _,
                 previous);
             snapshots.Add(snapshot);
             previous = snapshot;
             if (i + 1 < sampleCount)
-                Thread.Sleep(100);
+                Thread.Sleep(sampleIntervalMs);
         }
         return snapshots;
     }
