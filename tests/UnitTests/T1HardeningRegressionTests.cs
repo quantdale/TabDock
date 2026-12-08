@@ -287,4 +287,25 @@ public sealed class T1HardeningRegressionTests
         Exception? ex = Record.Exception(() => svc.CaptureTabDockWindows(logical));
         Assert.Null(ex);
     }
+
+    [Fact]
+    public void GuestHideProvenance_ZeroEventTime_FailsClosedWithoutDrainingValidQueue()
+    {
+        var provenance = new GuestHideProvenance();
+        var window = new CapturedWindow
+        {
+            Hwnd = new IntPtr(0x2001),
+            ProcessId = 10,
+            WindowThreadId = 20,
+            WindowIdentityToken = 777,
+            ExePath = "guest.exe",
+            OriginalClassName = "Pig",
+        };
+        provenance.RegisterExpectedHide(window, "tab-switch", eventTime: 5_000);
+
+        Assert.False(provenance.TryConsumeExpectedHide(window.Hwnd, window, eventTime: 0, out _));
+        Assert.True(provenance.HasExpectedHide(window.Hwnd));
+        Assert.True(provenance.TryConsumeExpectedHide(window.Hwnd, window, eventTime: 5_100, out string op));
+        Assert.Equal("tab-switch", op);
+    }
 }

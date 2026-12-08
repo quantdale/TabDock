@@ -1375,15 +1375,7 @@ public partial class ContainerWindow : Window
                 return;
             initiatingTab = member;
             placementTarget = half;
-            menu = new ContextMenu();
-            var popOut = new MenuItem { Header = "Pop out", Command = member.PopOutCommand };
-            System.Windows.Automation.AutomationProperties.SetAutomationId(popOut, "PopOut");
-            var closeWindow = new MenuItem { Header = "Close window", Command = member.CloseWindowCommand };
-            System.Windows.Automation.AutomationProperties.SetAutomationId(closeWindow, "CloseWindow");
-            menu.Items.Add(popOut);
-            menu.Items.Add(closeWindow);
-            _trackedTabContextMenus.Add(menu);
-            menu.Closed += TabContextMenu_Closed;
+            menu = CreateSplitCompositeContextMenu(member);
         }
         else
         {
@@ -2272,39 +2264,66 @@ public partial class ContainerWindow : Window
 
     private void ContainerWindow_SizeChanged(object sender, SizeChangedEventArgs e) => RequestRelayout();
 
+    private ContextMenu CreateSplitCompositeContextMenu(TabViewModel member)
+    {
+        var menu = new ContextMenu();
+        var popOut = new MenuItem { Header = "Pop out", Command = member.PopOutCommand };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(popOut, "PopOut");
+        var closeWindow = new MenuItem { Header = "Close window", Command = member.CloseWindowCommand };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(closeWindow, "CloseWindow");
+        menu.Items.Add(popOut);
+        menu.Items.Add(closeWindow);
+        _trackedTabContextMenus.Add(menu);
+        menu.Closed += TabContextMenu_Closed;
+        return menu;
+    }
+
     private void TabsListBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        bool isF10 = e.Key == Key.F10 || (e.Key == Key.System && e.SystemKey == Key.F10);
         bool contextMenuKey = e.Key == Key.Apps
-            || (e.Key == Key.F10 && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
+            || (isF10 && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
         if (!contextMenuKey || !IsLoaded || _containerHwnd == IntPtr.Zero)
             return;
 
         object? selectedItem = TabsListBox.SelectedItem;
-        TabViewModel? tab = selectedItem switch
-        {
-            TabViewModel ordinaryTab => ordinaryTab,
-            SplitCompositeViewModel composite => ReferenceEquals(_splitController.Foreground, composite.Right.Model)
-                ? composite.Right
-                : composite.Left,
-            _ => null
-        };
-        if (tab == null)
+        if (TabsListBox.ItemContainerGenerator.ContainerFromItem(selectedItem) is not ListBoxItem item)
             return;
 
-        if (TabsListBox.ItemContainerGenerator.ContainerFromItem(selectedItem) is not ListBoxItem item
-            || FindTabContextMenuOwner(item) is not FrameworkElement owner
-            || owner.ContextMenu is not ContextMenu menu
-            || menu.IsOpen)
+        TabViewModel? tab;
+        UIElement placementTarget;
+        ContextMenu menu;
+        if (selectedItem is SplitCompositeViewModel composite)
+        {
+            tab = ReferenceEquals(_splitController.Foreground, composite.Right.Model)
+                ? composite.Right
+                : composite.Left;
+            placementTarget = item;
+            menu = CreateSplitCompositeContextMenu(tab);
+        }
+        else if (selectedItem is TabViewModel ordinaryTab)
+        {
+            if (FindTabContextMenuOwner(item) is not FrameworkElement owner
+                || owner.ContextMenu is not ContextMenu existing
+                || existing.IsOpen)
+                return;
+            tab = ordinaryTab;
+            placementTarget = owner;
+            menu = existing;
+            if (_trackedTabContextMenus.Add(menu))
+                menu.Closed += TabContextMenu_Closed;
+        }
+        else
+        {
             return;
+        }
 
         ConfigureSplitMenuItems(menu, tab);
         _openTabContextMenu = menu;
-        if (_trackedTabContextMenus.Add(menu))
-            menu.Closed += TabContextMenu_Closed;
         menu.Opened -= ChromeContextMenu_Opened;
         menu.Opened += ChromeContextMenu_Opened;
         BeginChromePopup();
-        menu.PlacementTarget = owner;
+        menu.PlacementTarget = placementTarget;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         menu.IsOpen = true;
         if (!menu.IsOpen)

@@ -19,8 +19,9 @@ namespace TabDock.Services;
 public static class DiagnosticEnvironmentService
 {
     private static readonly Regex s_absolutePath = new(
-        @"(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\r\n""'<>|,;)\]}]+?(?=\s+[A-Za-z_][A-Za-z0-9_.-]*[=:]|[\r\n""'<>|,;)\]}]|$)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        @"(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\s""'<>|,;\]\}]+(?:[ \t]+(?![A-Za-z_][A-Za-z0-9_.-]*[=:])[^\s""'<>|,;\]\}]+)*",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(250));
     private static readonly Regex s_bareUrl = new(
         @"\bhttps?://[^\s""'<>|)\]},;]+",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -334,19 +335,28 @@ public static class DiagnosticEnvironmentService
             result = UsernameTokenRegex(userName).Replace(result, "<user>");
 
         string machineName = Environment.MachineName;
-        if (!string.IsNullOrWhiteSpace(machineName) && machineName.Length >= 2)
+        if (!string.IsNullOrWhiteSpace(machineName) && machineName.Length >= 3)
             result = UsernameTokenRegex(machineName).Replace(result, "<machine>");
 
         string userDomainName = Environment.UserDomainName;
         if (!string.IsNullOrWhiteSpace(userDomainName)
-            && userDomainName.Length >= 2
+            && userDomainName.Length >= 3
             && !string.Equals(userDomainName, machineName, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(userDomainName, userName, StringComparison.OrdinalIgnoreCase))
         {
             result = UsernameTokenRegex(userDomainName).Replace(result, "<domain>");
         }
 
-        result = s_absolutePath.Replace(result, "<path>");
+        result = s_absolutePath.Replace(result, static match =>
+        {
+            string value = match.Value;
+            // Preserve a single trailing ')' when the path itself does not
+            // contain '(' (e.g. "(C:\foo\bar.txt)"), while still redacting
+            // paths with parenthesized segments such as "C:\Program Files (x86)\App.exe".
+            if (value.EndsWith(')') && !value.Contains('('))
+                return "<path>)";
+            return "<path>";
+        });
         result = s_bareUrl.Replace(result, "<url>");
         result = s_urlCredentials.Replace(result, "$1<redacted>@");
         // Bearer values are removed before the keyword pass so an

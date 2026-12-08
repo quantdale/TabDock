@@ -139,7 +139,8 @@ function Assert-SupportBundlePrivacy {
                 throw "Support bundle entry '$($entry.FullName)' contains the current username."
             }
             $hasMachineName = -not [string]::IsNullOrWhiteSpace($env:COMPUTERNAME) -and
-                $content.IndexOf($env:COMPUTERNAME, [StringComparison]::OrdinalIgnoreCase) -ge 0
+                $env:COMPUTERNAME.Length -ge 3 -and
+                $content -match ("(?i)(?<![A-Za-z0-9_])" + [regex]::Escape($env:COMPUTERNAME) + "(?![A-Za-z0-9_])")
             if ($hasMachineName) {
                 throw "Support bundle entry '$($entry.FullName)' contains the current machine name."
             }

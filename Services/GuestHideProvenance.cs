@@ -92,6 +92,9 @@ public sealed class GuestHideProvenance
     {
         ArgumentNullException.ThrowIfNull(member);
         operation = string.Empty;
+        if (eventTime == 0)
+            return false;
+
         if (!_expectedHides.TryGetValue(hwnd, out Queue<ExpectedHide>? queue))
             return false;
 

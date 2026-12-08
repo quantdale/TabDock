@@ -84,6 +84,25 @@ public class DiagnosticsSanitizationTests
     }
 
     [Fact]
+    public void SanitizeText_ProgramFilesX86Path_IsCompletelyRedacted()
+    {
+        string sanitized = DiagnosticEnvironmentService.SanitizeText(
+            @"ExtractIconEx failed for C:\Program Files (x86)\Vendor\SecretApp.exe reason=locked");
+        Assert.DoesNotContain("Vendor", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SecretApp", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("(x86)", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<path>", sanitized, StringComparison.Ordinal);
+        Assert.Contains("reason=locked", sanitized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SanitizeText_ParenthesizedPath_PreservesOuterParentheses()
+    {
+        string sanitized = DiagnosticEnvironmentService.SanitizeText(@"(C:\foo\bar.txt)");
+        Assert.Equal("(<path>)", sanitized);
+    }
+
+    [Fact]
     public void SanitizeText_TitleMarkerContent_IsRedactedStructurally()
     {
         string title = "Q4 Budget - salary spreadsheet FINAL.xlsx";

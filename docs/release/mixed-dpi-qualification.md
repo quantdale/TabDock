@@ -135,6 +135,11 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
   "artifactSha256": "<exact FINAL artifact SHA-256>",
   "candidateWorkflowRunId": "<Stage A prepare-release-candidate run ID>",
   "candidateArtifactName": "tabdock-candidate-<sha>-<run-id>",
+  "qualificationBundle": {
+    "path": "qualification/qualification-bundle.json",
+    "sha256": "<64-hex SHA-256 of qualification-bundle.json>",
+    "primaryRunManifestSha256": "<64-hex SHA-256 of primary run-manifest.json>"
+  },
   "finalWindowsHumanSmoke": {
     "status": "<PASS only after docs/release/final-smoke.md>",
     "completedAt": "...",
@@ -145,15 +150,22 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
     "status": "PASS",
     "completedAt": "<ISO-8601 timestamp>",
     "operator": "<human identity>",
-    "qualificationBundle": "qualification/qualification-bundle.json",
-    "runManifestSha256": "<64-hex SHA-256 of run-manifest.json>",
+    "qualificationBundleSha256": "<matches qualificationBundle.sha256>",
+    "candidateSha256": "<exact FINAL artifact SHA-256>",
+    "runManifestSha256": "<matches qualificationBundle.primaryRunManifestSha256>",
     "observedTopology": {
       "syntheticTopology": false,
       "replayOnly": false,
-      "monitors": [
-        { "dpi": 96, "scalePercent": 100 },
-        { "dpi": 144, "scalePercent": 150 }
-      ]
+      "physicalGateEligible": true,
+      "monitorCount": 2,
+      "mixedDpi": true,
+      "dpiValues": [96, 144]
+    },
+    "machineReport": {
+      "path": "qualification/mixed-dpi-machine-report.json",
+      "sha256": "<64-hex SHA-256 of machine report>",
+      "sourceCommitSha": "<exact 40-char candidate SHA>",
+      "artifactSha256": "<exact FINAL artifact SHA-256>"
     },
     "evidence": "16 scenarios PASS with per-scenario evidence JSON in <evidence-dir>; monitors 100% + 150%; machine OS build <build>"
   },
@@ -164,10 +176,12 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
       "build": "<Windows 10 x64 build>",
       "operator": "...",
       "completedAt": "...",
-      "qualificationBundle": "qualification/win10/qualification-bundle.json",
-      "runManifestSha256": "<64-hex SHA-256>",
-      "syntheticTopology": false,
-      "replayOnly": false,
+      "machineReport": {
+        "path": "qualification/win10/machine-report.json",
+        "sha256": "<64-hex SHA-256>",
+        "sourceCommitSha": "<exact 40-char candidate SHA>",
+        "artifactSha256": "<exact FINAL artifact SHA-256>"
+      },
       "nativeAbiEvidence": "...",
       "evidence": "..."
     },
@@ -176,10 +190,12 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
       "build": "<Windows 11 build>",
       "operator": "...",
       "completedAt": "...",
-      "qualificationBundle": "qualification/win11/qualification-bundle.json",
-      "runManifestSha256": "<64-hex SHA-256>",
-      "syntheticTopology": false,
-      "replayOnly": false,
+      "machineReport": {
+        "path": "qualification/win11/machine-report.json",
+        "sha256": "<64-hex SHA-256>",
+        "sourceCommitSha": "<exact 40-char candidate SHA>",
+        "artifactSha256": "<exact FINAL artifact SHA-256>"
+      },
       "nativeAbiEvidence": "...",
       "evidence": "..."
     }

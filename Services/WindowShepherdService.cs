@@ -196,7 +196,16 @@ public sealed class WindowShepherdService
     // pending, bounded by a 750 ms deadline so an unresponsive or frameless
     // window never wedges positioning permanently.
     internal const long BrowserFullscreenExitTimeoutMilliseconds = 750;
-    private readonly Dictionary<CapturedWindow, long> _pendingBrowserFullscreenExits = new();
+    private enum BrowserFullscreenExitOutcome
+    {
+        Waiting,
+        TimedOutFallThrough,
+        Rejected,
+    }
+
+    private readonly record struct BrowserFullscreenExitState(long DeadlineTicks, bool TimedOut);
+
+    private readonly Dictionary<CapturedWindow, BrowserFullscreenExitState> _pendingBrowserFullscreenExits = new();
     private readonly IWindowIdentityNativeApi _identityApi;
     private readonly IWindowReleaseNativeApi _releaseApi;
     private readonly IWindowCaptureNativeApi _captureApi;
@@ -1095,23 +1104,26 @@ public sealed class WindowShepherdService
     /// gates used by every captured-window mutation; no activation or style
     /// change is performed.
     /// </summary>
-    private bool RequestBrowserFullscreenExit(CapturedWindow window)
+    private BrowserFullscreenExitOutcome RequestBrowserFullscreenExit(CapturedWindow window)
     {
         if (!IsKnownFullscreenBrowser(window)
             || !IsCurrentCapturedWindow(window, "fullscreen-exit", verifyExecutable: true, verifyProcessInstance: true)
             || !IsCurrentMutationGeneration(window, "fullscreen-exit-boundary"))
         {
-            return false;
+            return BrowserFullscreenExitOutcome.Rejected;
         }
         long now = Environment.TickCount64;
-        if (_pendingBrowserFullscreenExits.TryGetValue(window, out long deadline))
+        if (_pendingBrowserFullscreenExits.TryGetValue(window, out BrowserFullscreenExitState state))
         {
-            if (now < deadline)
-                return true;
-            // Deadline elapsed without style restoration; fall through to
-            // ordinary positioning rather than wedging the guest forever.
-            _pendingBrowserFullscreenExits.Remove(window);
-            return false;
+            if (state.TimedOut)
+                return BrowserFullscreenExitOutcome.TimedOutFallThrough;
+            if (now < state.DeadlineTicks)
+                return BrowserFullscreenExitOutcome.Waiting;
+            // Deadline elapsed without style restoration: mark timed out so we
+            // fall through to ordinary positioning without re-posting F11 until
+            // the window actually leaves borderless fullscreen.
+            _pendingBrowserFullscreenExits[window] = state with { TimedOut = true };
+            return BrowserFullscreenExitOutcome.TimedOutFallThrough;
         }
 
         const long keyDownLParam = 1L | (0x57L << 16);
@@ -1129,12 +1141,14 @@ public sealed class WindowShepherdService
         if (!postedUp)
         {
             LogPositioningFailureOnce(window.Hwnd, "PostMessage(F11 fullscreen exit)");
-            return false;
+            return BrowserFullscreenExitOutcome.Rejected;
         }
-        _pendingBrowserFullscreenExits[window] = now + BrowserFullscreenExitTimeoutMilliseconds;
+        _pendingBrowserFullscreenExits[window] = new BrowserFullscreenExitState(
+            now + BrowserFullscreenExitTimeoutMilliseconds,
+            TimedOut: false);
 
         _log.Log($"SHEPHERD[presentation-restore-request] guest=0x{window.Hwnd.ToInt64():X} method=browser-f11");
-        return true;
+        return BrowserFullscreenExitOutcome.Waiting;
     }
 
     private static bool IsKnownFullscreenBrowser(CapturedWindow window)
@@ -1201,14 +1215,13 @@ public sealed class WindowShepherdService
             out bool bypassNativeMinimum);
         if (bypassNativeMinimum)
         {
-            if (!RequestBrowserFullscreenExit(window))
+            if (RequestBrowserFullscreenExit(window) != BrowserFullscreenExitOutcome.TimedOutFallThrough)
                 return;
-            // The posted accelerator is asynchronous. Leave the native
-            // rectangle untouched; Chromium's resulting LOCATIONCHANGE
-            // re-enters this bounded Shepherd path after F11 has exited.
-            return;
         }
-        _pendingBrowserFullscreenExits.Remove(window);
+        else
+        {
+            _pendingBrowserFullscreenExits.Remove(window);
+        }
         if (restorePresentation
             && !RestoreForMutation(window, "position"))
         {
@@ -1265,13 +1278,13 @@ public sealed class WindowShepherdService
             out bool bypassNativeMinimum);
         if (bypassNativeMinimum)
         {
-            if (!RequestBrowserFullscreenExit(window))
+            if (RequestBrowserFullscreenExit(window) != BrowserFullscreenExitOutcome.TimedOutFallThrough)
                 return;
-            // Wait for the browser's resulting LOCATIONCHANGE before applying
-            // the pane rectangle; F11 changes are asynchronous.
-            return;
         }
-        _pendingBrowserFullscreenExits.Remove(window);
+        else
+        {
+            _pendingBrowserFullscreenExits.Remove(window);
+        }
         if (restorePresentation
             && !RestoreForMutation(window, "position-split"))
         {
@@ -1499,11 +1512,13 @@ public sealed class WindowShepherdService
             out bool topBypassNativeMinimum);
         if (topBypassNativeMinimum)
         {
-            if (!RequestBrowserFullscreenExit(top))
+            if (RequestBrowserFullscreenExit(top) != BrowserFullscreenExitOutcome.TimedOutFallThrough)
                 return;
-            return;
         }
-        _pendingBrowserFullscreenExits.Remove(top);
+        else
+        {
+            _pendingBrowserFullscreenExits.Remove(top);
+        }
         if (topRestore && !RestoreForMutation(top, "position-split"))
             return;
 
@@ -1513,11 +1528,13 @@ public sealed class WindowShepherdService
             out bool bottomBypassNativeMinimum);
         if (bottomBypassNativeMinimum)
         {
-            if (!RequestBrowserFullscreenExit(bottom))
+            if (RequestBrowserFullscreenExit(bottom) != BrowserFullscreenExitOutcome.TimedOutFallThrough)
                 return;
-            return;
         }
-        _pendingBrowserFullscreenExits.Remove(bottom);
+        else
+        {
+            _pendingBrowserFullscreenExits.Remove(bottom);
+        }
         if (bottomRestore && !RestoreForMutation(bottom, "position-split"))
             return;
 

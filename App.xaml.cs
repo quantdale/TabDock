@@ -44,6 +44,7 @@ public partial class App : Application
     private bool _shutdownStatePersisted;
     private int _dispatcherUnhandledGuard;
     private bool _winEventFailureHandled;
+    private bool _winEventRetryPausedCapture;
 
     // Re-entrancy guard for ShowCapturePicker. ShowDialog runs a nested
     // dispatcher loop, which keeps pumping WM_HOTKEY to the HotkeyService sink
@@ -607,11 +608,14 @@ _shepherd.HideProvenance = hideProvenance;
             if (_events.IsRunning)
             {
                 _winEventFailureHandled = false;
-                _groups.SetCaptureAllowed(true, "WinEvent monitor is healthy.");
+                _winEventRetryPausedCapture = false;
+                if (_shepherd.RecoveryJournalStorageAvailable)
+                    _groups.SetCaptureAllowed(true, "WinEvent monitor is healthy.");
                 StopWinEventMonitorRetry();
             }
             else
             {
+                _winEventRetryPausedCapture = true;
                 _groups.SetCaptureAllowed(false, "WinEvent monitor installation is pending retry.");
                 ScheduleWinEventMonitorRetry();
             }
@@ -622,10 +626,13 @@ _shepherd.HideProvenance = hideProvenance;
 
         // If a transient hook-installation failure had temporarily paused new
         // captures while monitoring was needed, returning to idle (zero
-        // captured windows) restores capture eligibility so the next capture
-        // can attempt fresh hook installation.
-        if (!_winEventFailureHandled && !_groups.CaptureAllowed)
+        // captured windows) restores capture eligibility only when durable
+        // recovery-journal storage is also available.
+        if (_winEventRetryPausedCapture
+            && !_winEventFailureHandled
+            && _shepherd.RecoveryJournalStorageAvailable)
         {
+            _winEventRetryPausedCapture = false;
             _groups.SetCaptureAllowed(true, "Returned to idle; WinEvent hooks will install on next capture.");
         }
 
@@ -679,7 +686,9 @@ _shepherd.HideProvenance = hideProvenance;
             {
                 _log.Log("WinEventMonitor retry succeeded while captured windows remained active.");
                 _winEventFailureHandled = false;
-                _groups.SetCaptureAllowed(true, "WinEvent monitor retry succeeded.");
+                _winEventRetryPausedCapture = false;
+                if (_shepherd.RecoveryJournalStorageAvailable)
+                    _groups.SetCaptureAllowed(true, "WinEvent monitor retry succeeded.");
                 StopWinEventMonitorRetry();
                 return;
             }

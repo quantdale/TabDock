@@ -392,6 +392,7 @@ public sealed class LoggingService : IDisposable
             while (drained < MaxDisposeDrainLines && _queue.TryTake(out string? remaining))
             {
                 _memoryLines.Enqueue(remaining);
+                while (_memoryLines.Count > 512 && _memoryLines.TryDequeue(out _)) { }
                 drained++;
             }
         }
