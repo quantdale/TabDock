@@ -455,7 +455,8 @@ public sealed class CodexRetrospectiveRemediationTests
             fx.Log,
             fakeHook,
             _ => false,
-            _ => false);
+            _ => false,
+            isEligibleTopLevelWindow: _ => true);
 
         var rule = new WorkspaceRule
         {
@@ -642,6 +643,340 @@ public sealed class CodexRetrospectiveRemediationTests
         Assert.True(result.Partition.Panes[0].Width >= 100 && result.Partition.Panes[0].Height >= 100);
         Assert.True(result.Partition.Panes[1].Width >= 800 && result.Partition.Panes[1].Height >= 100);
         Assert.Equal(result.Partition.Panes[0].bottom, result.Partition.Panes[1].top);
+    }
+
+    // -------------------------------------------------------------------------
+    // PR #23 Review Finding 1 (Codex P1 r4844337167): Filter rule targets to
+    // eligible top-level windows before capture (even for exe-only AutoGroup).
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ReviewFinding01_WorkspaceRuleEngine_RejectsChildToolAndCloakedWindowsEvenForExeOnlyAutoGroup()
+    {
+        // Verify pure Win32 eligibility matrix matches CapturePickerViewModel.
+        Assert.True(WorkspaceRuleEngine.EvaluateTopLevelEligibility(
+            isWindow: true, isRoot: true, style: 0, isVisible: true, exStyle: 0,
+            dwmHr: 0, isCloaked: false, title: "Editor", className: "AppWnd", processId: 100, threadId: 200));
+        // Non-root ancestor -> rejected.
+        Assert.False(WorkspaceRuleEngine.EvaluateTopLevelEligibility(
+            isWindow: true, isRoot: false, style: 0, isVisible: true, exStyle: 0,
+            dwmHr: 0, isCloaked: false, title: "Child", className: "AppWnd", processId: 100, threadId: 200));
+        // WS_CHILD -> rejected.
+        Assert.False(WorkspaceRuleEngine.EvaluateTopLevelEligibility(
+            isWindow: true, isRoot: true, style: NativeMethods.WS_CHILD, isVisible: true, exStyle: 0,
+            dwmHr: 0, isCloaked: false, title: "Child", className: "AppWnd", processId: 100, threadId: 200));
+        // Hidden -> rejected.
+        Assert.False(WorkspaceRuleEngine.EvaluateTopLevelEligibility(
+            isWindow: true, isRoot: true, style: 0, isVisible: false, exStyle: 0,
+            dwmHr: 0, isCloaked: false, title: "Hidden", className: "AppWnd", processId: 100, threadId: 200));
+        // WS_EX_TOOLWINDOW -> rejected.
+        Assert.False(WorkspaceRuleEngine.EvaluateTopLevelEligibility(
+            isWindow: true, isRoot: true, style: 0, isVisible: true, exStyle: NativeMethods.WS_EX_TOOLWINDOW,
+            dwmHr: 0, isCloaked: false, title: "Tooltip", className: "AppWnd", processId: 100, threadId: 200));
+        // DWMWA_CLOAKED -> rejected.
+        Assert.False(WorkspaceRuleEngine.EvaluateTopLevelEligibility(
+            isWindow: true, isRoot: true, style: 0, isVisible: true, exStyle: 0,
+            dwmHr: 0, isCloaked: true, title: "Cloaked", className: "AppWnd", processId: 100, threadId: 200));
+        // Empty title -> rejected.
+        Assert.False(WorkspaceRuleEngine.EvaluateTopLevelEligibility(
+            isWindow: true, isRoot: true, style: 0, isVisible: true, exStyle: 0,
+            dwmHr: 0, isCloaked: false, title: "   ", className: "AppWnd", processId: 100, threadId: 200));
+
+        // Verify WorkspaceRuleEngine rejects ineligible HWNDs even for an exe-only AutoGroup rule.
+        using var fx = new RemediationFixture(memberCount: 1);
+        var fakeHook = new FakeRuleHookHost();
+        IntPtr childHwnd = new(0xA101);
+        IntPtr toolHwnd = new(0xA102);
+        IntPtr cloakedHwnd = new(0xA103);
+        IntPtr topLevelHwnd = new(0xA104);
+
+        using var engine = new WorkspaceRuleEngine(
+            fx.Log,
+            fakeHook,
+            isOwnOrCaptured: _ => false,
+            isElevatedOrIndeterminate: _ => false,
+            isEligibleTopLevelWindow: h => h == topLevelHwnd);
+
+        var exeOnlyAutoRule = new WorkspaceRule
+        {
+            Name = "Auto Editor",
+            ExePath = @"C:\Apps\Editor.exe",
+            Mode = WorkspaceRuleMode.AutoGroup,
+            Enabled = true,
+        };
+        engine.Configure(globalEnabled: true, new[] { exeOnlyAutoRule });
+
+        var autoGrouped = new List<IntPtr>();
+        engine.AutoGroupRequested += (_, args) => autoGrouped.Add(args.Target.Hwnd);
+
+        Assert.Equal(WorkspaceRuleDecision.IgnoredNoMatch,
+            engine.EvaluateCandidate(new WindowCaptureTarget(childHwnd, 500, "Edit", "Child", @"C:\Apps\Editor.exe")).Decision);
+        Assert.Equal(WorkspaceRuleDecision.IgnoredNoMatch,
+            engine.EvaluateCandidate(new WindowCaptureTarget(toolHwnd, 500, "ToolWnd", "Floating Tool", @"C:\Apps\Editor.exe")).Decision);
+        Assert.Equal(WorkspaceRuleDecision.IgnoredNoMatch,
+            engine.EvaluateCandidate(new WindowCaptureTarget(cloakedHwnd, 500, "EditorWnd", "Cloaked", @"C:\Apps\Editor.exe")).Decision);
+        Assert.Empty(autoGrouped);
+
+        // Eligible top-level HWND still matches AutoGroup cleanly.
+        Assert.Equal(WorkspaceRuleDecision.AutoGroup,
+            engine.EvaluateCandidate(new WindowCaptureTarget(topLevelHwnd, 500, "EditorWnd", "Main Window", @"C:\Apps\Editor.exe")).Decision);
+        Assert.Equal(new[] { topLevelHwnd }, autoGrouped);
+
+        // App.CaptureTargetForRule also enforces IsEligibleTopLevelWindow before capture.
+        string appSource = File.ReadAllText(Path.Combine(FindRepoRoot(), "App.xaml.cs"));
+        Assert.Contains("WorkspaceRuleEngine.IsEligibleTopLevelWindow(target.Hwnd)", appSource, StringComparison.Ordinal);
+    }
+
+    // -------------------------------------------------------------------------
+    // PR #23 Review Finding 2 (Codex P2 r4844337182 + Adversarial P1):
+    // TransferTab restores BOTH source and target presentations on failure/rollback
+    // and orders TabTransferred before activateInTarget.
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ReviewFinding02_TransferTab_RestoresSourceAndTargetPresentationsAndOrdersEvents()
+    {
+        using var fx = new RemediationFixture(memberCount: 3);
+        Group source = fx.Manager.CreateGroup("Source");
+        Group target = fx.Manager.CreateGroup("Target");
+        CapturedWindow moving = fx.Members[0];
+        CapturedWindow targetLeft = fx.Members[1];
+        CapturedWindow targetRight = fx.Members[2];
+        source.Members.Add(moving);
+        source.ActiveIndex = 0;
+        target.Members.Add(targetLeft);
+        target.Members.Add(targetRight);
+        target.ActiveIndex = 0;
+
+        // 1. When prepareTargetPresentation returns false AFTER source hid member,
+        //    restoreSourcePresentation MUST run so source re-presents member.
+        int sourceRestored = 0;
+        int targetRolledBack = 0;
+        TabTransferOutcome refused = fx.Manager.TransferTab(
+            source,
+            target,
+            moving,
+            isVisibleInSource: _ => true,
+            prepareTargetPresentation: (_, _) => false,
+            restoreSourcePresentation: () => sourceRestored++,
+            rollbackTargetPresentation: () => targetRolledBack++);
+
+        Assert.Equal(TabTransferOutcome.RejectedRecoveryPending, refused);
+        Assert.Equal(1, sourceRestored);
+        Assert.Equal(0, targetRolledBack);
+        Assert.Contains(moving, source.Members);
+        Assert.DoesNotContain(moving, target.Members);
+
+        // 2. When prepareTargetPresentation throws AFTER source hid member,
+        //    restoreSourcePresentation MUST run.
+        sourceRestored = 0;
+        TabTransferOutcome prepThrow = fx.Manager.TransferTab(
+            source,
+            target,
+            moving,
+            isVisibleInSource: _ => true,
+            prepareTargetPresentation: (_, _) => throw new InvalidOperationException("prep boom"),
+            restoreSourcePresentation: () => sourceRestored++,
+            rollbackTargetPresentation: () => targetRolledBack++);
+
+        Assert.Equal(TabTransferOutcome.RolledBackOnError, prepThrow);
+        Assert.Equal(1, sourceRestored);
+        Assert.Contains(moving, source.Members);
+        Assert.DoesNotContain(moving, target.Members);
+
+        // 3. When a TabTransferred observer throws AFTER prepareTargetPresentation succeeded,
+        //    activateInTarget MUST NOT run, AND both rollbackTargetPresentation and
+        //    restoreSourcePresentation MUST run so target resumes its split & clears foreign member.
+        var fakeOps = new FakeSplitOps { HideResult = WindowHideOutcome.Hidden };
+        var targetSplit = new SplitPresentationController(fakeOps, _ => true);
+        Assert.True(targetSplit.DefineComposite(LayoutPresetKind.DualColumns, new[] { targetLeft, targetRight }, focusedMember: targetLeft).Committed);
+
+        sourceRestored = 0;
+        targetRolledBack = 0;
+        bool activateCalled = false;
+        EventHandler<TabTransferredEventArgs> throwingObserver = (_, _) => throw new InvalidOperationException("observer boom");
+        fx.Manager.TabTransferred += throwingObserver;
+        try
+        {
+            TabTransferOutcome observerFail = fx.Manager.TransferTab(
+                source,
+                target,
+                moving,
+                isVisibleInSource: _ => true,
+                prepareTargetPresentation: (_, guest) => targetSplit.SuspendForGuest(guest),
+                activateInTarget: (_, _) => activateCalled = true,
+                restoreSourcePresentation: () => sourceRestored++,
+                rollbackTargetPresentation: () =>
+                {
+                    targetRolledBack++;
+                    targetSplit.ResumeMember(targetLeft);
+                });
+
+            Assert.Equal(TabTransferOutcome.RolledBackOnError, observerFail);
+            Assert.False(activateCalled);
+            Assert.Equal(1, targetRolledBack);
+            Assert.Equal(1, sourceRestored);
+            Assert.True(targetSplit.IsPresented);
+            Assert.Same(targetLeft, targetSplit.Foreground);
+            Assert.NotSame(moving, targetSplit.Foreground);
+        }
+        finally
+        {
+            fx.Manager.TabTransferred -= throwingObserver;
+        }
+
+        // 4. When activateInTarget throws AFTER TabTransferred ran, both cleanup callbacks run.
+        sourceRestored = 0;
+        targetRolledBack = 0;
+        var callOrder = new List<string>();
+        EventHandler<TabTransferredEventArgs> orderObserver = (_, _) => callOrder.Add("TabTransferred");
+        fx.Manager.TabTransferred += orderObserver;
+        try
+        {
+            TabTransferOutcome activateFail = fx.Manager.TransferTab(
+                source,
+                target,
+                moving,
+                isVisibleInSource: _ => true,
+                prepareTargetPresentation: (_, guest) => targetSplit.SuspendForGuest(guest),
+                activateInTarget: (_, _) =>
+                {
+                    callOrder.Add("activateInTarget");
+                    throw new InvalidOperationException("activate boom");
+                },
+                restoreSourcePresentation: () => sourceRestored++,
+                rollbackTargetPresentation: () =>
+                {
+                    targetRolledBack++;
+                    targetSplit.ResumeMember(targetLeft);
+                });
+
+            Assert.Equal(TabTransferOutcome.RolledBackOnError, activateFail);
+            Assert.Equal(new[] { "TabTransferred", "activateInTarget" }, callOrder);
+            Assert.Equal(1, targetRolledBack);
+            Assert.Equal(1, sourceRestored);
+            Assert.True(targetSplit.IsPresented);
+            Assert.Same(targetLeft, targetSplit.Foreground);
+            Assert.Contains(moving, source.Members);
+            Assert.DoesNotContain(moving, target.Members);
+        }
+        finally
+        {
+            fx.Manager.TabTransferred -= orderObserver;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PR #23 Review Finding 3 (Codex P2 r4844337198): Workspace-wide manual close
+    // records rule exclusions for all live members (automatic teardown does not).
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ReviewFinding03_WorkspaceManualClose_RecordsRuleExclusionsForAllLiveMembers_AutomaticTeardownDoesNot()
+    {
+        using var fx = new RemediationFixture(memberCount: 2);
+        var fakeHook = new FakeRuleHookHost();
+        using var engine = new WorkspaceRuleEngine(
+            fx.Log,
+            fakeHook,
+            isOwnOrCaptured: _ => false,
+            isElevatedOrIndeterminate: _ => false,
+            isEligibleTopLevelWindow: _ => true);
+
+        CapturedWindow m0 = fx.Members[0];
+        CapturedWindow m1 = fx.Members[1];
+        m0.ExePath = @"C:\Apps\Alpha.exe";
+        m0.OriginalClassName = "AlphaWnd";
+        m1.ExePath = @"C:\Apps\Beta.exe";
+        m1.OriginalClassName = "BetaWnd";
+
+        Group manualGroup = fx.Manager.CreateGroup("ManualClose");
+        manualGroup.Members.Add(m0);
+        manualGroup.Members.Add(m1);
+
+        using var manualVmGuard = new DetachGuard(new GroupViewModel(manualGroup, fx.Manager, fx.Icons, fx.Log));
+        manualVmGuard.ViewModel.MemberManuallyDetachedOrClosed += (_, member) =>
+        {
+            engine.RecordManualDetachOrClose(member.Hwnd, member.ProcessId, member.ExePath);
+            engine.RecordManualDetachOrClose(member.ExePath, member.OriginalClassName);
+        };
+
+        // Simulate ContainerWindow_Closing Yes/No manual workspace close.
+        manualVmGuard.ViewModel.RecordManualCloseForAllMembers();
+        Assert.True(manualVmGuard.ViewModel.CloseGroup());
+
+        Assert.True(engine.IsExcluded(m0.Hwnd, m0.ProcessId, m0.ExePath, m0.OriginalClassName));
+        Assert.True(engine.IsExcluded(m1.Hwnd, m1.ProcessId, m1.ExePath, m1.OriginalClassName));
+        // Reopened window of same app/class is also excluded for the session.
+        Assert.True(engine.IsExcluded(new IntPtr(0xBEEF), 9999, m0.ExePath, m0.OriginalClassName));
+
+        // Automatic teardown (SessionEnding / WinEventMonitor failure) must NOT emit manual exclusions.
+        using var autoEngine = new WorkspaceRuleEngine(
+            fx.Log,
+            new FakeRuleHookHost(),
+            isOwnOrCaptured: _ => false,
+            isElevatedOrIndeterminate: _ => false,
+            isEligibleTopLevelWindow: _ => true);
+        Group autoGroup = fx.Manager.CreateGroup("AutoTeardown");
+        autoGroup.Members.Add(m0);
+        using var autoVmGuard = new DetachGuard(new GroupViewModel(autoGroup, fx.Manager, fx.Icons, fx.Log));
+        int autoManualEvents = 0;
+        autoVmGuard.ViewModel.MemberManuallyDetachedOrClosed += (_, _) => autoManualEvents++;
+        autoVmGuard.ViewModel.ClearReleasedTabsAfterSessionEnding();
+
+        Assert.Equal(0, autoManualEvents);
+        Assert.False(autoEngine.IsExcluded(m0.Hwnd, m0.ProcessId, m0.ExePath, m0.OriginalClassName));
+    }
+
+    // -------------------------------------------------------------------------
+    // PR #23 Review Finding 4 (Adversarial P2): All 3 primary manual pop-out
+    // paths route through DetachTabManually, and ContainerWindow_Closing records
+    // manual close exclusions before CloseGroup.
+    // -------------------------------------------------------------------------
+
+    [Fact]
+    public void ReviewFinding04_ManualPopOutPathsAndWorkspaceClose_RouteThroughManualExclusionHooks()
+    {
+        string containerSource = File.ReadAllText(Path.Combine(FindRepoRoot(), "Views", "ContainerWindow.xaml.cs"));
+
+        // Extract method bodies for PopOutTab, PopOutSplitHalf, and TabsListBox_MouseMove.
+        string popOutTabBody = ExtractMethodSnippet(containerSource, "private void PopOutTab(TabViewModel tab)");
+        Assert.Contains("_viewModel.DetachTabManually(tab);", popOutTabBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("_viewModel.ReleaseTab(", popOutTabBody, StringComparison.Ordinal);
+
+        string popOutSplitHalfBody = ExtractMethodSnippet(containerSource, "private bool PopOutSplitHalf(Button button)");
+        Assert.Contains("_viewModel.DetachTabManually(target);", popOutSplitHalfBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("_viewModel.ReleaseTab(", popOutSplitHalfBody, StringComparison.Ordinal);
+
+        string mouseMoveBody = ExtractMethodSnippet(containerSource, "private void TabsListBox_MouseMove(object sender, MouseEventArgs e)");
+        Assert.Contains("_viewModel.DetachTabManually(tab);", mouseMoveBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("_viewModel.ReleaseTab(", mouseMoveBody, StringComparison.Ordinal);
+
+        string closingBody = ExtractMethodSnippet(containerSource, "private void ContainerWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)");
+        int firstRecord = closingBody.IndexOf("_viewModel.RecordManualCloseForAllMembers();", StringComparison.Ordinal);
+        int secondRecord = closingBody.IndexOf("_viewModel.RecordManualCloseForAllMembers();", firstRecord + 1, StringComparison.Ordinal);
+        Assert.True(firstRecord > 0, "Expected RecordManualCloseForAllMembers in MessageBoxResult.Yes branch.");
+        Assert.True(secondRecord > firstRecord, "Expected RecordManualCloseForAllMembers in MessageBoxResult.No branch.");
+    }
+
+    private static string ExtractMethodSnippet(string source, string signature)
+    {
+        int start = source.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Method signature not found: {signature}");
+        int braceStart = source.IndexOf('{', start);
+        Assert.True(braceStart >= 0);
+        int depth = 0;
+        for (int i = braceStart; i < source.Length; i++)
+        {
+            if (source[i] == '{') depth++;
+            else if (source[i] == '}')
+            {
+                depth--;
+                if (depth == 0)
+                    return source.Substring(start, i - start + 1);
+            }
+        }
+        throw new InvalidOperationException($"Unclosed method body for {signature}");
     }
 
     // -------------------------------------------------------------------------

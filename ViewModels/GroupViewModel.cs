@@ -456,6 +456,18 @@ public sealed class GroupViewModel : ViewModelBase
             OnPopOutRequested(this, tab);
     }
 
+    /// <summary>
+    /// Records manual detach/close exclusions for all live members when the
+    /// user deliberately closes an entire workspace (Yes or No on the close
+    /// prompt). Automatic teardown paths (SessionEnding, Application_Exit,
+    /// WinEventMonitor failure) must never call this.
+    /// </summary>
+    public void RecordManualCloseForAllMembers()
+    {
+        foreach (TabViewModel tab in Tabs.ToList())
+            MemberManuallyDetachedOrClosed?.Invoke(this, tab.Model);
+    }
+
     public int DetachOtherUnpinnedTabs(TabViewModel keepTab)
     {
         if (keepTab == null)

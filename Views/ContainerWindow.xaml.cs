@@ -1122,6 +1122,7 @@ public partial class ContainerWindow : Window
                 if (e.Cancel)
                     break;
 
+                _viewModel.RecordManualCloseForAllMembers();
                 if (!_viewModel.CloseGroup())
                 {
                     e.Cancel = true;
@@ -1142,6 +1143,7 @@ public partial class ContainerWindow : Window
                 break;
 
             case MessageBoxResult.No:
+                _viewModel.RecordManualCloseForAllMembers();
                 if (!_viewModel.CloseGroup())
                     e.Cancel = true;
                 break;
@@ -2383,7 +2385,7 @@ public partial class ContainerWindow : Window
     {
         _log.Log($"TAB[popout-button] guest=0x{tab.Model.Hwnd.ToInt64():X}");
         EndDrag();
-        _viewModel.ReleaseTab(tab);
+        _viewModel.DetachTabManually(tab);
     }
 
     private void TabClose_Click(object sender, RoutedEventArgs e)
@@ -2482,7 +2484,7 @@ public partial class ContainerWindow : Window
             return false;
         _log.Log($"TAB[popout-button] guest=0x{target.Model.Hwnd.ToInt64():X} (split half)");
         EndDrag();
-        _viewModel.ReleaseTab(target);
+        _viewModel.DetachTabManually(target);
         return true;
     }
 
@@ -4540,7 +4542,7 @@ public partial class ContainerWindow : Window
             TabViewModel? tab = _tabDrag.DraggedTab;
             EndDrag();
             if (tab != null)
-                _viewModel.ReleaseTab(tab);
+                _viewModel.DetachTabManually(tab);
             return;
         }
 

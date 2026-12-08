@@ -1070,7 +1070,9 @@ _shepherd.HideProvenance = hideProvenance;
                 prepareSourceSplitExit: sourceContainer != null ? sourceContainer.PrepareMemberForTransfer : null,
                 isVisibleInSource: sourceContainer != null ? sourceContainer.IsMemberVisibleInPresentation : null,
                 activateInTarget: (_, transferred) => targetContainer.ActivateTransferredTab(transferred),
-                prepareTargetPresentation: (_, transferred) => targetContainer.PrepareTargetForTransferredTab(transferred));
+                prepareTargetPresentation: (_, transferred) => targetContainer.PrepareTargetForTransferredTab(transferred),
+                restoreSourcePresentation: sourceContainer != null ? sourceContainer.RestoreSourcePresentationAfterFailedTransfer : null,
+                rollbackTargetPresentation: targetContainer.RollbackFailedTransferPresentation);
 
             if (outcome != TabTransferOutcome.Succeeded)
             {
@@ -1257,6 +1259,12 @@ _shepherd.HideProvenance = hideProvenance;
         if (!_groups.CaptureAllowed || _pickerOpen || _containers.Values.Any(c => c.IsClosePromptOpen))
         {
             _log.Log($"RULES[{source}] skipped capture for 0x{target.Hwnd.ToInt64():X}: capture admission paused or modal open.");
+            return;
+        }
+
+        if (!WorkspaceRuleEngine.IsEligibleTopLevelWindow(target.Hwnd))
+        {
+            _log.Log($"RULES[{source}] skipped capture for 0x{target.Hwnd.ToInt64():X}: target is not an eligible top-level window.");
             return;
         }
 

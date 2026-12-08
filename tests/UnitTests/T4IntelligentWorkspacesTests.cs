@@ -612,7 +612,8 @@ public sealed class T4IntelligentWorkspacesTests : IDisposable
             _log,
             hookHost,
             isOwnOrCaptured: _ => false,
-            isElevatedOrIndeterminate: pid => pid == 9999);
+            isElevatedOrIndeterminate: pid => pid == 9999,
+            isEligibleTopLevelWindow: _ => true);
 
         var rule = new WorkspaceRule
         {

@@ -76,6 +76,18 @@ public partial class ContainerWindow
         }
     }
 
+    internal void RollbackFailedTransferPresentation()
+    {
+        SyncShepherdActiveWindow();
+        RelayoutGuests();
+    }
+
+    internal void RestoreSourcePresentationAfterFailedTransfer()
+    {
+        SyncShepherdActiveWindow();
+        RelayoutGuests();
+    }
+
     internal bool IsMemberVisibleInPresentation(CapturedWindow member)
     {
         if (member == null)
