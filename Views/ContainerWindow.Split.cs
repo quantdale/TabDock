@@ -630,7 +630,10 @@ public partial class ContainerWindow
         double widthDip = Math.Max(1.0, bottomRightDip.X - topLeftDip.X);
         double heightDip = Math.Max(1.0, bottomRightDip.Y - topLeftDip.Y);
 
-        SplitDividerThumb.Cursor = _splitController.Preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop
+        bool isHorizontalDivider = divider.Width != divider.Height
+            ? divider.Width > divider.Height
+            : LayoutGeometryEngine.IsFirstDividerHorizontal(_splitController.Preset);
+        SplitDividerThumb.Cursor = isHorizontalDivider
             ? Cursors.SizeNS
             : Cursors.SizeWE;
         SplitDividerThumb.Width = widthDip;
@@ -657,12 +660,11 @@ public partial class ContainerWindow
         if (!NativeMethods.GetCursorPos(out NativeMethods.POINT cursorPt))
             return;
 
-        bool isRows = _splitController.Preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop;
-        int firstMin = isRows ? _constraintMinHeights[0] : _constraintMinWidths[0];
-        int secondMin = isRows ? _constraintMinHeights[1] : _constraintMinWidths[1];
+        LayoutPresetKind preset = _splitController.Preset;
+        (int firstMin, int secondMin) = GetFirstDividerAxisMinima(preset);
         double clampedRatio = LayoutGeometryEngine.ComputeRatioFromPhysicalCursor(
             content,
-            _splitController.Preset,
+            preset,
             cursorPt.x,
             cursorPt.y,
             firstMin,
@@ -671,6 +673,21 @@ public partial class ContainerWindow
 
         ApplySplitRatio(clampedRatio, persist: false);
     }
+
+    private (int FirstMin, int SecondMin) GetFirstDividerAxisMinima(LayoutPresetKind preset) => preset switch
+    {
+        LayoutPresetKind.QuadGrid => (
+            Math.Max(_constraintMinHeights[0], _constraintMinHeights[1]),
+            Math.Max(_constraintMinHeights[2], _constraintMinHeights[3])),
+        LayoutPresetKind.TripleMainTop => (
+            _constraintMinHeights[0],
+            Math.Max(_constraintMinHeights[1], _constraintMinHeights[2])),
+        LayoutPresetKind.DualRows => (_constraintMinHeights[0], _constraintMinHeights[1]),
+        LayoutPresetKind.TripleMainLeft => (
+            _constraintMinWidths[0],
+            Math.Max(_constraintMinWidths[1], _constraintMinWidths[2])),
+        _ => (_constraintMinWidths[0], _constraintMinWidths[1]),
+    };
 
     private void SplitDividerThumb_DragCompleted(object sender, DragCompletedEventArgs e)
     {
@@ -690,7 +707,10 @@ public partial class ContainerWindow
     {
         if (!IsSplitPresented)
             return false;
-        return ApplySplitRatio(_splitController.PrimaryRatio + delta, persist: true);
+        double currentRatio = _splitController.Preset == LayoutPresetKind.QuadGrid
+            ? _splitController.SecondaryRatio
+            : _splitController.PrimaryRatio;
+        return ApplySplitRatio(currentRatio + delta, persist: true);
     }
 
     private bool ApplySplitRatio(double desiredRatio, bool persist)
@@ -698,13 +718,13 @@ public partial class ContainerWindow
         if (!IsSplitPresented)
             return false;
 
+        LayoutPresetKind preset = _splitController.Preset;
         double clamped = LayoutGeometryEngine.ClampRatio(desiredRatio);
         if (TryGetContentAreaScreenRect(out NativeMethods.RECT content) && content.Width > 0 && content.Height > 0)
         {
-            bool isRows = _splitController.Preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop;
+            bool isRows = LayoutGeometryEngine.IsFirstDividerHorizontal(preset);
             int axisLength = isRows ? content.Height : content.Width;
-            int firstMin = isRows ? _constraintMinHeights[0] : _constraintMinWidths[0];
-            int secondMin = isRows ? _constraintMinHeights[1] : _constraintMinWidths[1];
+            (int firstMin, int secondMin) = GetFirstDividerAxisMinima(preset);
             clamped = LayoutGeometryEngine.ClampRatioForMinima(
                 desiredRatio,
                 axisLength,
@@ -713,7 +733,10 @@ public partial class ContainerWindow
                 GetCurrentDividerPhysicalPx());
         }
 
-        if (!_splitController.SetRatio(clamped))
+        bool updated = preset == LayoutPresetKind.QuadGrid
+            ? _splitController.SetSecondaryRatio(clamped)
+            : _splitController.SetRatio(clamped);
+        if (!updated)
             return false;
 
         _constraintDirty = true;

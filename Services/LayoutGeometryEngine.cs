@@ -447,11 +447,19 @@ public static class LayoutGeometryEngine
     }
 
     /// <summary>
-    /// Computes the clamped dual-pane primary ratio directly from a physical
-    /// screen cursor coordinate relative to the content area's physical rect.
-    /// Idempotent across repeated drag ticks at the same screen coordinate
-    /// (immune to Thumb/Popup offset compounding) and signed-origin safe for
-    /// negative secondary-monitor coordinates.
+    /// Returns true when the preset's first divider (<c>Dividers[0]</c>) is a
+    /// horizontal bar separating top/bottom regions (<see cref="LayoutPresetKind.DualRows"/>,
+    /// <see cref="LayoutPresetKind.TripleMainTop"/>, or <see cref="LayoutPresetKind.QuadGrid"/>).
+    /// </summary>
+    public static bool IsFirstDividerHorizontal(LayoutPresetKind preset)
+        => preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop or LayoutPresetKind.QuadGrid;
+
+    /// <summary>
+    /// Computes the clamped primary (or row, for <see cref="LayoutPresetKind.QuadGrid"/>)
+    /// split ratio directly from a physical screen cursor coordinate relative to
+    /// the content area's physical rect. Idempotent across repeated drag ticks at
+    /// the same screen coordinate (immune to Thumb/Popup offset compounding) and
+    /// signed-origin safe for negative secondary-monitor coordinates.
     /// </summary>
     public static double ComputeRatioFromPhysicalCursor(
         NativeMethods.RECT content,
@@ -462,7 +470,7 @@ public static class LayoutGeometryEngine
         int secondMinPx,
         int dividerPx = 0)
     {
-        bool isRows = preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop;
+        bool isRows = IsFirstDividerHorizontal(preset);
         int effDiv = Math.Max(0, dividerPx);
         int axisLength = isRows ? content.Height : content.Width;
         if (axisLength <= 0)

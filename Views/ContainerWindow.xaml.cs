@@ -1016,8 +1016,10 @@ public partial class ContainerWindow : Window
             _viewModel.Tabs.Select(t => t.Model).ToArray(),
             _viewModel.ActiveTab?.Model,
             backward,
-            compositePresented: IsSplitPresented && !_splitController.IsTemporarilyMaximized,
-            presentedCompositeMembers: _splitController.PresentedMembers,
+            compositePresented: IsSplitPresented,
+            presentedCompositeMembers: IsSplitPresented
+                ? _splitController.PresentedComposite?.Members
+                : null,
             compositeForeground: _splitController.Foreground);
         if (decision.Kind == TabNavigationPolicy.NavigationKind.NotNavigable || decision.Target == null)
             return false;
@@ -1315,10 +1317,11 @@ public partial class ContainerWindow : Window
                 HideSplitDividerPopup();
                 if (IsSplitPresented)
                 {
-                    WindowHideOutcome leftOutcome = _shepherd.Hide(_splitController.Left!);
-                    LogHidePending(_splitController.Left!, leftOutcome);
-                    WindowHideOutcome rightOutcome = _shepherd.Hide(_splitController.Right!);
-                    LogHidePending(_splitController.Right!, rightOutcome);
+                    foreach (CapturedWindow member in _splitController.PresentedMembers)
+                    {
+                        WindowHideOutcome outcome = _shepherd.Hide(member);
+                        LogHidePending(member, outcome);
+                    }
                 }
                 else if (ShepherdActiveWindow != null)
                 {
@@ -2248,16 +2251,11 @@ public partial class ContainerWindow : Window
         if (IsSplitPresented)
         {
             LayoutSplitPanes();
-            CapturedWindow? left = _splitController.Left;
-            CapturedWindow? right = _splitController.Right;
-            if (left == null || right == null)
+            IReadOnlyList<CapturedWindow> ordered = GetOrderedPresentedSplitMembers();
+            if (ordered.Count == 0)
                 return;
 
-            CapturedWindow top = _splitController.Foreground ?? right;
-            if (!ReferenceEquals(top, left) && !ReferenceEquals(top, right))
-                top = right;
-            CapturedWindow bottom = ReferenceEquals(top, left) ? right : left;
-            _shepherd.PairGuestsBelowPopup(_containerHwnd, popupHwnd, top, bottom);
+            _shepherd.PairGuestsBelowPopup(_containerHwnd, popupHwnd, ordered);
             return;
         }
 
@@ -3690,6 +3688,11 @@ public partial class ContainerWindow : Window
                 {
                     WindowHideOutcome hideOutcome = _shepherd.Hide(hiddenCandidate);
                     LogHidePending(hiddenCandidate, hideOutcome);
+                    if (hideOutcome == WindowHideOutcome.RecoveryPending)
+                    {
+                        HideSplitDividerPopup();
+                        return;
+                    }
                 }
             }
         }
@@ -4193,7 +4196,7 @@ public partial class ContainerWindow : Window
         // otherwise only the active tab is restored eagerly.
         if (IsSplitPresented)
         {
-            if (!IsSplitMember(window))
+            if (!_splitController.IsPresentedMember(window))
                 return;
         }
         else if (_viewModel.ActiveTab?.Model != window)
@@ -4226,7 +4229,7 @@ public partial class ContainerWindow : Window
             // sync to still own this guest (ContainerWindow_Closed nulls it).
             if (IsSplitPresented)
             {
-                if (!IsSplitMember(window))
+                if (!_splitController.IsPresentedMember(window))
                     return;
             }
             else if (ShepherdActiveWindow != window || _viewModel.ActiveTab?.Model != window)
@@ -4273,7 +4276,7 @@ public partial class ContainerWindow : Window
         // title bar; otherwise only the active tab is tracked.
         if (IsSplitPresented)
         {
-            if (!IsSplitMember(window))
+            if (!_splitController.IsPresentedMember(window))
                 return;
         }
         else if (_viewModel.ActiveTab?.Model != window)
@@ -4319,7 +4322,7 @@ public partial class ContainerWindow : Window
                 || !NativeMethods.IsWindowVisible(window.Hwnd))
                 return;
 
-            if (IsSplitPresented && IsSplitMember(window))
+            if (IsSplitPresented && _splitController.IsPresentedMember(window))
             {
                 _constraintDirty = true;
                 _paneContainment.InvalidateAll();
@@ -4365,11 +4368,11 @@ public partial class ContainerWindow : Window
         // Iconic is owned by the minimize timer path; do not fight it here.
         if (NativeMethods.IsIconic(window.Hwnd))
             return;
-        bool isSplitMember = IsSplitMember(window);
+        bool isPresentedSplitMember = _splitController.IsPresentedMember(window);
         bool shouldBeVisible;
         if (IsSplitPresented)
         {
-            if (!isSplitMember)
+            if (!isPresentedSplitMember)
                 return;
             shouldBeVisible = true;
         }

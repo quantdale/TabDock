@@ -606,4 +606,215 @@ public sealed class MultiPaneAndCompositesTests
             }
         }
     }
+
+    [Fact]
+    public void ResumeMember_OnDormantCompositeWithPriorTemporaryMaximize_ClearsMaximizeAndPresentsClickedSibling()
+    {
+        var ops = new RecordingOps();
+        var controller = new SplitPresentationController(ops, _ => true);
+        CapturedWindow a = Guest(101);
+        CapturedWindow b = Guest(102);
+        CapturedWindow c = Guest(103);
+        CapturedWindow d = Guest(104);
+
+        SplitTransitionResult defined = controller.DefineComposite(
+            LayoutPresetKind.TripleMainLeft,
+            new[] { a, b, c },
+            focusedMember: a);
+        Assert.True(defined.Committed);
+
+        // Temporarily maximize slot 0 (a), then suspend the composite for non-member d.
+        Assert.True(controller.ToggleTemporaryMaximize(a));
+        Assert.True(controller.IsTemporarilyMaximized);
+        Assert.Same(a, controller.TemporarilyMaximizedMember);
+
+        Assert.True(controller.SuspendForGuest(d));
+        Assert.False(controller.IsPresented);
+
+        // Resuming the dormant composite by clicking sibling b must clear the
+        // stale temporary-maximize state so b is presented and foregrounded cleanly.
+        bool resumed = controller.ResumeMember(b, currentSingleGuest: d);
+        Assert.True(resumed);
+        Assert.True(controller.IsPresented);
+        Assert.False(controller.IsTemporarilyMaximized);
+        Assert.Null(controller.TemporarilyMaximizedMember);
+        Assert.Same(b, controller.Foreground);
+        Assert.Equal(3, controller.PresentedMembers.Count);
+        Assert.True(controller.IsPresentedMember(a));
+        Assert.True(controller.IsPresentedMember(b));
+        Assert.True(controller.IsPresentedMember(c));
+    }
+
+    [Fact]
+    public void ResolveCtrlTab_WhenTemporarilyMaximizedWithInterleavedNonMember_AdvancesToSiblingCompositeMember()
+    {
+        var ops = new RecordingOps();
+        var controller = new SplitPresentationController(ops, _ => true);
+        CapturedWindow a = Guest(111);
+        CapturedWindow x = Guest(112); // Interleaved non-member tab right after a in _viewModel.Tabs
+        CapturedWindow b = Guest(113);
+        CapturedWindow c = Guest(114);
+
+        Assert.True(controller.DefineComposite(
+            LayoutPresetKind.TripleMainLeft,
+            new[] { a, b, c },
+            focusedMember: a).Committed);
+        Assert.True(controller.ToggleTemporaryMaximize(a));
+        Assert.True(controller.IsTemporarilyMaximized);
+
+        CapturedWindow[] tabsInOrder = { a, x, b, c };
+
+        // Forward Ctrl+Tab while temporarily maximized must advance to sibling b via FocusSplitMember
+        // rather than routing ActivateTab to interleaved non-member x (which would deadlock).
+        TabNavigationPolicy.Decision forward = TabNavigationPolicy.ResolveCtrlTab(
+            tabsInOrder,
+            activeTab: a,
+            backward: false,
+            compositePresented: controller.IsPresented,
+            presentedCompositeMembers: controller.PresentedComposite?.Members,
+            compositeForeground: controller.Foreground);
+        Assert.Equal(TabNavigationPolicy.NavigationKind.FocusSplitMember, forward.Kind);
+        Assert.Same(b, forward.Target);
+
+        // Backward Ctrl+Shift+Tab wraps cleanly to sibling c.
+        TabNavigationPolicy.Decision backward = TabNavigationPolicy.ResolveCtrlTab(
+            tabsInOrder,
+            activeTab: a,
+            backward: true,
+            compositePresented: controller.IsPresented,
+            presentedCompositeMembers: controller.PresentedComposite?.Members,
+            compositeForeground: controller.Foreground);
+        Assert.Equal(TabNavigationPolicy.NavigationKind.FocusSplitMember, backward.Kind);
+        Assert.Same(c, backward.Target);
+    }
+
+    [Fact]
+    public void QuadGrid_FirstDivider_IsHorizontal_AndComputesRatioAlongYAxisUpdatingSecondaryRatio()
+    {
+        Assert.True(LayoutGeometryEngine.IsFirstDividerHorizontal(LayoutPresetKind.QuadGrid));
+        Assert.True(LayoutGeometryEngine.IsFirstDividerHorizontal(LayoutPresetKind.DualRows));
+        Assert.True(LayoutGeometryEngine.IsFirstDividerHorizontal(LayoutPresetKind.TripleMainTop));
+        Assert.False(LayoutGeometryEngine.IsFirstDividerHorizontal(LayoutPresetKind.DualColumns));
+        Assert.False(LayoutGeometryEngine.IsFirstDividerHorizontal(LayoutPresetKind.TripleMainLeft));
+        Assert.False(LayoutGeometryEngine.IsFirstDividerHorizontal(LayoutPresetKind.TripleColumns));
+
+        var content = new NativeMethods.RECT { left = 0, top = 0, right = 1600, bottom = 1000 };
+        LayoutPartitionResult partition = LayoutGeometryEngine.Partition(
+            content, LayoutPresetKind.QuadGrid, primaryRatio: 0.5, secondaryRatio: 0.5, dividerPx: 4);
+        Assert.NotEmpty(partition.Dividers);
+        Assert.True(partition.Dividers[0].Width > partition.Dividers[0].Height,
+            "QuadGrid Dividers[0] must be horizontal.");
+
+        // Moving X while holding Y constant must not change the computed QuadGrid divider ratio.
+        double ratioAtLeftX = LayoutGeometryEngine.ComputeRatioFromPhysicalCursor(
+            content, LayoutPresetKind.QuadGrid, cursorScreenX: 100, cursorScreenY: 700, firstMinPx: 200, secondMinPx: 200, dividerPx: 4);
+        double ratioAtRightX = LayoutGeometryEngine.ComputeRatioFromPhysicalCursor(
+            content, LayoutPresetKind.QuadGrid, cursorScreenX: 1500, cursorScreenY: 700, firstMinPx: 200, secondMinPx: 200, dividerPx: 4);
+        Assert.Equal(ratioAtLeftX, ratioAtRightX, precision: 6);
+        Assert.InRange(ratioAtLeftX, 0.68, 0.72);
+
+        // Row minima must clamp extreme Y cursor positions.
+        double clampedTop = LayoutGeometryEngine.ComputeRatioFromPhysicalCursor(
+            content, LayoutPresetKind.QuadGrid, cursorScreenX: 800, cursorScreenY: 50, firstMinPx: 300, secondMinPx: 200, dividerPx: 4);
+        Assert.True(clampedTop >= 0.30, $"Expected top row minimum clamp >= 0.30, got {clampedTop}");
+
+        // Applying SecondaryRatio moves QuadGrid Dividers[0] vertically.
+        var ops = new RecordingOps();
+        var controller = new SplitPresentationController(ops, _ => true);
+        Assert.True(controller.DefineComposite(
+            LayoutPresetKind.QuadGrid,
+            new[] { Guest(121), Guest(122), Guest(123), Guest(124) }).Committed);
+        Assert.True(controller.SetSecondaryRatio(ratioAtLeftX));
+        Assert.Equal(ratioAtLeftX, controller.SecondaryRatio, precision: 6);
+
+        LayoutPartitionResult resized = LayoutGeometryEngine.Partition(
+            content, LayoutPresetKind.QuadGrid, controller.PrimaryRatio, controller.SecondaryRatio, dividerPx: 4);
+        Assert.True(resized.Dividers[0].top > partition.Dividers[0].top,
+            "Increasing QuadGrid SecondaryRatio must move horizontal Dividers[0] downward.");
+    }
+
+    [Fact]
+    public void ContainerWindow_SplitRemediationContracts_EnforceAllPresentedMembersFailClosedAndGuards()
+    {
+        string root = FindRepoRoot();
+        string mainSource = File.ReadAllText(Path.Combine(root, "Views", "ContainerWindow.xaml.cs"));
+        string splitSource = File.ReadAllText(Path.Combine(root, "Views", "ContainerWindow.Split.cs"));
+
+        // 1. ContainerWindow_StateChanged minimizes all PresentedMembers, not hardcoded Left/Right.
+        string stateChanged = ExtractMethodBody(mainSource, "private void ContainerWindow_StateChanged");
+        Assert.Contains("foreach (CapturedWindow member in _splitController.PresentedMembers)", stateChanged);
+        Assert.DoesNotContain("_shepherd.Hide(_splitController.Left!)", stateChanged);
+        Assert.DoesNotContain("_shepherd.Hide(_splitController.Right!)", stateChanged);
+
+        // 2. LayoutSplitPanes degradation hide fails closed on RecoveryPending.
+        string layoutSplitPanes = ExtractMethodBody(mainSource, "private void LayoutSplitPanes");
+        Assert.Contains("if (hideOutcome == WindowHideOutcome.RecoveryPending)", layoutSplitPanes);
+        Assert.Contains("HideSplitDividerPopup();", layoutSplitPanes);
+
+        // 3. ContextMenu popup z-order pairing uses GetOrderedPresentedSplitMembers() + multi-pane overload.
+        int popupAnchorIdx = mainSource.IndexOf("popup HWND unavailable at Opened", StringComparison.Ordinal);
+        Assert.True(popupAnchorIdx > 0);
+        string popupBlock = mainSource.Substring(popupAnchorIdx, Math.Min(900, mainSource.Length - popupAnchorIdx));
+        Assert.Contains("GetOrderedPresentedSplitMembers()", popupBlock);
+        Assert.Contains("_shepherd.PairGuestsBelowPopup(_containerHwnd, popupHwnd, ordered)", popupBlock);
+
+        // 4. NavigateTabs passes PresentedComposite?.Members even when temporarily maximized.
+        string navigateTabs = ExtractMethodBody(mainSource, "internal bool NavigateTabs");
+        Assert.Contains("compositePresented: IsSplitPresented,", navigateTabs);
+        Assert.Contains("_splitController.PresentedComposite?.Members", navigateTabs);
+
+        // 5. Drift / minimize / move-size handlers guard on IsPresentedMember, not IsSplitMember.
+        string restoreMinimized = ExtractMethodBody(mainSource, "public void RestoreMinimizedWindow");
+        Assert.Contains("_splitController.IsPresentedMember(window)", restoreMinimized);
+        Assert.DoesNotContain("IsSplitMember(window)", restoreMinimized);
+
+        string noteMoveSize = ExtractMethodBody(mainSource, "public void NoteGuestMoveSize");
+        Assert.Contains("_splitController.IsPresentedMember(window)", noteMoveSize);
+        Assert.DoesNotContain("IsSplitMember(window)", noteMoveSize);
+
+        string reconcileDrift = ExtractMethodBody(mainSource, "public void ReconcilePresentationDrift");
+        Assert.Contains("_splitController.IsPresentedMember(window)", reconcileDrift);
+        Assert.DoesNotContain("IsSplitMember(window)", reconcileDrift);
+
+        // 6. QuadGrid divider cursor and SecondaryRatio routing in ContainerWindow.Split.cs.
+        string syncDivider = ExtractMethodBody(splitSource, "private void SyncSplitDividerPopup");
+        Assert.Contains("LayoutGeometryEngine.IsFirstDividerHorizontal", syncDivider);
+
+        string applyRatio = ExtractMethodBody(splitSource, "private bool ApplySplitRatio");
+        Assert.Contains("LayoutPresetKind.QuadGrid", applyRatio);
+        Assert.Contains("_splitController.SetSecondaryRatio(clamped)", applyRatio);
+    }
+
+    private static string ExtractMethodBody(string source, string signaturePrefix)
+    {
+        int start = source.IndexOf(signaturePrefix, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Method '{signaturePrefix}' not found.");
+        int braceStart = source.IndexOf('{', start);
+        Assert.True(braceStart >= 0, $"Opening brace for '{signaturePrefix}' not found.");
+        int depth = 0;
+        for (int i = braceStart; i < source.Length; i++)
+        {
+            if (source[i] == '{')
+                depth++;
+            else if (source[i] == '}')
+            {
+                depth--;
+                if (depth == 0)
+                    return source.Substring(start, i - start + 1);
+            }
+        }
+        throw new InvalidOperationException($"Unbalanced braces in '{signaturePrefix}'.");
+    }
+
+    private static string FindRepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "TabDock.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("Could not locate TabDock.sln above test output directory.");
+    }
 }

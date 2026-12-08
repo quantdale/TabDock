@@ -642,6 +642,7 @@ public sealed class SplitPresentationController
                 return false;
         }
 
+        target.TemporarilyMaximizedMember = null;
         CommitDesired(nextGeneration, target, member);
         DisarmSettle();
         return true;
