@@ -27,6 +27,11 @@ public partial class App : Application
     private WindowShepherdService _shepherd = null!;
     private PersistenceService _persistence = null!;
     private SettingsService _settings = null!;
+    private TemplatesService _templates = null!;
+    private WorkspaceRestorationService _restoration = null!;
+    private WorkspaceRuleEngine _ruleEngine = null!;
+    private StartupRegistrationService _startupRegistration = null!;
+    internal StartupRegistrationService StartupRegistration => _startupRegistration;
     private GroupManager _groups = null!;
     private WinEventMonitor _events = null!;
     private GuestLifecycleService _guestLifecycle = null!;
@@ -151,7 +156,14 @@ public partial class App : Application
             _persistence = new PersistenceService(_log);
             _settings = new SettingsService(_log);
             _settings.Load();
+            _templates = new TemplatesService(_log);
+            _templates.Load();
             _groups = new GroupManager(_shepherd, _persistence, _log);
+            _restoration = new WorkspaceRestorationService(_groups, _icons, _log);
+            _ruleEngine = new WorkspaceRuleEngine(_groups, _log);
+            _ruleEngine.Configure(_settings.Current.Intelligence.EnableAutoGroupRules, _templates.GetRules());
+            _templates.TemplatesChanged += (_, _) => _ruleEngine.Configure(_settings.Current.Intelligence.EnableAutoGroupRules, _templates.GetRules());
+            _startupRegistration = new StartupRegistrationService(_log);
             _events = new WinEventMonitor(_groups.GetCapturedWindow, _log);
             _hotkey = new HotkeyService(_log);
             _hotkey.ApplyBindings(_settings.Current.Shortcuts);
@@ -185,7 +197,7 @@ _shepherd.HideProvenance = hideProvenance;
             // reports are diagnosable even when the machine is not reachable.
             _log.Log($"ENV[startup] {EnvironmentFingerprint.Platform} | {EnvironmentFingerprint.DescribeMonitors()}");
 
-            _mainViewModel = new MainViewModel(_groups);
+            _mainViewModel = new MainViewModel(_groups, _templates);
             // Launcher visibility is a read-only projection. It deliberately
             // skips PendingRecoveryService's temporary-fragment sweep and
             // never acquires the supervised recovery lease or performs native
@@ -195,6 +207,9 @@ _shepherd.HideProvenance = hideProvenance;
             _mainViewModel.CaptureRequested += OnCaptureRequested;
             _mainViewModel.ExitRequested += OnExitRequested;
             _mainViewModel.OpenGroupRequested += OnLauncherOpenGroupRequested;
+            _mainViewModel.RestoreGroupRequested += OnRestoreGroupRequested;
+            _mainViewModel.RestoreTemplateRequested += OnRestoreTemplateRequested;
+            _mainViewModel.DeleteGroupRequested += OnDashboardDeleteGroupRequested;
 
             _mainWindow = new MainWindow(_mainViewModel);
             // Null the reference on close: the app can outlive the launcher
@@ -404,6 +419,7 @@ _shepherd.HideProvenance = hideProvenance;
         {
             FlushJournalGuarded("application exit");
             StopWinEventMonitorRetry();
+            _ruleEngine?.Dispose();
             _events?.Dispose();
             _winEventMonitorDisposed = true;
             _hotkey?.Dispose();
@@ -774,6 +790,107 @@ _shepherd.HideProvenance = hideProvenance;
 
         _hotkey.ApplyBindings(updated.Shortcuts);
         _mainViewModel?.UpdateHotkeyBindings(_hotkey.BindingResults);
+        _ruleEngine?.Configure(updated.Intelligence.EnableAutoGroupRules, _templates.GetRules());
+    }
+
+    private void ShowDashboard()
+    {
+        if (_mainViewModel == null)
+            return;
+
+        if (_mainWindow == null)
+        {
+            _mainWindow = new MainWindow(_mainViewModel);
+            _mainWindow.Closed += (_, _) =>
+            {
+                _log.Log("MainWindow closed.");
+                _mainWindow = null;
+            };
+            _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
+        }
+
+        RefreshLauncherRecoveryAttention();
+        if (_mainWindow.WindowState == WindowState.Minimized)
+            _mainWindow.WindowState = WindowState.Normal;
+        _mainWindow.Show();
+        _mainWindow.Activate();
+    }
+
+    private void OnContainerDashboardRequested(object? sender, EventArgs e) => ShowDashboard();
+
+    private void OnContainerSaveAsTemplateRequested(object? sender, Group group)
+    {
+        WorkspaceTemplate? saved = _templates.SaveFromGroup(group);
+        if (saved != null)
+            _log.Log($"Saved workspace '{group.Name}' as template '{saved.Name}' ({saved.Slots.Count} slots).");
+    }
+
+    private void OnContainerRestoreWorkspaceRequested(object? sender, Group group)
+        => OpenRestoreSheetForGroup(group);
+
+    private void OnRestoreGroupRequested(object? sender, Group group)
+        => OpenRestoreSheetForGroup(group);
+
+    private void OnDashboardDeleteGroupRequested(object? sender, Group group)
+    {
+        if (_containers.TryGetValue(group.Id, out ContainerWindow? container))
+            container.Close();
+        if (_groups.Groups.Contains(group))
+            _groups.CloseGroup(group);
+    }
+
+    private void OnRestoreTemplateRequested(object? sender, WorkspaceTemplate template)
+    {
+        if (template == null)
+            return;
+
+        Group group = _groups.CreateGroup(template.Name, template.AccentColor);
+        group.TemplateId = template.Id;
+        ContainerWindow container = OpenContainer(group);
+        container.Activate();
+
+        var restoreVm = new WorkspaceRestoreViewModel(
+            template.Name,
+            template.Slots,
+            _restoration,
+            () => _settings.Current.Intelligence.AllowTemplateAppLaunch,
+            target =>
+            {
+                string? err = container.CaptureWindow(target);
+                return (err == null, err);
+            });
+        container.OpenRestorePanel(restoreVm);
+    }
+
+    private void OpenRestoreSheetForGroup(Group group)
+    {
+        if (group == null)
+            return;
+
+        ContainerWindow container = OpenContainer(group);
+        container.Activate();
+
+        IReadOnlyList<WorkspaceTemplateSlot> slots = group.PersistedTabs
+            .Select(WorkspaceTemplateSlot.FromPersistedTab)
+            .ToList();
+        if (slots.Count == 0 && group.TemplateId.HasValue)
+        {
+            WorkspaceTemplate? template = _templates.GetTemplate(group.TemplateId.Value);
+            if (template != null)
+                slots = template.Slots;
+        }
+
+        var restoreVm = new WorkspaceRestoreViewModel(
+            group.Name,
+            slots,
+            _restoration,
+            () => _settings.Current.Intelligence.AllowTemplateAppLaunch,
+            target =>
+            {
+                string? err = container.CaptureWindow(target);
+                return (err == null, err);
+            });
+        container.OpenRestorePanel(restoreVm);
     }
 
     private void OnNewGroupRequested(object? sender, EventArgs e)
@@ -817,6 +934,9 @@ _shepherd.HideProvenance = hideProvenance;
             {
                 registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
                 registered.NewGroupRequested -= OnContainerNewGroupRequested;
+                registered.DashboardRequested -= OnContainerDashboardRequested;
+                registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
+                registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
                 registered.TabTransferRequested -= OnContainerTabTransferRequested;
                 registered.TabActivationRequested -= OnContainerTabActivationRequested;
                 _containers.Remove(group.Id);
@@ -1255,6 +1375,9 @@ _shepherd.HideProvenance = hideProvenance;
             vm.AddWindowsRequested += (_, _) => window.OpenCapturePanel();
             window.GroupSelectedRequested += OnContainerGroupSelectedRequested;
             window.NewGroupRequested += OnContainerNewGroupRequested;
+            window.DashboardRequested += OnContainerDashboardRequested;
+            window.SaveAsTemplateRequested += OnContainerSaveAsTemplateRequested;
+            window.RestoreWorkspaceRequested += OnContainerRestoreWorkspaceRequested;
             window.TabTransferRequested += OnContainerTabTransferRequested;
             window.TabActivationRequested += OnContainerTabActivationRequested;
             window.Closed += (_, _) => OnContainerClosed(group.Id, window);
@@ -1285,6 +1408,9 @@ _shepherd.HideProvenance = hideProvenance;
             {
                 registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
                 registered.NewGroupRequested -= OnContainerNewGroupRequested;
+                registered.DashboardRequested -= OnContainerDashboardRequested;
+                registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
+                registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
                 registered.TabTransferRequested -= OnContainerTabTransferRequested;
                 registered.TabActivationRequested -= OnContainerTabActivationRequested;
                 _containers.Remove(group.Id);
@@ -1304,6 +1430,9 @@ _shepherd.HideProvenance = hideProvenance;
         {
             registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
             registered.NewGroupRequested -= OnContainerNewGroupRequested;
+            registered.DashboardRequested -= OnContainerDashboardRequested;
+            registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
+            registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
             registered.TabTransferRequested -= OnContainerTabTransferRequested;
             registered.TabActivationRequested -= OnContainerTabActivationRequested;
             _containers.Remove(groupId);
