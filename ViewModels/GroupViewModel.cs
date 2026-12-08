@@ -109,6 +109,8 @@ public sealed class GroupViewModel : ViewModelBase
 
     public ObservableCollection<TabViewModel> Tabs { get; } = new();
 
+    public int PinnedCount => GroupManager.CountPinned(_group);
+
     // Tab-strip projection: mirrors Tabs when no split is active; while a split
     // pair exists it replaces the LEFT member's slot with a single composite
     // item ([ A | B ]) and suppresses the RIGHT member's ordinary tab. The
@@ -169,6 +171,9 @@ public sealed class GroupViewModel : ViewModelBase
 
         _group.PropertyChanged += OnGroupPropertyChanged;
         _manager.CaptureAdmissionChanged += Manager_CaptureAdmissionChanged;
+        _manager.TabCustomLabelChanged += Manager_TabCustomLabelChanged;
+        _manager.TabPinnedChanged += Manager_TabPinnedChanged;
+        _manager.TabTransferred += Manager_TabTransferred;
 
         // The strip projection mirrors every Tabs mutation; subscribe before
         // populating so DisplayTabs is filled by the same Add events.
@@ -186,7 +191,10 @@ public sealed class GroupViewModel : ViewModelBase
         if (Tabs.Count > 0 && group.ActiveIndex >= 0 && group.ActiveIndex < Tabs.Count)
             ActiveTab = Tabs[group.ActiveIndex];
         else if (Tabs.Count > 0)
+        {
+            group.ActiveIndex = 0;
             ActiveTab = Tabs[0];
+        }
 
         DeleteGroupCommand = new RelayCommand(_ => DeleteGroupRequested?.Invoke(this, EventArgs.Empty));
     }
@@ -346,13 +354,69 @@ public sealed class GroupViewModel : ViewModelBase
         if (newIndex < 0 || oldIndex == newIndex)
             return;
 
-        _manager.MoveTab(_group, oldIndex, newIndex);
-        var item = Tabs[oldIndex];
+        TabViewModel? previouslyActive = ActiveTab;
+        int actualNewIndex = _manager.MoveTab(_group, oldIndex, newIndex);
+        if (actualNewIndex < 0 || actualNewIndex == oldIndex || actualNewIndex >= Tabs.Count)
+            return;
+
         // Move (not RemoveAt+Insert) keeps the existing ListBox container alive,
         // so the SelectedItem/IsSelected bindings and an in-flight drag see the
         // same item instance throughout instead of a destroyed/recreated one.
-        Tabs.Move(oldIndex, newIndex);
-        ActiveTab = item;
+        Tabs.Move(oldIndex, actualNewIndex);
+        if (previouslyActive != null && Tabs.Contains(previouslyActive))
+            ActiveTab = previouslyActive;
+        else
+            ActiveTab = Tabs[actualNewIndex];
+    }
+
+    public bool SetTabCustomLabel(TabViewModel tab, string? label)
+        => tab != null && _manager.SetTabCustomLabel(_group, tab.Model, label);
+
+    public bool SetTabPinned(TabViewModel tab, bool pinned)
+        => tab != null && _manager.SetTabPinned(_group, tab.Model, pinned);
+
+    public void RequestCloseTab(TabViewModel tab)
+    {
+        if (tab != null)
+            OnCloseWindowRequested(this, tab);
+    }
+
+    public int DetachOtherUnpinnedTabs(TabViewModel keepTab)
+    {
+        if (keepTab == null)
+            return 0;
+
+        var targets = Tabs.Where(t => !ReferenceEquals(t, keepTab) && !t.IsPinned).ToList();
+        int released = 0;
+        for (int i = targets.Count - 1; i >= 0; i--)
+        {
+            TabViewModel target = targets[i];
+            if (Tabs.Contains(target))
+            {
+                ReleaseTab(target);
+                if (!Tabs.Contains(target))
+                    released++;
+            }
+        }
+        return released;
+    }
+
+    public int CloseOtherUnpinnedTabs(TabViewModel keepTab)
+    {
+        if (keepTab == null)
+            return 0;
+
+        var targets = Tabs.Where(t => !ReferenceEquals(t, keepTab) && !t.IsPinned).ToList();
+        int count = 0;
+        foreach (TabViewModel target in targets)
+        {
+            if (Tabs.Contains(target))
+            {
+                OnCloseWindowRequested(this, target);
+                count++;
+            }
+        }
+        return count;
     }
 
     /// <summary>Durably commits the final order after a high-frequency drag.</summary>
@@ -573,6 +637,89 @@ public sealed class GroupViewModel : ViewModelBase
         OnPropertyChanged(nameof(AddWindowToolTip));
     }
 
+    private void Manager_TabCustomLabelChanged(object? sender, TabCustomLabelChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Group, _group))
+            return;
+
+        TabViewModel? tab = Tabs.FirstOrDefault(t => ReferenceEquals(t.Model, e.Member));
+        tab?.RefreshTitle();
+    }
+
+    private void Manager_TabPinnedChanged(object? sender, TabPinnedChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Group, _group))
+            return;
+
+        TabViewModel? tab = Tabs.FirstOrDefault(t => ReferenceEquals(t.Model, e.Member));
+        if (tab == null)
+            return;
+
+        TabViewModel? previouslyActive = ActiveTab;
+        tab.RefreshPinnedState();
+
+        int currentIndex = Tabs.IndexOf(tab);
+        int targetIndex = Math.Clamp(e.NewIndex, 0, Math.Max(0, Tabs.Count - 1));
+        if (currentIndex >= 0 && currentIndex != targetIndex)
+            Tabs.Move(currentIndex, targetIndex);
+
+        if (previouslyActive != null && Tabs.Contains(previouslyActive))
+            ActiveTab = previouslyActive;
+
+        OnPropertyChanged(nameof(PinnedCount));
+    }
+
+    private void Manager_TabTransferred(object? sender, TabTransferredEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, _group))
+        {
+            TabViewModel? removed = Tabs.FirstOrDefault(t => ReferenceEquals(t.Model, e.Member));
+            if (removed == null)
+                return;
+
+            TabViewModel? previouslyActive = ActiveTab;
+            int idx = Tabs.IndexOf(removed);
+            removed.PopOutRequested -= OnPopOutRequested;
+            removed.CloseWindowRequested -= OnCloseWindowRequested;
+            Tabs.RemoveAt(idx);
+            OnPropertyChanged(nameof(PinnedCount));
+
+            if (Tabs.Count == 0)
+            {
+                ActiveTab = null;
+                EmptiedByPopOut?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            if (previouslyActive != null && !ReferenceEquals(previouslyActive, removed) && Tabs.Contains(previouslyActive))
+                ActiveTab = previouslyActive;
+            else if (ActiveTab != null && Tabs.Contains(ActiveTab))
+                ActiveTab = ActiveTab;
+            else
+                ActiveTab = Tabs[Math.Min(idx, Tabs.Count - 1)];
+            return;
+        }
+
+        if (ReferenceEquals(e.Target, _group))
+        {
+            TabViewModel? existing = Tabs.FirstOrDefault(t => ReferenceEquals(t.Model, e.Member));
+            if (existing != null)
+            {
+                ActiveTab = existing;
+                return;
+            }
+
+            var tvm = new TabViewModel(e.Member);
+            tvm.PopOutRequested += OnPopOutRequested;
+            tvm.CloseWindowRequested += OnCloseWindowRequested;
+            int insertIndex = Math.Clamp(e.TargetIndex, 0, Tabs.Count);
+            Tabs.Insert(insertIndex, tvm);
+            OnPropertyChanged(nameof(PinnedCount));
+            ActiveTab = tvm;
+            ProjectIcon(tvm, e.Member.ExePath);
+        }
+    }
+
     /// <summary>
     /// Unsubscribes from the (long-lived, possibly-outlives-this-view-model)
     /// Group. Without this, a GroupViewModel whose container closed while the
@@ -590,6 +737,9 @@ public sealed class GroupViewModel : ViewModelBase
         _splitComposite?.Detach();
         _group.PropertyChanged -= OnGroupPropertyChanged;
         _manager.CaptureAdmissionChanged -= Manager_CaptureAdmissionChanged;
+        _manager.TabCustomLabelChanged -= Manager_TabCustomLabelChanged;
+        _manager.TabPinnedChanged -= Manager_TabPinnedChanged;
+        _manager.TabTransferred -= Manager_TabTransferred;
         // Tabs is a VM-owned ObservableCollection — its CollectionChanged keeps
         // this VM (and its ContainerWindow) rooted if a view keeps a reference
         // to Tabs/DisplayTabs after the container closes (capture-picker

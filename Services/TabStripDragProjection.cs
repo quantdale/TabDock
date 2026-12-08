@@ -80,6 +80,20 @@ internal static class TabStripDragProjection
         int? boundaryIndex,
         int draggedIndex,
         int tabsCount)
+        => AdjustForDraggedItem(boundaryIndex, draggedIndex, tabsCount, pinnedCount: 0, isDraggedPinned: false);
+
+    /// <summary>
+    /// Converts a visible boundary anchor into the final index accepted by
+    /// <c>ObservableCollection.Move</c> after removing the dragged item, while
+    /// clamping pinned drags to <c>[0, pinnedCount - 1]</c> and unpinned drags
+    /// to <c>[pinnedCount, tabsCount - 1]</c>.
+    /// </summary>
+    internal static int? AdjustForDraggedItem(
+        int? boundaryIndex,
+        int draggedIndex,
+        int tabsCount,
+        int pinnedCount,
+        bool isDraggedPinned)
     {
         if (!boundaryIndex.HasValue
             || draggedIndex < 0
@@ -92,6 +106,21 @@ internal static class TabStripDragProjection
         int targetIndex = Math.Clamp(boundaryIndex.Value, 0, tabsCount);
         if (targetIndex > draggedIndex)
             targetIndex--;
+
+        int safePinnedCount = Math.Clamp(pinnedCount, 0, tabsCount);
+        if (isDraggedPinned)
+        {
+            if (safePinnedCount <= 0)
+                return null;
+            targetIndex = Math.Clamp(targetIndex, 0, safePinnedCount - 1);
+        }
+        else if (safePinnedCount > 0)
+        {
+            if (safePinnedCount >= tabsCount)
+                return null;
+            targetIndex = Math.Clamp(targetIndex, safePinnedCount, tabsCount - 1);
+        }
+
         return targetIndex;
     }
 }

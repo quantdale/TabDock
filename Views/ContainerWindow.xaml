@@ -234,6 +234,20 @@
                                 AutomationProperties.HelpText="{Binding SplitAffordanceToolTip}" />
                     </StackPanel>
                 </Border>
+            <Button x:Name="TabOverflowButton"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource ChromePillButtonStyle}"
+                    Content="▾"
+                    Width="28" Height="28" MinHeight="28" Padding="0" Margin="4,0,6,0"
+                    VerticalAlignment="Center"
+                    Click="TabOverflowButton_Click"
+                    ToolTip="All tabs"
+                    AutomationProperties.AutomationId="TabOverflowButton"
+                    AutomationProperties.Name="All tabs">
+                <Button.ContextMenu>
+                    <ContextMenu x:Name="TabOverflowContextMenu" Closed="TabOverflowContextMenu_Closed" />
+                </Button.ContextMenu>
+            </Button>
             <ListBox x:Name="TabsListBox"
                      ItemsSource="{Binding DisplayTabs}"
                      SelectedItem="{Binding ActiveTab, Mode=OneWay}"
@@ -245,7 +259,7 @@
                      BorderThickness="0"
                      Focusable="True"
                      IsTabStop="True"
-                     KeyboardNavigation.TabNavigation="Continue"
+                     KeyboardNavigation.TabNavigation="Once"
                      AutomationProperties.AutomationId="WorkspaceTabs"
                      AutomationProperties.Name="Workspace tabs"
                      AutomationProperties.HelpText="Use Left and Right arrows to move between tabs. Use Enter or Space on a close button to pop out a tab."
@@ -294,17 +308,86 @@
                                 <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="6" IsHitTestVisible="False" Opacity="0" />
                                 <Border infra:MotionProfile.OverlayRole="Edge" CornerRadius="6" Margin="-1" BorderThickness="1"
                                         Background="Transparent" IsHitTestVisible="False" Opacity="0" />
-                            <StackPanel Orientation="Horizontal" Margin="10,5">
+                            <StackPanel Orientation="Horizontal">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Margin" Value="10,5" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                <Setter Property="Margin" Value="7,5" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="&#xE718;"
+                                           FontFamily="{StaticResource TdIconFont}"
+                                           FontSize="9.5"
+                                           Foreground="{StaticResource TdTextMutedBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,5,0"
+                                           IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,7,0" />
                                 <TextBlock Text="{Binding Title}" Foreground="{StaticResource TdTextBrush}"
-                                           VerticalAlignment="Center" MaxWidth="180"
-                                           TextTrimming="CharacterEllipsis" FontSize="11" />
-                                <Button Style="{StaticResource TabCloseButtonStyle}"
-                                        Content="×"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" FontSize="11">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="MaxWidth" Value="180" />
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                    <Setter Property="MaxWidth" Value="96" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBox x:Name="TabRenameBox"
+                                         MinWidth="72" MaxWidth="180" MinHeight="20" Height="22" Padding="4,1"
+                                         FontSize="11" VerticalAlignment="Center"
+                                         AutomationProperties.Name="Rename tab"
+                                         KeyDown="TabRenameBox_KeyDown"
+                                         LostFocus="TabRenameBox_LostFocus">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource TdTextBox}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
+                                <Button Content="×"
                                         Click="TabClose_Click"
                                         AutomationProperties.AutomationId="TabClose"
-                                        AutomationProperties.Name="Pop out tab"
-                                        PreviewMouseLeftButtonDown="TabClose_PreviewMouseLeftButtonDown" />
+                                        AutomationProperties.Name="{Binding CloseButtonAutomationName}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource TabCloseButtonStyle}">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                             </StackPanel>
                             </Grid>
                             <Border.ContextMenu>
@@ -361,13 +444,41 @@
                                     <StackPanel Orientation="Horizontal" Margin="6,1">
                                         <Image Source="{Binding Left.Icon}" Width="16" Height="16" Margin="0,0,6,0" />
                                         <TextBlock Text="{Binding Left.Title}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
-                                                   MaxWidth="125" TextTrimming="CharacterEllipsis" FontSize="11" />
+                                                   MaxWidth="125" TextTrimming="CharacterEllipsis" FontSize="11">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Left.IsRenaming}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBox x:Name="SplitLeftTabRenameBox"
+                                                 DataContext="{Binding Left}"
+                                                 MinWidth="64" MaxWidth="125" MinHeight="20" Height="22" Padding="4,1"
+                                                 FontSize="11" VerticalAlignment="Center"
+                                                 AutomationProperties.Name="Rename tab"
+                                                 KeyDown="TabRenameBox_KeyDown"
+                                                 LostFocus="TabRenameBox_LostFocus">
+                                            <TextBox.Style>
+                                                <Style TargetType="TextBox" BasedOn="{StaticResource TdTextBox}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBox.Style>
+                                        </TextBox>
                                         <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="LEFT"
                                                 Click="SplitHalfClose_Click"
                                                 ToolTip="Pop out left window"
                                                 AutomationProperties.AutomationId="SplitCloseLeft"
-                                                AutomationProperties.Name="Pop out LEFT window"
-                                                PreviewMouseLeftButtonDown="SplitHalfClose_PreviewMouseLeftButtonDown" />
+                                                AutomationProperties.Name="{Binding Left.CloseButtonAutomationName}" />
                                     </StackPanel>
                                     </Grid>
                                 </Border>
@@ -404,13 +515,41 @@
                                     <StackPanel Orientation="Horizontal" Margin="6,1">
                                         <Image Source="{Binding Right.Icon}" Width="16" Height="16" Margin="0,0,6,0" />
                                         <TextBlock Text="{Binding Right.Title}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
-                                                   MaxWidth="125" TextTrimming="CharacterEllipsis" FontSize="11" />
+                                                   MaxWidth="125" TextTrimming="CharacterEllipsis" FontSize="11">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Right.IsRenaming}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBox x:Name="SplitRightTabRenameBox"
+                                                 DataContext="{Binding Right}"
+                                                 MinWidth="64" MaxWidth="125" MinHeight="20" Height="22" Padding="4,1"
+                                                 FontSize="11" VerticalAlignment="Center"
+                                                 AutomationProperties.Name="Rename tab"
+                                                 KeyDown="TabRenameBox_KeyDown"
+                                                 LostFocus="TabRenameBox_LostFocus">
+                                            <TextBox.Style>
+                                                <Style TargetType="TextBox" BasedOn="{StaticResource TdTextBox}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBox.Style>
+                                        </TextBox>
                                         <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="RIGHT"
                                                 Click="SplitHalfClose_Click"
                                                 ToolTip="Pop out right window"
                                                 AutomationProperties.AutomationId="SplitCloseRight"
-                                                AutomationProperties.Name="Pop out RIGHT window"
-                                                PreviewMouseLeftButtonDown="SplitHalfClose_PreviewMouseLeftButtonDown" />
+                                                AutomationProperties.Name="{Binding Right.CloseButtonAutomationName}" />
                                     </StackPanel>
                                     </Grid>
                                 </Border>
@@ -696,6 +835,15 @@
                                     AutomationProperties.HelpText="{Binding AddWindowToolTip}" />
                         </StackPanel>
                     </Border>
+                </Popup>
+                <Popup x:Name="QuickSwitcherOverlay"
+                       StaysOpen="False"
+                       AllowsTransparency="True"
+                       PlacementTarget="{Binding ElementName=WorkspaceLayout}"
+                       Placement="Center">
+                    <local:QuickSwitcherPopup x:Name="QuickSwitcherControl"
+                                              xmlns:local="clr-namespace:TabDock.Views"
+                                              DataContext="{x:Null}" />
                 </Popup>
             </Grid>
         </Border>
