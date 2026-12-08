@@ -120,7 +120,7 @@ public sealed class ThemeService : IDisposable
         bool systemLight = !highContrast && _themeMode == ThemeMode.System && _systemUsesLightThemeProvider();
         ResolvedTheme next = ResolveTheme(_themeMode, highContrast, systemLight);
 
-        if (!force && _hasApplied && next == _currentTheme)
+        if (!force && _hasApplied && next == _currentTheme && next != ResolvedTheme.HighContrast)
             return _currentTheme;
 
         _currentTheme = next;

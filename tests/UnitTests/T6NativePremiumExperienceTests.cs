@@ -389,6 +389,39 @@ public sealed class T6NativePremiumExperienceTests
         });
     }
 
+    [Fact]
+    public void ThemeService_ReappliesHighContrastOnSchemeSwitch_SoVoidBrushAndMotionRefresh()
+    {
+        LoggingService log = CreateLog(out string root);
+        try
+        {
+            int applyCount = 0;
+            int themeChangedCount = 0;
+            using var service = new ThemeService(
+                log,
+                isHighContrastProvider: () => true,
+                systemUsesLightThemeProvider: () => false,
+                applyThemeOverride: _ => applyCount++,
+                subscribeSystemEvents: false);
+            service.ThemeChanged += (_, _) => themeChangedCount++;
+
+            Assert.Equal(ResolvedTheme.HighContrast, service.ApplyThemeMode(ThemeMode.System));
+            Assert.Equal(1, applyCount);
+            Assert.Equal(1, themeChangedCount);
+
+            // Switching directly between two Windows High Contrast schemes keeps
+            // ResolvedTheme.HighContrast, so RefreshTheme(force: false) must still
+            // re-apply to refresh NativeHwndHost's void brush and MotionProfile tokens.
+            Assert.Equal(ResolvedTheme.HighContrast, service.RefreshTheme(force: false));
+            Assert.Equal(2, applyCount);
+            Assert.Equal(2, themeChangedCount);
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
     private static void AssertContrast(Color foreground, Color background, double minRatio, string label)
     {
         double a = Luminance(foreground);
