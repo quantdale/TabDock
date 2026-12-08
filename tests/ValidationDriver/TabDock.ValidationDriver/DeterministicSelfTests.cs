@@ -2809,6 +2809,27 @@ internal static class DeterministicSelfTests
             ResourceSnapshot snapshot = ResourceSnapshots(new long[] { 1, 1, 1, 1, 1, 1, 1, 1 })[0];
             return Enum.GetValues<ResourceMetric>().All(metric => snapshot.Value(metric) is not null);
         });
+
+        yield return ("R17-firefox-isolated-browser-launch-spec-supported", () =>
+        {
+            Scenarios.IsolatedBrowserLaunchSpec ff = Scenarios.BuildIsolatedBrowserLaunchSpec(
+                "firefox-normal",
+                @"C:\Temp\ff-profile",
+                "file:///C:/Temp/probe.html");
+            Scenarios.IsolatedBrowserLaunchSpec chr = Scenarios.BuildIsolatedBrowserLaunchSpec(
+                "chrome-normal",
+                @"C:\Temp\chr-profile",
+                "file:///C:/Temp/probe.html");
+
+            return ff.IsFirefox
+                && string.Equals(ff.WindowClass, "MozillaWindowClass", StringComparison.Ordinal)
+                && ff.Arguments.Contains("-no-remote", StringComparison.Ordinal)
+                && ff.Arguments.Contains("-new-instance", StringComparison.Ordinal)
+                && ff.Arguments.Contains("-profile \"C:\\Temp\\ff-profile\"", StringComparison.Ordinal)
+                && ff.Arguments.Contains("file:///C:/Temp/probe.html", StringComparison.Ordinal)
+                && !chr.IsFirefox
+                && string.Equals(chr.WindowClass, "Chrome_WidgetWin_1", StringComparison.Ordinal);
+        });
     }
 
     private static IReadOnlyList<ResourceSnapshot> ResourceSnapshots(
