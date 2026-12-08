@@ -200,6 +200,13 @@ public sealed class LogicalPresentationSnapshot
     public long SplitRightHwnd { get; set; }
     public string? SplitForegroundMemberKey { get; set; }
     public long SplitForegroundHwnd { get; set; }
+    public string LayoutPreset { get; set; } = "Single";
+    public string? EffectiveLayoutPreset { get; set; }
+    public bool LayoutDegraded { get; set; }
+    public string? TemporarilyMaximizedMemberKey { get; set; }
+    public int CompositeCount { get; set; }
+    public List<string> PresentedMemberKeys { get; set; } = new();
+    public List<long> PresentedMemberHwnds { get; set; } = new();
     public bool ChromeInteractionActive { get; set; }
     public string Monitor { get; set; } = "unavailable";
     public List<DiagnosticMemberSnapshot> Members { get; set; } = new();

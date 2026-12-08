@@ -13,6 +13,19 @@ public readonly record struct LayoutPartitionResult(
     NativeMethods.RECT[] Dividers);
 
 /// <summary>
+/// Result of <see cref="LayoutGeometryEngine.ResolveWithDegradation"/>: the
+/// effective preset and pane partition that fits the available content rect
+/// without violating native guest minima or overlapping guests, while the
+/// caller retains the full requested <see cref="LayoutComposite"/> intent for
+/// automatic restoration when sufficient area returns.
+/// </summary>
+public readonly record struct LayoutDegradationResult(
+    LayoutPresetKind EffectivePreset,
+    int EffectivePaneCount,
+    bool IsDegraded,
+    LayoutPartitionResult Partition);
+
+/// <summary>
 /// Pure, native-free physical-pixel geometry engine for TabDock's progressive
 /// adaptive layout presets (1..4 panes). Guarantees:
 /// - Exact physical-pixel abutment (zero overlap, zero rounding gap).
@@ -287,6 +300,153 @@ public static class LayoutGeometryEngine
     }
 
     /// <summary>
+    /// Resolves <paramref name="requestedPreset"/> against the available
+    /// physical <paramref name="content"/> rect and each pane's native
+    /// <c>WM_GETMINMAXINFO</c> minimum track size. When all panes fit, returns
+    /// the requested preset intact; when available area cannot satisfy all
+    /// panes' minima (for example on a narrow monitor or after a monitor
+    /// disconnect), steps down predictably to fewer panes (4 -> 3 -> 2 -> 1)
+    /// without overlapping guests, while the caller retains the full requested
+    /// <see cref="LayoutComposite"/> intent so returning to sufficient area
+    /// restores the full layout automatically.
+    /// </summary>
+    public static LayoutDegradationResult ResolveWithDegradation(
+        NativeMethods.RECT content,
+        LayoutPresetKind requestedPreset,
+        ReadOnlySpan<(int Width, int Height)> paneMinima,
+        double primaryRatio = DefaultRatio,
+        double secondaryRatio = DefaultRatio,
+        int dividerPx = 0)
+    {
+        if (requestedPreset == LayoutPresetKind.Single)
+        {
+            return new LayoutDegradationResult(
+                LayoutPresetKind.Single,
+                EffectivePaneCount: 1,
+                IsDegraded: false,
+                Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx));
+        }
+
+        if (content.Width <= 0 || content.Height <= 0)
+        {
+            return new LayoutDegradationResult(
+                LayoutPresetKind.Single,
+                EffectivePaneCount: 1,
+                IsDegraded: true,
+                Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx));
+        }
+
+        Span<LayoutPresetKind> chain = stackalloc LayoutPresetKind[6];
+        int chainLength = BuildDegradationChain(requestedPreset, chain);
+        for (int i = 0; i < chainLength; i++)
+        {
+            LayoutPresetKind candidate = chain[i];
+            int slots = SlotCount(candidate);
+            ReadOnlySpan<(int Width, int Height)> candidateMinima = paneMinima.Length > slots
+                ? paneMinima.Slice(0, slots)
+                : paneMinima;
+            (int minW, int minH) = ComputeMinContentSize(
+                candidate,
+                candidateMinima,
+                primaryRatio,
+                secondaryRatio,
+                dividerPx);
+            if (content.Width >= minW && content.Height >= minH)
+            {
+                return new LayoutDegradationResult(
+                    candidate,
+                    EffectivePaneCount: slots,
+                    IsDegraded: candidate != requestedPreset,
+                    Partition(content, candidate, primaryRatio, secondaryRatio, dividerPx));
+            }
+        }
+
+        // Fail-closed floor: even if a single guest's minimum exceeds the
+        // viewport, degrade to 1 full-bleed pane (never overlap guests or
+        // close/kill any guest process).
+        return new LayoutDegradationResult(
+            LayoutPresetKind.Single,
+            EffectivePaneCount: 1,
+            IsDegraded: true,
+            Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx));
+    }
+
+    /// <summary>
+    /// Selects which slot indices (0..<paramref name="memberCount"/> - 1) are
+    /// visible when a composite degrades to <paramref name="effectivePaneCount"/>
+    /// panes. Preserves deterministic slot order and guarantees the currently
+    /// focused slot remains visible whenever <paramref name="focusedSlotIndex"/>
+    /// is valid.
+    /// </summary>
+    public static int[] SelectVisibleSlots(int memberCount, int effectivePaneCount, int focusedSlotIndex)
+    {
+        if (memberCount <= 0 || effectivePaneCount <= 0)
+            return Array.Empty<int>();
+
+        int count = Math.Min(memberCount, effectivePaneCount);
+        var slots = new int[count];
+        for (int i = 0; i < count; i++)
+            slots[i] = i;
+
+        if (focusedSlotIndex >= count && focusedSlotIndex < memberCount)
+            slots[count - 1] = focusedSlotIndex;
+
+        return slots;
+    }
+
+    private static int BuildDegradationChain(LayoutPresetKind requested, Span<LayoutPresetKind> buffer)
+    {
+        switch (requested)
+        {
+            case LayoutPresetKind.QuadGrid:
+                buffer[0] = LayoutPresetKind.QuadGrid;
+                buffer[1] = LayoutPresetKind.TripleMainLeft;
+                buffer[2] = LayoutPresetKind.TripleMainTop;
+                buffer[3] = LayoutPresetKind.DualColumns;
+                buffer[4] = LayoutPresetKind.DualRows;
+                buffer[5] = LayoutPresetKind.Single;
+                return 6;
+
+            case LayoutPresetKind.TripleMainLeft:
+                buffer[0] = LayoutPresetKind.TripleMainLeft;
+                buffer[1] = LayoutPresetKind.DualColumns;
+                buffer[2] = LayoutPresetKind.DualRows;
+                buffer[3] = LayoutPresetKind.Single;
+                return 4;
+
+            case LayoutPresetKind.TripleMainTop:
+                buffer[0] = LayoutPresetKind.TripleMainTop;
+                buffer[1] = LayoutPresetKind.DualRows;
+                buffer[2] = LayoutPresetKind.DualColumns;
+                buffer[3] = LayoutPresetKind.Single;
+                return 4;
+
+            case LayoutPresetKind.TripleColumns:
+                buffer[0] = LayoutPresetKind.TripleColumns;
+                buffer[1] = LayoutPresetKind.DualColumns;
+                buffer[2] = LayoutPresetKind.DualRows;
+                buffer[3] = LayoutPresetKind.Single;
+                return 4;
+
+            case LayoutPresetKind.DualColumns:
+                buffer[0] = LayoutPresetKind.DualColumns;
+                buffer[1] = LayoutPresetKind.DualRows;
+                buffer[2] = LayoutPresetKind.Single;
+                return 3;
+
+            case LayoutPresetKind.DualRows:
+                buffer[0] = LayoutPresetKind.DualRows;
+                buffer[1] = LayoutPresetKind.DualColumns;
+                buffer[2] = LayoutPresetKind.Single;
+                return 3;
+
+            default:
+                buffer[0] = LayoutPresetKind.Single;
+                return 1;
+        }
+    }
+
+    /// <summary>
     /// Computes the clamped dual-pane primary ratio directly from a physical
     /// screen cursor coordinate relative to the content area's physical rect.
     /// Idempotent across repeated drag ticks at the same screen coordinate
@@ -302,7 +462,7 @@ public static class LayoutGeometryEngine
         int secondMinPx,
         int dividerPx = 0)
     {
-        bool isRows = preset == LayoutPresetKind.DualRows;
+        bool isRows = preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop;
         int effDiv = Math.Max(0, dividerPx);
         int axisLength = isRows ? content.Height : content.Width;
         if (axisLength <= 0)

@@ -101,10 +101,8 @@ public partial class ContainerWindow : Window
     // WindowShepherdService.GetEffectiveMinTrackSize and cached; _constraintDirty
     // is set whenever the visible set or window state changes so the next
     // relayout recomputes the container's minimum. See RefreshSizeConstraint.
-    private int _constraintMinLeftW;
-    private int _constraintMinRightW;
-    private int _constraintMinLeftH;
-    private int _constraintMinRightH;
+    private readonly int[] _constraintMinWidths = new int[4];
+    private readonly int[] _constraintMinHeights = new int[4];
     private bool _constraintDirty = true;
     // Bounded non-compliance guard: a guest that refuses its assigned pane (its
     // native minimum grew larger than the pane — e.g. a browser sidebar opened)
@@ -297,20 +295,45 @@ public partial class ContainerWindow : Window
             SplitRightHwnd = _splitController.Right?.Hwnd.ToInt64() ?? 0,
             SplitForegroundMemberKey = _splitController.Foreground == null ? null : DiagnosticMemberKey(_splitController.Foreground),
             SplitForegroundHwnd = _splitController.Foreground?.Hwnd.ToInt64() ?? 0,
+            LayoutPreset = _splitController.IsRelationshipDefined ? _splitController.Preset.ToString() : nameof(LayoutPresetKind.Single),
+            TemporarilyMaximizedMemberKey = _splitController.TemporarilyMaximizedMember == null ? null : DiagnosticMemberKey(_splitController.TemporarilyMaximizedMember),
+            CompositeCount = _splitController.Composites.Count,
             ChromeInteractionActive = IsContainerChromeInteractionActive(),
             Monitor = _containerHwnd == IntPtr.Zero ? "unavailable" : EnvironmentFingerprint.DescribeWindowMonitor(_containerHwnd),
         };
 
         NativeMethods.RECT content = GetContentAreaScreenRect();
-        NativeMethods.RECT left = default;
-        NativeMethods.RECT right = default;
-        if (content.Width > 0 && content.Height > 0)
+        var memberExpectedRects = new Dictionary<CapturedWindow, NativeMethods.RECT>();
+        if (content.Width > 0 && content.Height > 0 && IsSplitPresented && _splitController.PresentedComposite is { } presented)
         {
-            (left, right) = SplitRect(content);
-            if (IsSplitPresented)
+            if (presented.TemporarilyMaximizedMember is { } maximized)
             {
-                snapshot.ExpectedPaneRects.Add(DiagnosticRect.From(left));
-                snapshot.ExpectedPaneRects.Add(DiagnosticRect.From(right));
+                snapshot.EffectiveLayoutPreset = nameof(LayoutPresetKind.Single);
+                snapshot.LayoutDegraded = false;
+                snapshot.ExpectedPaneRects.Add(DiagnosticRect.From(content));
+                snapshot.PresentedMemberKeys.Add(DiagnosticMemberKey(maximized));
+                snapshot.PresentedMemberHwnds.Add(maximized.Hwnd.ToInt64());
+                memberExpectedRects[maximized] = content;
+            }
+            else
+            {
+                LayoutDegradationResult degradation = ResolveSplitDegradation(content);
+                snapshot.EffectiveLayoutPreset = degradation.EffectivePreset.ToString();
+                snapshot.LayoutDegraded = degradation.IsDegraded;
+                int focusedIdx = IndexOfReference(presented.Members, _splitController.Foreground);
+                int[] visibleSlots = LayoutGeometryEngine.SelectVisibleSlots(
+                    presented.Members.Count,
+                    degradation.EffectivePaneCount,
+                    focusedIdx);
+                for (int i = 0; i < visibleSlots.Length && i < degradation.Partition.Panes.Length; i++)
+                {
+                    CapturedWindow m = presented.Members[visibleSlots[i]];
+                    NativeMethods.RECT paneRect = degradation.Partition.Panes[i];
+                    snapshot.ExpectedPaneRects.Add(DiagnosticRect.From(paneRect));
+                    snapshot.PresentedMemberKeys.Add(DiagnosticMemberKey(m));
+                    snapshot.PresentedMemberHwnds.Add(m.Hwnd.ToInt64());
+                    memberExpectedRects[m] = paneRect;
+                }
             }
         }
 
@@ -327,10 +350,8 @@ public partial class ContainerWindow : Window
                 Iconic = NativeMethods.IsWindow(member.Hwnd) && NativeMethods.IsIconic(member.Hwnd),
                 Zoomed = NativeMethods.IsWindow(member.Hwnd) && NativeMethods.IsZoomed(member.Hwnd),
             };
-            if (IsSplitPresented && ReferenceEquals(member, _splitController.Left))
-                memberSnapshot.ExpectedPaneRect = DiagnosticRect.From(left);
-            else if (IsSplitPresented && ReferenceEquals(member, _splitController.Right))
-                memberSnapshot.ExpectedPaneRect = DiagnosticRect.From(right);
+            if (memberExpectedRects.TryGetValue(member, out NativeMethods.RECT expectedRect))
+                memberSnapshot.ExpectedPaneRect = DiagnosticRect.From(expectedRect);
             else if (!IsSplitPresented && ReferenceEquals(member, ShepherdActiveWindow) && content.Width > 0 && content.Height > 0)
                 memberSnapshot.ExpectedPaneRect = DiagnosticRect.From(content);
             snapshot.Members.Add(memberSnapshot);
@@ -726,10 +747,13 @@ public partial class ContainerWindow : Window
         else if ((uint)msg == NativeMethods.WM_DISPLAYCHANGE)
         {
             // Display topology changed: monitor handles can be recycled, so
-            // every cached DPI answer and geometry refusal is stale.
+            // every cached DPI answer and geometry refusal is stale. Trigger a
+            // relayout so monitor-disconnect / work-area-shrink degradation
+            // updates immediately without overlapping guests.
             MonitorDpiService.InvalidateDpiCache();
             _constraintDirty = true;
             _paneContainment.InvalidateAll();
+            RequestRelayout(ensureFinalPass: true);
         }
         return IntPtr.Zero;
     }
@@ -992,10 +1016,9 @@ public partial class ContainerWindow : Window
             _viewModel.Tabs.Select(t => t.Model).ToArray(),
             _viewModel.ActiveTab?.Model,
             backward,
-            splitPresented: IsSplitPresented,
-            splitLeft: _splitController.Left,
-            splitRight: _splitController.Right,
-            splitForeground: _splitController.Foreground);
+            compositePresented: IsSplitPresented && !_splitController.IsTemporarilyMaximized,
+            presentedCompositeMembers: _splitController.PresentedMembers,
+            compositeForeground: _splitController.Foreground);
         if (decision.Kind == TabNavigationPolicy.NavigationKind.NotNavigable || decision.Target == null)
             return false;
 
@@ -1656,12 +1679,7 @@ public partial class ContainerWindow : Window
         SplitAffordanceMenuState state = SplitAffordancePolicy.Build(
             tabs,
             _viewModel.ActiveTab?.Model,
-            _splitController.Left,
-            _splitController.Right,
-            IsSplitPresented,
-            _splitController.Preset,
-            _splitController.PrimaryRatio,
-            _splitController.DividerThicknessDip,
+            _splitController,
             _shepherd.IsCurrentCapturedWindow);
 
         var menu = new ContextMenu();
@@ -1727,9 +1745,7 @@ public partial class ContainerWindow : Window
         if (!SplitAffordancePolicy.IsActionCurrent(
                 action,
                 tabs,
-                _splitController.Left,
-                _splitController.Right,
-                IsSplitPresented,
+                _splitController,
                 _shepherd.IsCurrentCapturedWindow))
         {
             _log.Log("SPLIT[affordance-stale] action rejected because its captured-window identity is no longer current.");
@@ -1747,16 +1763,27 @@ public partial class ContainerWindow : Window
                     StartSplitFrom(left, right);
                 break;
             }
+            case SplitAffordanceActionKind.CreateDisjointPair:
+            {
+                if (action.Source != null && action.Target != null)
+                    CreateDisjointSplitPair(action.Source, action.Target);
+                break;
+            }
             case SplitAffordanceActionKind.FocusLeft:
             case SplitAffordanceActionKind.FocusRight:
+            case SplitAffordanceActionKind.FocusSlot:
             case SplitAffordanceActionKind.ResumeLeft:
             case SplitAffordanceActionKind.ResumeRight:
+            case SplitAffordanceActionKind.ResumeComposite:
             {
                 TabViewModel? member = FindTab(action.Target);
                 if (member != null)
                     FocusSplitMember(member);
                 break;
             }
+            case SplitAffordanceActionKind.ToggleMaximizePane:
+                ToggleTemporaryPaneMaximize(action.Target);
+                break;
             case SplitAffordanceActionKind.SwapPanes:
                 SwapSplitPanes();
                 break;
@@ -1767,11 +1794,16 @@ public partial class ContainerWindow : Window
                 if (action.Ratio.HasValue)
                     ApplySplitRatio(action.Ratio.Value, persist: true);
                 break;
+            case SplitAffordanceActionKind.ApplyPreset:
+                if (action.Preset.HasValue)
+                    ApplySplitPreset(action.Preset.Value);
+                break;
             case SplitAffordanceActionKind.ToggleDividerMode:
                 ToggleSplitDividerMode();
                 break;
             case SplitAffordanceActionKind.EndRelationship:
-                ExitSplit();
+            case SplitAffordanceActionKind.EndComposite:
+                ExitSplit(compositeId: action.CompositeId);
                 break;
         }
 
@@ -1785,23 +1817,29 @@ public partial class ContainerWindow : Window
 
     private static bool ShouldInsertSplitMenuSeparator(SplitAffordanceActionKind previous, SplitAffordanceActionKind current)
     {
-        if (current == SplitAffordanceActionKind.EndRelationship)
-            return true;
-        if (previous is SplitAffordanceActionKind.FocusRight or SplitAffordanceActionKind.ResumeRight
-            && current == SplitAffordanceActionKind.SwapPanes)
+        if (current is SplitAffordanceActionKind.EndRelationship or SplitAffordanceActionKind.ResumeComposite or SplitAffordanceActionKind.CreateDisjointPair)
+            return previous != current;
+        if (previous is SplitAffordanceActionKind.FocusRight or SplitAffordanceActionKind.FocusSlot or SplitAffordanceActionKind.ResumeRight
+            && current is SplitAffordanceActionKind.ToggleMaximizePane or SplitAffordanceActionKind.SwapPanes)
             return true;
         if (previous == SplitAffordanceActionKind.ToggleOrientation
             && current == SplitAffordanceActionKind.SetRatioPreset)
             return true;
         if (previous == SplitAffordanceActionKind.SetRatioPreset
+            && current is SplitAffordanceActionKind.ApplyPreset or SplitAffordanceActionKind.ToggleDividerMode)
+            return true;
+        if (previous == SplitAffordanceActionKind.ApplyPreset
             && current == SplitAffordanceActionKind.ToggleDividerMode)
+            return true;
+        if (previous == SplitAffordanceActionKind.CreatePair
+            && current == SplitAffordanceActionKind.ApplyPreset)
             return true;
         return false;
     }
 
     private string DescribeSplitAffordanceAction(SplitAffordanceAction action)
     {
-        bool isRows = _splitController.Preset == LayoutPresetKind.DualRows;
+        bool isRows = _splitController.Preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop;
         string firstSlot = isRows ? "Top" : "Left";
         string secondSlot = isRows ? "Bottom" : "Right";
 
@@ -1809,23 +1847,63 @@ public partial class ContainerWindow : Window
         {
             SplitAffordanceActionKind.CreatePair
                 => $"Split with {FindTab(action.Target)?.Title ?? "another tab"}",
+            SplitAffordanceActionKind.CreateDisjointPair
+                => $"New split with {FindTab(action.Target)?.Title ?? "another tab"}",
             SplitAffordanceActionKind.FocusLeft
                 => $"Focus {firstSlot}: {FindTab(action.Target)?.Title ?? firstSlot}",
             SplitAffordanceActionKind.FocusRight
                 => $"Focus {secondSlot}: {FindTab(action.Target)?.Title ?? secondSlot}",
+            SplitAffordanceActionKind.FocusSlot
+                => $"Focus Pane {action.SlotIndex + 1}: {FindTab(action.Target)?.Title ?? $"Pane {action.SlotIndex + 1}"}",
             SplitAffordanceActionKind.ResumeLeft
                 => $"Resume split ({firstSlot}: {FindTab(action.Target)?.Title ?? firstSlot})",
             SplitAffordanceActionKind.ResumeRight
                 => $"Resume split ({secondSlot}: {FindTab(action.Target)?.Title ?? secondSlot})",
+            SplitAffordanceActionKind.ResumeComposite
+                => $"Resume layout: {DescribeCompositeSummary(action.CompositeId, action.Target)}",
+            SplitAffordanceActionKind.EndComposite
+                => $"End layout: {DescribeCompositeSummary(action.CompositeId, action.Target)}",
+            SplitAffordanceActionKind.ToggleMaximizePane
+                => _splitController.IsTemporarilyMaximized
+                    ? "Restore layout"
+                    : $"Maximize pane: {FindTab(action.Target)?.Title ?? "Active"}",
             SplitAffordanceActionKind.SwapPanes => "Swap panes",
-            SplitAffordanceActionKind.ToggleOrientation => isRows ? "Side by Side" : "Top and Bottom",
+            SplitAffordanceActionKind.ToggleOrientation => _splitController.Preset switch
+            {
+                LayoutPresetKind.DualRows => "Side by Side",
+                LayoutPresetKind.DualColumns => "Top and Bottom",
+                LayoutPresetKind.TripleMainLeft => "3-Pane Main Top",
+                LayoutPresetKind.TripleMainTop => "3-Pane Columns",
+                LayoutPresetKind.TripleColumns => "3-Pane Main Left",
+                _ => "Switch layout",
+            },
             SplitAffordanceActionKind.SetRatioPreset => DescribeRatioPreset(action.Ratio ?? 0.5),
+            SplitAffordanceActionKind.ApplyPreset => DescribeLayoutPreset(action.Preset ?? LayoutPresetKind.DualColumns),
             SplitAffordanceActionKind.ToggleDividerMode
                 => _splitController.DividerThicknessDip > 0 ? "Divider: 0px flush" : "Divider: 4px gutter",
             SplitAffordanceActionKind.EndRelationship => "End split",
             _ => "Split action",
         };
     }
+
+    private string DescribeCompositeSummary(Guid? compositeId, CapturedWindow? fallbackTarget)
+    {
+        LiveComposite? composite = compositeId.HasValue ? _splitController.FindCompositeById(compositeId.Value) : null;
+        if (composite == null)
+            return FindTab(fallbackTarget)?.Title ?? "Layout";
+        return string.Join(" | ", composite.Members.Select(m => FindTab(m)?.Title ?? "Tab"));
+    }
+
+    private static string DescribeLayoutPreset(LayoutPresetKind preset) => preset switch
+    {
+        LayoutPresetKind.DualColumns => "2-Pane Side by Side",
+        LayoutPresetKind.DualRows => "2-Pane Top and Bottom",
+        LayoutPresetKind.TripleMainLeft => "3-Pane Main Left",
+        LayoutPresetKind.TripleMainTop => "3-Pane Main Top",
+        LayoutPresetKind.TripleColumns => "3-Pane Columns",
+        LayoutPresetKind.QuadGrid => "4-Pane Grid",
+        _ => preset.ToString(),
+    };
 
     private static string DescribeRatioPreset(double ratio)
     {
@@ -1838,8 +1916,14 @@ public partial class ContainerWindow : Window
     {
         if (action.Kind == SplitAffordanceActionKind.CreatePair && action.Target != null)
             return $"SplitPartner_{action.Target.Hwnd.ToInt64():X}";
+        if (action.Kind == SplitAffordanceActionKind.CreateDisjointPair && action.Target != null)
+            return $"SplitDisjointPartner_{action.Target.Hwnd.ToInt64():X}";
         if (action.Kind == SplitAffordanceActionKind.SetRatioPreset && action.Ratio.HasValue)
             return $"SplitAction_SetRatioPreset_{(int)Math.Round(action.Ratio.Value * 100)}";
+        if (action.Kind == SplitAffordanceActionKind.ApplyPreset && action.Preset.HasValue)
+            return $"SplitAction_ApplyPreset_{action.Preset.Value}";
+        if (action.Kind == SplitAffordanceActionKind.FocusSlot && action.SlotIndex >= 0)
+            return $"SplitAction_FocusSlot_{action.SlotIndex + 1}";
         return $"SplitAction_{action.Kind}";
     }
 
@@ -2319,12 +2403,14 @@ public partial class ContainerWindow : Window
     /// </summary>
     private bool FocusSplitHalf(Border half)
     {
-        if (half.Tag is not string side || (side != "LEFT" && side != "RIGHT"))
+        if (half.Tag is not string side)
             return false;
         if (half.DataContext is not SplitCompositeViewModel composite)
             return false;
 
-        TabViewModel target = side == "LEFT" ? composite.Left : composite.Right;
+        TabViewModel? target = ResolveCompositeSlot(composite, side);
+        if (target == null)
+            return false;
         // Keyboard and mouse activation both route through the canonical
         // member-focus operation so split semantics cannot drift.
         FocusSplitMember(target);
@@ -2371,27 +2457,31 @@ public partial class ContainerWindow : Window
     {
         if (e.ChangedButton != MouseButton.Middle)
             return;
-        if (sender is not Border half || half.Tag is not string side || (side != "LEFT" && side != "RIGHT"))
+        if (sender is not Border half || half.Tag is not string side)
             return;
         if (half.DataContext is not SplitCompositeViewModel composite)
             return;
+        TabViewModel? target = ResolveCompositeSlot(composite, side);
+        if (target == null)
+            return;
         e.Handled = true;
         EndDrag();
-        HandleMiddleClickTab(side == "LEFT" ? composite.Left : composite.Right);
+        HandleMiddleClickTab(target);
     }
 
     /// <summary>
-    /// × on a composite half pops that specific member out; the split ends and
-    /// the survivor is promoted to the single full-width guest via the existing
+    /// × on a composite slot pops that specific member out via the existing
     /// HandleSplitMemberRemoved path.
     /// </summary>
     private bool PopOutSplitHalf(Button button)
     {
-        if (button.Tag is not string side || (side != "LEFT" && side != "RIGHT"))
+        if (button.Tag is not string side)
             return false;
         if (button.DataContext is not SplitCompositeViewModel composite)
             return false;
-        TabViewModel target = side == "LEFT" ? composite.Left : composite.Right;
+        TabViewModel? target = ResolveCompositeSlot(composite, side);
+        if (target == null)
+            return false;
         _log.Log($"TAB[popout-button] guest=0x{target.Model.Hwnd.ToInt64():X} (split half)");
         EndDrag();
         _viewModel.ReleaseTab(target);
@@ -3002,10 +3092,18 @@ public partial class ContainerWindow : Window
             return;
         if (!_shepherd.IsCurrentCapturedWindow(member.Model))
             return;
-        if (!IsSplitPresented)
+        LiveComposite? owner = _splitController.FindCompositeForMember(member.Model);
+        if (!IsSplitPresented || !ReferenceEquals(_splitController.PresentedComposite, owner))
         {
             ResumeSplitPair(member);
             return;
+        }
+        // If another pane in this composite was temporarily maximized, clicking
+        // a sibling restores the composite and focuses the clicked member.
+        if (_splitController.IsTemporarilyMaximized
+            && !ReferenceEquals(_splitController.TemporarilyMaximizedMember, member.Model))
+        {
+            _splitController.RestoreTemporaryMaximize();
         }
 
         bool changed = !ReferenceEquals(_splitController.Foreground, member.Model);
@@ -3048,52 +3146,49 @@ public partial class ContainerWindow : Window
         if (!_constraintDirty)
             return;
 
-        // Determine the visible guest set and which minima map to LEFT/RIGHT.
-        CapturedWindow? left = null, right = null;
-        if (IsSplitPresented)
-        {
-            left = _splitController.Left;
-            right = _splitController.Right;
-        }
-        else if (ShepherdActiveWindow != null && NativeMethods.IsWindow(ShepherdActiveWindow.Hwnd))
-        {
-            left = ShepherdActiveWindow;
-            right = null;
-        }
-
         // Guest minima are scaled by the monitor the guests are PRESENTED on
         // (this container's monitor), not by whichever monitor a guest last
         // sat on — mixed-DPI moves must not under/over-constrain the panes.
         IntPtr dpiTargetMonitor = _containerHwnd != IntPtr.Zero
             ? NativeMethods.MonitorFromWindow(_containerHwnd, NativeMethods.MONITOR_DEFAULTTONEAREST)
             : IntPtr.Zero;
-        int lw = 0, lh = 0, rw = 0, rh = 0;
-        if (left != null)
+
+        Array.Clear(_constraintMinWidths, 0, _constraintMinWidths.Length);
+        Array.Clear(_constraintMinHeights, 0, _constraintMinHeights.Length);
+
+        if (IsSplitPresented && _splitController.PresentedComposite is { } presented)
         {
-            var (mw, mh, ok) = _shepherd.GetEffectiveMinTrackSize(left, dpiTargetMonitor);
-            if (ok) { lw = mw; lh = mh; }
+            int count = Math.Min(4, presented.Members.Count);
+            for (int i = 0; i < count; i++)
+            {
+                var (mw, mh, ok) = _shepherd.GetEffectiveMinTrackSize(presented.Members[i], dpiTargetMonitor);
+                if (ok)
+                {
+                    _constraintMinWidths[i] = mw;
+                    _constraintMinHeights[i] = mh;
+                }
+            }
         }
-        if (right != null)
+        else if (ShepherdActiveWindow != null && NativeMethods.IsWindow(ShepherdActiveWindow.Hwnd))
         {
-            var (mw, mh, ok) = _shepherd.GetEffectiveMinTrackSize(right, dpiTargetMonitor);
-            if (ok) { rw = mw; rh = mh; }
+            var (mw, mh, ok) = _shepherd.GetEffectiveMinTrackSize(ShepherdActiveWindow, dpiTargetMonitor);
+            if (ok)
+            {
+                _constraintMinWidths[0] = mw;
+                _constraintMinHeights[0] = mh;
+            }
         }
 
-        _constraintMinLeftW = lw;
-        _constraintMinLeftH = lh;
-        _constraintMinRightW = rw;
-        _constraintMinRightH = rh;
         _constraintDirty = false;
     }
 
     /// <summary>
     /// Computes the container's minimum OUTER track size (physical pixels) from
-    /// the cached guest minima. Content min comes from SplitGeometry's
-    /// MinContentWidth/MinContentHeight (normal = the active guest's min; split =
-    /// the exact partition's width/height); the outer size adds the chrome delta
-    /// (current outer width/height minus the content rect). Returns false when it
-    /// cannot be computed (no content rect, no guests) so the caller leaves the
-    /// min track untouched.
+    /// the cached guest minima. For 2-pane splits, enforces the exact combined
+    /// min content size; for 3/4-pane presets or temporarily maximized panes,
+    /// bounds the OS min-track to the single-pane floor so narrowing the
+    /// container or disconnecting a monitor triggers graceful layout
+    /// degradation rather than OS resize refusal.
     /// </summary>
     private bool ComputeContainerMinTrack(out int minTrackW, out int minTrackH)
     {
@@ -3104,27 +3199,51 @@ public partial class ContainerWindow : Window
         if (content.Width <= 0 || content.Height <= 0)
             return false;
 
-        bool split = IsSplitPresented;
         int contentMinW;
         int contentMinH;
-        if (split)
+        if (IsSplitPresented && _splitController.PresentedComposite is { } presented)
         {
-            ReadOnlySpan<(int Width, int Height)> paneMinima = stackalloc (int, int)[]
+            if (presented.TemporarilyMaximizedMember != null)
             {
-                (_constraintMinLeftW, _constraintMinLeftH),
-                (_constraintMinRightW, _constraintMinRightH),
-            };
-            (contentMinW, contentMinH) = LayoutGeometryEngine.ComputeMinContentSize(
-                _splitController.Preset,
-                paneMinima,
-                _splitController.PrimaryRatio,
-                LayoutGeometryEngine.DefaultRatio,
-                GetCurrentDividerPhysicalPx());
+                int idx = IndexOfReference(presented.Members, presented.TemporarilyMaximizedMember);
+                contentMinW = idx >= 0 && idx < 4 ? _constraintMinWidths[idx] : _constraintMinWidths[0];
+                contentMinH = idx >= 0 && idx < 4 ? _constraintMinHeights[idx] : _constraintMinHeights[0];
+            }
+            else if (presented.Members.Count == 2)
+            {
+                ReadOnlySpan<(int Width, int Height)> paneMinima = stackalloc (int, int)[]
+                {
+                    (_constraintMinWidths[0], _constraintMinHeights[0]),
+                    (_constraintMinWidths[1], _constraintMinHeights[1]),
+                };
+                (contentMinW, contentMinH) = LayoutGeometryEngine.ComputeMinContentSize(
+                    presented.Preset,
+                    paneMinima,
+                    presented.PrimaryRatio,
+                    presented.SecondaryRatio,
+                    GetCurrentDividerPhysicalPx());
+            }
+            else
+            {
+                // 3- and 4-pane layouts degrade predictably when narrowed: keep
+                // the OS container min-track at the single-pane floor so
+                // narrowing onto a smaller monitor can degrade cleanly.
+                int maxW = 0;
+                int maxH = 0;
+                int count = Math.Min(4, presented.Members.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    if (_constraintMinWidths[i] > maxW) maxW = _constraintMinWidths[i];
+                    if (_constraintMinHeights[i] > maxH) maxH = _constraintMinHeights[i];
+                }
+                contentMinW = maxW;
+                contentMinH = maxH;
+            }
         }
         else
         {
-            contentMinW = SplitGeometry.MinContentWidth(false, _constraintMinLeftW, _constraintMinRightW);
-            contentMinH = SplitGeometry.MinContentHeight(false, _constraintMinLeftH, _constraintMinRightH);
+            contentMinW = SplitGeometry.MinContentWidth(false, _constraintMinWidths[0], _constraintMinWidths[1]);
+            contentMinH = SplitGeometry.MinContentHeight(false, _constraintMinHeights[0], _constraintMinHeights[1]);
         }
         if (contentMinW <= 0 && contentMinH <= 0)
             return false;
@@ -3365,8 +3484,16 @@ public partial class ContainerWindow : Window
             // FocusSplitMember re-glues both panes when not already glued and
             // otherwise only re-pins the container below the partner — the same
             // single SetWindowPos this branch used to issue.
-            CapturedWindow? fg = _splitController.Left != null && _splitController.Left.Hwnd == foregroundHwnd ? _splitController.Left
-                : _splitController.Right != null && _splitController.Right.Hwnd == foregroundHwnd ? _splitController.Right : null;
+            CapturedWindow? fg = null;
+            IReadOnlyList<CapturedWindow> presentedMembers = _splitController.PresentedMembers;
+            for (int i = 0; i < presentedMembers.Count; i++)
+            {
+                if (presentedMembers[i].Hwnd == foregroundHwnd)
+                {
+                    fg = presentedMembers[i];
+                    break;
+                }
+            }
             if (fg == null)
                 return;
             var fgTab = _viewModel.Tabs.FirstOrDefault(t => t.Model == fg);
@@ -3422,23 +3549,41 @@ public partial class ContainerWindow : Window
     /// TabDock tab-switch hide).
     /// </summary>
     public bool IsInSplit(CapturedWindow window)
-        => IsSplitPresented && IsSplitMember(window);
+        => _splitController.IsPresentedMember(window);
 
-    /// <summary>
-    /// Splits the full content rect into LEFT/RIGHT or TOP/BOTTOM pane rects
-    /// in physical pixels via <see cref="LayoutGeometryEngine.Partition"/>.
-    /// </summary>
-    private (NativeMethods.RECT Left, NativeMethods.RECT Right) SplitRect(NativeMethods.RECT content)
+    private static int IndexOfReference(IReadOnlyList<CapturedWindow> list, CapturedWindow? target)
     {
-        LayoutPartitionResult partition = PartitionSplitContent(content);
-        return (partition.Panes[0], partition.Panes[1]);
+        if (target == null)
+            return -1;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (ReferenceEquals(list[i], target))
+                return i;
+        }
+        return -1;
     }
 
     private NativeMethods.RECT SplitPaneRect(CapturedWindow member)
     {
         NativeMethods.RECT content = GetContentAreaScreenRect();
-        var (left, right) = SplitRect(content);
-        return ReferenceEquals(member, _splitController.Left) ? left : right;
+        LiveComposite? presented = _splitController.PresentedComposite;
+        if (presented == null)
+            return content;
+        if (presented.TemporarilyMaximizedMember != null)
+            return content;
+
+        LayoutDegradationResult degradation = ResolveSplitDegradation(content);
+        int focusedIdx = IndexOfReference(presented.Members, _splitController.Foreground);
+        int[] visibleSlots = LayoutGeometryEngine.SelectVisibleSlots(
+            presented.Members.Count,
+            degradation.EffectivePaneCount,
+            focusedIdx);
+        for (int i = 0; i < visibleSlots.Length && i < degradation.Partition.Panes.Length; i++)
+        {
+            if (ReferenceEquals(presented.Members[visibleSlots[i]], member))
+                return degradation.Partition.Panes[i];
+        }
+        return content;
     }
 
     /// <summary>
@@ -3471,14 +3616,8 @@ public partial class ContainerWindow : Window
     /// </summary>
     private void LayoutSplitPanes(bool forceZOrder = false)
     {
-        if (!IsSplitPresented)
-        {
-            HideSplitDividerPopup();
-            return;
-        }
-        // Q7/Q10: If split members are unexpectedly null despite IsSplitPresented
-        // (teardown race), skip gracefully rather than throwing.
-        if (_splitController.Left == null || _splitController.Right == null)
+        LiveComposite? presented = _splitController.PresentedComposite;
+        if (!IsSplitPresented || presented == null || presented.Members.Count < 2)
         {
             HideSplitDividerPopup();
             return;
@@ -3490,10 +3629,6 @@ public partial class ContainerWindow : Window
             HideSplitDividerPopup();
             return;
         }
-        // The owned close-group confirmation dialog intentionally sits above the
-        // guests (it is topmost while open); do not re-glue underneath it.
-        // Ordinary ContextMenu popups are separate HWNDs above the guest and do
-        // not require container elevation, so split layout remains active.
         if (_modalElevation.IsModalOpen)
         {
             HideSplitDividerPopup();
@@ -3504,105 +3639,226 @@ public partial class ContainerWindow : Window
         if (containerHwnd == IntPtr.Zero)
             return;
 
-        // Content rect unavailable or zero-sized (host not yet created,
-        // minimized marker) — nothing to lay out (Q10). Early return avoids
-        // a layout fight/oscillation from positioning with a stale rect.
         if (!TryGetContentAreaScreenRect(out NativeMethods.RECT content) || content.Width == 0 || content.Height == 0)
         {
             HideSplitDividerPopup();
             return;
         }
-        LayoutPartitionResult partition = PartitionSplitContent(content);
-        NativeMethods.RECT leftRect = partition.Panes[0];
-        NativeMethods.RECT rightRect = partition.Panes[1];
-        SyncSplitDividerPopup(partition);
 
-        CapturedWindow top = _splitController.Foreground ?? _splitController.Right!;
-        if (!ReferenceEquals(top, _splitController.Left) && !ReferenceEquals(top, _splitController.Right))
-            top = _splitController.Right!;
-        CapturedWindow bottom = ReferenceEquals(top, _splitController.Left) ? _splitController.Right! : _splitController.Left!;
+        // Temporary single-pane maximize: present only the maximized member
+        // full-bleed while keeping sibling panes hidden in the journal without
+        // ending the composite.
+        if (presented.TemporarilyMaximizedMember is { } maximized)
+        {
+            HideSplitDividerPopup();
+            if (!_paneContainment.ShouldSuppressRepositioning(
+                    maximized,
+                    guestCurrentlyVisible: NativeMethods.IsWindowVisible(maximized.Hwnd),
+                    requestedRect: content))
+            {
+                _shepherd.PositionAndShow(maximized, containerHwnd, content);
+                if (!ObservedMatches(maximized.Hwnd, content))
+                    MarkRefusingPane(maximized, content);
+                else
+                    ClearRefusingPane(maximized);
+            }
+            else
+            {
+                _shepherd.PairZOrderBehind(containerHwnd, maximized);
+            }
+            return;
+        }
 
-        NativeMethods.RECT topRect = ReferenceEquals(top, _splitController.Left) ? leftRect : rightRect;
-        NativeMethods.RECT bottomRect = ReferenceEquals(bottom, _splitController.Left) ? leftRect : rightRect;
+        LayoutDegradationResult degradation = ResolveSplitDegradation(content);
+        int focusedIdx = IndexOfReference(presented.Members, _splitController.Foreground);
+        int[] visibleSlots = LayoutGeometryEngine.SelectVisibleSlots(
+            presented.Members.Count,
+            degradation.EffectivePaneCount,
+            focusedIdx);
 
-        if (!NeedsPanePosition(top, topRect) && !NeedsPanePosition(bottom, bottomRect))
+        // Monitor-disconnect / work-area-shrink fallback: hide degraded-out
+        // members journal-safely without ending the composite or killing any
+        // guest process. Returning to sufficient area restores them below.
+        if (visibleSlots.Length < presented.Members.Count)
+        {
+            for (int i = 0; i < presented.Members.Count; i++)
+            {
+                if (Array.IndexOf(visibleSlots, i) >= 0)
+                    continue;
+                CapturedWindow hiddenCandidate = presented.Members[i];
+                if (NativeMethods.IsWindow(hiddenCandidate.Hwnd) && NativeMethods.IsWindowVisible(hiddenCandidate.Hwnd))
+                {
+                    WindowHideOutcome hideOutcome = _shepherd.Hide(hiddenCandidate);
+                    LogHidePending(hiddenCandidate, hideOutcome);
+                }
+            }
+        }
+
+        if (visibleSlots.Length == 1)
+        {
+            HideSplitDividerPopup();
+            CapturedWindow sole = presented.Members[visibleSlots[0]];
+            if (!_paneContainment.ShouldSuppressRepositioning(
+                    sole,
+                    guestCurrentlyVisible: NativeMethods.IsWindowVisible(sole.Hwnd),
+                    requestedRect: content))
+            {
+                _shepherd.PositionAndShow(sole, containerHwnd, content);
+                if (!ObservedMatches(sole.Hwnd, content))
+                    MarkRefusingPane(sole, content);
+                else
+                    ClearRefusingPane(sole);
+            }
+            else
+            {
+                _shepherd.PairZOrderBehind(containerHwnd, sole);
+            }
+            return;
+        }
+
+        SyncSplitDividerPopup(degradation.Partition);
+
+        // Build ordered N-pane placement list: focused visible member on top
+        // (pane[0]), remaining visible members in deterministic slot order,
+        // container pinned behind the lowest pane.
+        var orderedPlacements = new List<GuestPanePlacement>(visibleSlots.Length);
+        CapturedWindow? focused = _splitController.Foreground;
+        for (int i = 0; i < visibleSlots.Length && i < degradation.Partition.Panes.Length; i++)
+        {
+            CapturedWindow member = presented.Members[visibleSlots[i]];
+            if (ReferenceEquals(member, focused))
+            {
+                orderedPlacements.Add(new GuestPanePlacement(member, degradation.Partition.Panes[i]));
+                break;
+            }
+        }
+        for (int i = 0; i < visibleSlots.Length && i < degradation.Partition.Panes.Length; i++)
+        {
+            CapturedWindow member = presented.Members[visibleSlots[i]];
+            bool alreadyAdded = false;
+            for (int j = 0; j < orderedPlacements.Count; j++)
+            {
+                if (ReferenceEquals(orderedPlacements[j].Guest, member))
+                {
+                    alreadyAdded = true;
+                    break;
+                }
+            }
+            if (!alreadyAdded)
+                orderedPlacements.Add(new GuestPanePlacement(member, degradation.Partition.Panes[i]));
+        }
+
+        if (orderedPlacements.Count == 2)
+        {
+            CapturedWindow top = orderedPlacements[0].Guest;
+            CapturedWindow bottom = orderedPlacements[1].Guest;
+            NativeMethods.RECT topRect = orderedPlacements[0].Rect;
+            NativeMethods.RECT bottomRect = orderedPlacements[1].Rect;
+
+            if (!NeedsPanePosition(top, topRect) && !NeedsPanePosition(bottom, bottomRect))
+            {
+                if (forceZOrder)
+                {
+                    _shepherd.PairVisibleGuestsInOrder(containerHwnd, top, bottom);
+                    return;
+                }
+
+                if (!IsWindowAbove(top.Hwnd, bottom.Hwnd))
+                {
+                    _shepherd.PositionGuestsDeferred(top, topRect, bottom, bottomRect, containerHwnd);
+                    return;
+                }
+                _shepherd.PairZOrderBehind(containerHwnd, bottom);
+                return;
+            }
+
+            bool topSuppressed = _paneContainment.ShouldSuppressRepositioning(
+                top,
+                guestCurrentlyVisible: NativeMethods.IsWindowVisible(top.Hwnd),
+                requestedRect: topRect);
+            bool bottomSuppressed = _paneContainment.ShouldSuppressRepositioning(
+                bottom,
+                guestCurrentlyVisible: NativeMethods.IsWindowVisible(bottom.Hwnd),
+                requestedRect: bottomRect);
+            if (topSuppressed || bottomSuppressed)
+            {
+                _shepherd.PairZOrderBehind(containerHwnd, bottom);
+                return;
+            }
+            _shepherd.PositionGuestsDeferred(top, topRect, bottom, bottomRect, containerHwnd);
+            if (!ObservedMatches(top.Hwnd, topRect))
+                MarkRefusingPane(top, topRect);
+            else
+                ClearRefusingPane(top);
+            if (!ObservedMatches(bottom.Hwnd, bottomRect))
+                MarkRefusingPane(bottom, bottomRect);
+            else
+                ClearRefusingPane(bottom);
+            return;
+        }
+
+        bool anyNeedsPosition = false;
+        for (int i = 0; i < orderedPlacements.Count; i++)
+        {
+            if (NeedsPanePosition(orderedPlacements[i].Guest, orderedPlacements[i].Rect))
+            {
+                anyNeedsPosition = true;
+                break;
+            }
+        }
+
+        if (!anyNeedsPosition)
         {
             if (forceZOrder)
             {
-                _shepherd.PairVisibleGuestsInOrder(containerHwnd, top, bottom);
+                var orderedGuests = new CapturedWindow[orderedPlacements.Count];
+                for (int i = 0; i < orderedPlacements.Count; i++)
+                    orderedGuests[i] = orderedPlacements[i].Guest;
+                _shepherd.PairVisibleGuestsInOrder(containerHwnd, orderedGuests);
                 return;
             }
 
-            // Both guests already cover their panes exactly. Do NOT re-position
-            // them (that would churn z-order mid-gesture), but DO re-assert the
-            // "container below both" invariant: activating the container (e.g.
-            // the tab-strip click or context-menu click that entered the split,
-            // or an alt-tab back to it) raises the container above both guests,
-            // and the guards above would otherwise leave it there — clicking a
-            // pane would then hit the container's content area instead of the
-            // guest. Pushing the container to the bottom of the z-order restores
-            // the invariant cheaply.
-            //
-            // The cheap pin alone is NOT enough when the focused member changed
-            // since the last glue (composite half-click, Ctrl+Tab, tab-strip
-            // echo — none of which raise a guest natively): the local stack was
-            // [oldTop, partner, container], and pinning the container below the
-            // NEW bottom (the old top) wedges the container BETWEEN the panes,
-            // leaving the newly focused member BELOW the container's opaque
-            // content area — the "one pane fails to render after clicking the
-            // partner" defect. Verify the pair's internal order first
-            // (GetWindow(GW_HWNDNEXT) = the window below the top pane); only
-            // when [top, bottom, container] already holds is the pin sufficient.
-            if (!IsWindowAbove(top.Hwnd, bottom.Hwnd))
+            Span<IntPtr> chain = stackalloc IntPtr[orderedPlacements.Count];
+            for (int i = 0; i < orderedPlacements.Count; i++)
+                chain[i] = orderedPlacements[i].Guest.Hwnd;
+
+            if (!ZOrder.IsChainOrdered(chain, static h => NativeMethods.GetWindow(h, NativeMethods.GW_HWNDNEXT)))
             {
-                _shepherd.PositionGuestsDeferred(top, topRect, bottom, bottomRect, containerHwnd);
+                _shepherd.PositionGuestsDeferred(orderedPlacements, containerHwnd);
                 return;
             }
-            _shepherd.PairZOrderBehind(containerHwnd, bottom);
+            _shepherd.PairZOrderBehind(containerHwnd, orderedPlacements[orderedPlacements.Count - 1].Guest);
             return;
         }
 
-        // Establish the local stack in one order: top guest, partner guest,
-        // container. SetWindowPos places the target BELOW hWndInsertAfter, so
-        // the foreground member is raised first, the partner is inserted below
-        // it, and the container is then inserted below the partner. Keeping the
-        // policy local avoids pushing TabDock below unrelated desktop windows.
-        //
-        // Bounded non-compliance guard: if a member already refused its current
-        // pane rect (its native minimum exceeds the pane), do NOT re-fight it
-        // every frame (resize war). Pin the container below the panes so the
-        // docked look holds, and skip the geometry write. Refusals clear when
-        // the rect changes or the guest becomes compliant, so a wider pane is
-        // re-glued normally. Only applies while the member is actually visible
-        // at that refused rect — members hidden by container minimize must
-        // always get a fresh PositionGuestsDeferred on restore, even when the
-        // restored panes match a stale refusal, otherwise they never become
-        // visible again.
-        bool topSuppressed = _paneContainment.ShouldSuppressRepositioning(
-            top,
-            guestCurrentlyVisible: NativeMethods.IsWindowVisible(top.Hwnd),
-            requestedRect: topRect);
-        bool bottomSuppressed = _paneContainment.ShouldSuppressRepositioning(
-            bottom,
-            guestCurrentlyVisible: NativeMethods.IsWindowVisible(bottom.Hwnd),
-            requestedRect: bottomRect);
-        if (topSuppressed || bottomSuppressed)
+        bool anySuppressed = false;
+        for (int i = 0; i < orderedPlacements.Count; i++)
         {
-            _shepherd.PairZOrderBehind(containerHwnd, bottom);
+            GuestPanePlacement p = orderedPlacements[i];
+            if (_paneContainment.ShouldSuppressRepositioning(
+                    p.Guest,
+                    guestCurrentlyVisible: NativeMethods.IsWindowVisible(p.Guest.Hwnd),
+                    requestedRect: p.Rect))
+            {
+                anySuppressed = true;
+                break;
+            }
+        }
+        if (anySuppressed)
+        {
+            _shepherd.PairZOrderBehind(containerHwnd, orderedPlacements[orderedPlacements.Count - 1].Guest);
             return;
         }
-        _shepherd.PositionGuestsDeferred(top, topRect, bottom, bottomRect, containerHwnd);
-        // Requested-vs-observed confirmation: PositionGuestsDeferred issues the
-        // desired pane rects, but a guest may refuse (native minimum). Mark any
-        // member whose observed rect still differs so the next pass skips it.
-        if (!ObservedMatches(top.Hwnd, topRect))
-            MarkRefusingPane(top, topRect);
-        else
-            ClearRefusingPane(top);
-        if (!ObservedMatches(bottom.Hwnd, bottomRect))
-            MarkRefusingPane(bottom, bottomRect);
-        else
-            ClearRefusingPane(bottom);
+
+        _shepherd.PositionGuestsDeferred(orderedPlacements, containerHwnd);
+        for (int i = 0; i < orderedPlacements.Count; i++)
+        {
+            GuestPanePlacement p = orderedPlacements[i];
+            if (!ObservedMatches(p.Guest.Hwnd, p.Rect))
+                MarkRefusingPane(p.Guest, p.Rect);
+            else
+                ClearRefusingPane(p.Guest);
+        }
     }
 
     /// <summary>
@@ -3673,11 +3929,7 @@ public partial class ContainerWindow : Window
             _viewModel.SetActiveTab(leftTab);
         }
 
-        // Present the pair as one composite tab-strip item ([ A | B ]); the
-        // RIGHT member's ordinary tab is suppressed while the pair exists.
-        var rightTab = _viewModel.Tabs.FirstOrDefault(t => t.Model == right);
-        if (leftTab != null && rightTab != null)
-            _viewModel.SetSplitComposite(leftTab, rightTab);
+        SyncViewModelComposites();
 
         SyncPersistedLayoutState();
         _log.Log($"SPLIT[enter] left=0x{left.Hwnd.ToInt64():X} right=0x{right.Hwnd.ToInt64():X}");
@@ -3688,38 +3940,30 @@ public partial class ContainerWindow : Window
         LayoutSplitPanes();
     }
 
-    /// <summary>Restores the unchanged pair and focuses the requested member.</summary>
+    /// <summary>Restores the composite owning <paramref name="focusedTab"/> and focuses it.</summary>
     private void ResumeSplitPair(TabViewModel focusedTab)
     {
         CapturedWindow focused = focusedTab.Model;
-        if (!IsSplitRelationshipDefined || !IsSplitMember(focused))
+        LiveComposite? targetComposite = _splitController.FindCompositeForMember(focused);
+        if (targetComposite == null)
             return;
 
-        // Stranded-guest pre-gate (strong identity, mirroring EnterSplit): a
-        // member that died before its destroy event dispatched must not enter
-        // a presented-pair commit. Keep the dormant single-guest presentation
-        // authoritative; membership heals when the destruction is processed.
-        if (!_shepherd.IsCurrentCapturedWindow(focused))
-            return;
-        CapturedWindow? resumePartner = ReferenceEquals(_splitController.Left, focused)
-            ? _splitController.Right
-            : _splitController.Left;
-        if (resumePartner != null && !_shepherd.IsCurrentCapturedWindow(resumePartner))
-            return;
+        // Stranded-guest pre-gate (strong identity, mirroring EnterSplit): every
+        // member of the composite being resumed must be live.
+        for (int i = 0; i < targetComposite.Members.Count; i++)
+        {
+            if (!_shepherd.IsCurrentCapturedWindow(targetComposite.Members[i]))
+                return;
+        }
 
         CapturedWindow? current = ShepherdActiveWindow;
-        if (current != null && !IsSplitMember(current)
+        if (!IsSplitPresented && current != null && !targetComposite.Contains(current)
             && NativeMethods.IsWindowVisible(current.Hwnd))
         {
             WindowHideOutcome outcome = _shepherd.Hide(current);
             LogHidePending(current, outcome);
             if (outcome == WindowHideOutcome.RecoveryPending)
             {
-                // The ListBox selection has already moved to the requested
-                // member by the time ActiveTab change reaches this method.
-                // Keep the dormant single-guest presentation authoritative
-                // until the current guest can be journal-safely hidden; do not
-                // leave the logical member selected over a still-visible C.
                 TabViewModel? currentTab = _viewModel.Tabs.FirstOrDefault(t => ReferenceEquals(t.Model, current));
                 if (currentTab != null && !ReferenceEquals(_viewModel.ActiveTab, currentTab))
                     _viewModel.SetActiveTab(currentTab);
@@ -3729,24 +3973,17 @@ public partial class ContainerWindow : Window
             }
         }
 
-        // ResumeMember is the runtime authority for presented/foreground/
-        // generation; its commit IS the active-guest update (Wave 3). The
-        // dormant single guest was already hidden journal-safely above (with
-        // its own RecoveryPending rollback), so NO currentSingleGuest is
-        // passed here — exactly-once hides are preserved.
         if (!_splitController.ResumeMember(focused))
         {
-            // Exotic re-entrancy: a member went stale after the pre-gate (for
-            // example while C's guarded hide ran native work). Nothing was
-            // committed, but C was already hidden journal-safely above —
-            // re-present the retained single-guest state instead of laying
-            // out a stale pair.
             TabViewModel? currentTab = current == null
                 ? null
                 : _viewModel.Tabs.FirstOrDefault(t => ReferenceEquals(t.Model, current));
             if (currentTab != null && !ReferenceEquals(_viewModel.ActiveTab, currentTab))
                 _viewModel.SetActiveTab(currentTab);
-            LayoutShepherdActiveWindow();
+            if (IsSplitPresented)
+                LayoutSplitPanes();
+            else
+                LayoutShepherdActiveWindow();
             DiagnosticRuntime.Record("split.resume", _containerHwnd, focused.Hwnd,
                 group: Group.Id.ToString("N"), action: "single-to-pair", result: "member-stale-retained-single");
             return;
@@ -3755,83 +3992,68 @@ public partial class ContainerWindow : Window
         _constraintDirty = true;
         _paneContainment.InvalidateAll();
         _viewModel.SetActiveTab(focusedTab);
-        LayoutSplitPanes();
-        // Resuming from a composite-half click does not pass through the
-        // presented-pair FocusSplitMember branch, so explicitly perform the
-        // same identity-checked foreground request after both panes are back.
+        LayoutSplitPanes(forceZOrder: true);
         _shepherd.SetForeground(focused);
-        _log.Log($"SPLIT[resume] left=0x{_splitController.Left!.Hwnd.ToInt64():X} right=0x{_splitController.Right!.Hwnd.ToInt64():X} focused=0x{focused.Hwnd.ToInt64():X}");
+        _log.Log($"SPLIT[resume] composite={targetComposite.CompositeId:N} preset={targetComposite.Preset} focused=0x{focused.Hwnd.ToInt64():X}");
         DiagnosticRuntime.Record("split.resume", _containerHwnd, focused.Hwnd,
             group: Group.Id.ToString("N"), action: "single-to-pair", result: "pair-restored");
     }
 
-    /// <summary>
-    /// Leaves split mode and returns to normal one-visible-guest behavior. The
-    /// surviving member (<paramref name="keepActive"/>, or the current active
-    /// member if it is part of the pair, else the left member) becomes the
-    /// single visible guest at full content width; departing members are hidden
-    /// through the journal-safe path. No guest is released; membership and tab
-    /// order are preserved.
-    /// </summary>
-    private void ExitSplit(CapturedWindow? keepActive = null)
+    private void ExitSplit(CapturedWindow? keepActive = null, Guid? compositeId = null)
     {
-        if (!IsSplitRelationshipDefined)
+        LiveComposite? target = compositeId.HasValue
+            ? _splitController.FindCompositeById(compositeId.Value)
+            : (_splitController.PresentedComposite
+                ?? (_splitController.Composites.Count > 0 ? _splitController.Composites[_splitController.Composites.Count - 1] : null));
+        if (target == null)
             return;
 
-        var oldLeft = _splitController.Left;
-        var oldRight = _splitController.Right;
+        bool targetIsPresented = ReferenceEquals(_splitController.PresentedComposite, target);
+        CapturedWindow[] oldMembers = target.Members.ToArray();
 
-        // A dormant relationship has an unrelated active guest. Clearing it
-        // must not promote either former member or hide the current guest.
-        if (!IsSplitPresented)
+        // A dormant composite has an unrelated active guest or another
+        // presented composite. Clearing it must not hide the active presentation.
+        if (!targetIsPresented)
         {
             CapturedWindow? current = ShepherdActiveWindow;
-            // Hide only still-visible former members (a dormant pair's members
-            // are already hidden by the suspend that created it, so this is
-            // normally a no-op). Native hide + journaling is preserved exactly;
-            // the controller is the runtime authority for split state, cleared
-            // below without re-hiding already-hidden members.
-            foreach (CapturedWindow? member in new[] { oldLeft, oldRight })
+            foreach (CapturedWindow member in oldMembers)
             {
-                if (member == null || !NativeMethods.IsWindow(member.Hwnd)
-                    || !NativeMethods.IsWindowVisible(member.Hwnd))
+                if (!NativeMethods.IsWindow(member.Hwnd) || !NativeMethods.IsWindowVisible(member.Hwnd))
                     continue;
                 WindowHideOutcome hideOutcome = _shepherd.Hide(member);
                 LogHidePending(member, hideOutcome);
                 if (hideOutcome == WindowHideOutcome.RecoveryPending)
                 {
-                    // Preserve the dormant relationship and current guest until
-                    // the visible former member can be hidden safely.
-                    LayoutShepherdActiveWindow();
+                    if (IsSplitPresented)
+                        LayoutSplitPanes();
+                    else
+                        LayoutShepherdActiveWindow();
                     return;
                 }
             }
-            _splitController.HandleMemberRemoved(_splitController.Left!);
-            DisarmSplitPresentationSettle();
-            HideSplitDividerPopup();
+            _splitController.CommitExplicitExit(preferredSurvivor: null, compositeId: target.CompositeId);
             _constraintDirty = true;
             _paneContainment.InvalidateAll();
-            _viewModel.ClearSplitComposite();
+            SyncViewModelComposites();
             SyncPersistedLayoutState();
-            _log.Log("SPLIT[exit] dormant pair cleared");
+            _log.Log("SPLIT[exit] dormant composite cleared");
             DiagnosticRuntime.Record("split.exit", _containerHwnd, current?.Hwnd ?? IntPtr.Zero,
                 group: Group.Id.ToString("N"), action: "exit-dormant", result: "single-guest-retained");
-            if (current != null && _viewModel.Tabs.Any(t => ReferenceEquals(t.Model, current)))
+            if (IsSplitPresented)
+                LayoutSplitPanes();
+            else if (current != null && _viewModel.Tabs.Any(t => ReferenceEquals(t.Model, current)))
                 LayoutShepherdActiveWindow();
             return;
         }
 
-        // Decide the survivor against the still-intact pair, BEFORE clearing it.
+        // Presented composite: decide survivor BEFORE clearing it.
         CapturedWindow? survivor = (keepActive != null && _viewModel.Tabs.Any(t => t.Model == keepActive))
             ? keepActive
-            : (IsSplitMember(ShepherdActiveWindow) ? ShepherdActiveWindow : oldLeft);
+            : (target.Contains(ShepherdActiveWindow) ? ShepherdActiveWindow : oldMembers[0]);
 
-        // Hide every departing member (the non-survivor) while the split model
-        // is still intact; the survivor is kept visible for promotion below.
-        // Native hide + journaling is preserved exactly.
-        foreach (var m in new[] { oldLeft, oldRight })
+        foreach (CapturedWindow m in oldMembers)
         {
-            if (m != null && m != survivor && _viewModel.Tabs.Any(t => t.Model == m))
+            if (m != survivor && _viewModel.Tabs.Any(t => t.Model == m))
             {
                 WindowHideOutcome hideOutcome = _shepherd.Hide(m);
                 LogHidePending(m, hideOutcome);
@@ -3839,18 +4061,13 @@ public partial class ContainerWindow : Window
                     return;
             }
         }
-        // Controller is the runtime authority for split state; commit the pure
-        // policy exit (survivor becomes the ordinary active guest) without
-        // re-hiding — the departing member was just hidden above.
-        _splitController.CommitExplicitExit(survivor);
+        _splitController.CommitExplicitExit(survivor, target.CompositeId);
         DisarmSplitPresentationSettle();
         HideSplitDividerPopup();
-        // Back to single-guest mode: refresh the constraint and clear refusals.
         _constraintDirty = true;
         _paneContainment.InvalidateAll();
 
-        // Restore the ordinary one-tab-per-member strip.
-        _viewModel.ClearSplitComposite();
+        SyncViewModelComposites();
         SyncPersistedLayoutState();
 
         _log.Log("SPLIT[exit]");
@@ -3861,8 +4078,6 @@ public partial class ContainerWindow : Window
             var survivorTab = _viewModel.Tabs.FirstOrDefault(t => t.Model == survivor);
             if (survivorTab != null)
             {
-                // CommitExplicitExit already committed Foreground=survivor
-                // (Wave 3); SetActiveTab only projects it into the strip.
                 _viewModel.SetActiveTab(survivorTab);
                 LayoutShepherdActiveWindow();
             }
@@ -3904,40 +4119,41 @@ public partial class ContainerWindow : Window
     /// </summary>
     private void HandleSplitMemberRemoved(CapturedWindow removed)
     {
-        if (!IsSplitRelationshipDefined)
+        if (!IsSplitRelationshipDefined || !IsSplitMember(removed))
             return;
-        bool wasPresented = IsSplitPresented;
+        bool wasPresented = _splitController.IsPresentedMember(removed);
         CapturedWindow? current = ShepherdActiveWindow;
         _log.Log($"SPLIT[member-gone] member=0x{removed.Hwnd.ToInt64():X} left split");
-        // HandleMemberRemoved is the runtime authority: it clears the
-        // relationship (no native hide — the departing member was already
-        // released/hidden by the removal path) and returns the survivor.
         CapturedWindow? survivor = _splitController.HandleMemberRemoved(removed);
         DisarmSplitPresentationSettle();
-        HideSplitDividerPopup();
-        // Back to single-guest mode: refresh the constraint and clear refusals.
+        if (!IsSplitPresented)
+            HideSplitDividerPopup();
         _constraintDirty = true;
         _paneContainment.InvalidateAll();
 
-        // Restore the ordinary one-tab-per-member strip.
-        _viewModel.ClearSplitComposite();
+        SyncViewModelComposites();
         SyncPersistedLayoutState();
 
         if (!wasPresented)
         {
-            if (current != null && _viewModel.Tabs.Any(t => ReferenceEquals(t.Model, current)))
-            {
-                // HandleMemberRemoved already preserved the dormant non-member
-                // as Foreground (Wave 3: one authority); just re-glue it.
+            if (IsSplitPresented)
+                LayoutSplitPanes();
+            else if (current != null && _viewModel.Tabs.Any(t => ReferenceEquals(t.Model, current)))
                 LayoutShepherdActiveWindow();
-            }
+            return;
+        }
+
+        if (IsSplitPresented)
+        {
+            if (survivor != null && _viewModel.Tabs.Any(t => t.Model == survivor))
+                _viewModel.SetActiveTab(_viewModel.Tabs.First(t => t.Model == survivor));
+            LayoutSplitPanes(forceZOrder: true);
             return;
         }
 
         if (survivor != null && _viewModel.Tabs.Any(t => t.Model == survivor))
         {
             var survivorTab = _viewModel.Tabs.First(t => t.Model == survivor);
-            // HandleMemberRemoved already committed Foreground=survivor.
             _viewModel.SetActiveTab(survivorTab);
             LayoutShepherdActiveWindow();
         }

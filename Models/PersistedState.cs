@@ -17,22 +17,59 @@ public sealed class PersistedState
     public List<PersistedGroup> Groups { get; set; } = new();
 }
 
+public sealed class PersistedCompositeLayout
+{
+    public Guid CompositeId { get; set; }
+    public string Preset { get; set; } = nameof(LayoutPresetKind.DualColumns);
+    public double PrimaryRatio { get; set; } = 0.5;
+    public double SecondaryRatio { get; set; } = 0.5;
+    public int DividerThicknessDip { get; set; } = 4;
+    public List<Guid> MemberTabIds { get; set; } = new();
+
+    public PersistedCompositeLayout Clone() => new()
+    {
+        CompositeId = CompositeId,
+        Preset = Preset,
+        PrimaryRatio = PrimaryRatio,
+        SecondaryRatio = SecondaryRatio,
+        DividerThicknessDip = DividerThicknessDip,
+        MemberTabIds = MemberTabIds != null ? new List<Guid>(MemberTabIds) : new List<Guid>(),
+    };
+}
+
 public sealed class PersistedLayoutState
 {
     public string Mode { get; set; } = "Single";
     public string Orientation { get; set; } = "Vertical";
     public double SplitRatio { get; set; } = 0.5;
+    public double SecondaryRatio { get; set; } = 0.5;
     public int DividerThicknessDip { get; set; } = 4;
     public List<Guid> MemberTabIds { get; set; } = new();
+    public List<PersistedCompositeLayout> Composites { get; set; } = new();
 
-    public PersistedLayoutState Clone() => new()
+    public PersistedLayoutState Clone()
     {
-        Mode = Mode,
-        Orientation = Orientation,
-        SplitRatio = SplitRatio,
-        DividerThicknessDip = DividerThicknessDip,
-        MemberTabIds = MemberTabIds != null ? new List<Guid>(MemberTabIds) : new List<Guid>(),
-    };
+        var clonedComposites = new List<PersistedCompositeLayout>();
+        if (Composites != null)
+        {
+            foreach (PersistedCompositeLayout item in Composites)
+            {
+                if (item != null)
+                    clonedComposites.Add(item.Clone());
+            }
+        }
+
+        return new()
+        {
+            Mode = Mode,
+            Orientation = Orientation,
+            SplitRatio = SplitRatio,
+            SecondaryRatio = SecondaryRatio,
+            DividerThicknessDip = DividerThicknessDip,
+            MemberTabIds = MemberTabIds != null ? new List<Guid>(MemberTabIds) : new List<Guid>(),
+            Composites = clonedComposites,
+        };
+    }
 }
 
 public sealed class PersistedGroup
@@ -131,6 +168,7 @@ public sealed class HiddenWindowJournalFile
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, WriteIndented = true)]
 [JsonSerializable(typeof(PersistedState))]
 [JsonSerializable(typeof(PersistedLayoutState))]
+[JsonSerializable(typeof(PersistedCompositeLayout))]
 [JsonSerializable(typeof(PersistedGroup))]
 [JsonSerializable(typeof(PersistedTab))]
 [JsonSerializable(typeof(HiddenWindowJournalFile))]

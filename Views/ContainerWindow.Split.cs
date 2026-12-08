@@ -97,7 +97,7 @@ public partial class ContainerWindow
         DependencyObject? hit = TabsListBox.InputHitTest(e.GetPosition(TabsListBox)) as DependencyObject;
         ListBoxItem? item = hit != null ? FindListBoxItem(hit) : FindListBoxItem(e.OriginalSource);
 
-        if (item?.DataContext is not TabViewModel target || IsSplitMember(target.Model))
+        if (item?.DataContext is not TabViewModel target || _splitController.IsPresentedMember(target.Model))
             return;
 
         // Buttons inside a tab retain their structural action (pop out/close).
@@ -339,9 +339,7 @@ public partial class ContainerWindow
         // above; the root-owner check keeps this guard correct for any other
         // TabDock-owned transient HWND.
         IntPtr foreground = NativeMethods.GetForegroundWindow();
-        bool foregroundBelongsToWorkspace = foreground == _containerHwnd
-            || foreground == _splitController.Left?.Hwnd
-            || foreground == _splitController.Right?.Hwnd
+        bool foregroundBelongsToWorkspace = IsSplitWorkspaceForeground()
             || (foreground != IntPtr.Zero
                 && NativeMethods.GetAncestor(foreground, NativeMethods.GA_ROOTOWNER) == _containerHwnd);
         if (!foregroundBelongsToWorkspace)
@@ -411,13 +409,115 @@ public partial class ContainerWindow
         return LayoutGeometryEngine.ScaleDividerDipToPhysicalPx(_splitController.DividerThicknessDip, dpi);
     }
 
-    private LayoutPartitionResult PartitionSplitContent(NativeMethods.RECT content)
-        => LayoutGeometryEngine.Partition(
+    private LayoutDegradationResult ResolveSplitDegradation(NativeMethods.RECT content)
+    {
+        LiveComposite? presented = _splitController.PresentedComposite;
+        if (presented == null)
+        {
+            return new LayoutDegradationResult(
+                LayoutPresetKind.Single,
+                EffectivePaneCount: 1,
+                IsDegraded: false,
+                LayoutGeometryEngine.Partition(content, LayoutPresetKind.Single));
+        }
+
+        if (presented.TemporarilyMaximizedMember != null)
+        {
+            return new LayoutDegradationResult(
+                LayoutPresetKind.Single,
+                EffectivePaneCount: 1,
+                IsDegraded: false,
+                LayoutGeometryEngine.Partition(content, LayoutPresetKind.Single));
+        }
+
+        int count = Math.Min(4, presented.Members.Count);
+        Span<(int Width, int Height)> minima = stackalloc (int, int)[count];
+        for (int i = 0; i < count; i++)
+            minima[i] = (_constraintMinWidths[i], _constraintMinHeights[i]);
+
+        return LayoutGeometryEngine.ResolveWithDegradation(
             content,
-            _splitController.Preset,
-            _splitController.PrimaryRatio,
-            LayoutGeometryEngine.DefaultRatio,
+            presented.Preset,
+            minima,
+            presented.PrimaryRatio,
+            presented.SecondaryRatio,
             GetCurrentDividerPhysicalPx());
+    }
+
+    private LayoutPartitionResult PartitionSplitContent(NativeMethods.RECT content)
+        => ResolveSplitDegradation(content).Partition;
+
+    private IReadOnlyList<CapturedWindow> GetOrderedPresentedSplitMembers()
+    {
+        IReadOnlyList<CapturedWindow> presented = _splitController.PresentedMembers;
+        if (presented.Count <= 1)
+            return presented;
+
+        CapturedWindow? fg = _splitController.Foreground;
+        var ordered = new List<CapturedWindow>(presented.Count);
+        if (fg != null)
+        {
+            for (int i = 0; i < presented.Count; i++)
+            {
+                if (ReferenceEquals(presented[i], fg))
+                {
+                    ordered.Add(fg);
+                    break;
+                }
+            }
+        }
+
+        for (int i = 0; i < presented.Count; i++)
+        {
+            if (!ordered.Contains(presented[i]))
+                ordered.Add(presented[i]);
+        }
+        return ordered;
+    }
+
+    private static TabViewModel? ResolveCompositeSlot(SplitCompositeViewModel composite, string tag) => tag switch
+    {
+        "LEFT" => composite.Left,
+        "RIGHT" => composite.Right,
+        "SLOT2" => composite.Third,
+        "SLOT3" => composite.Fourth,
+        _ => null,
+    };
+
+    private void SyncViewModelComposites()
+    {
+        IReadOnlyList<LiveComposite> composites = _splitController.Composites;
+        if (composites.Count == 0)
+        {
+            _viewModel.ClearSplitComposite();
+            return;
+        }
+
+        var projected = new List<(Guid CompositeId, LayoutPresetKind Preset, IReadOnlyList<TabViewModel> Members)>(composites.Count);
+        for (int i = 0; i < composites.Count; i++)
+        {
+            LiveComposite live = composites[i];
+            var tabs = new List<TabViewModel>(live.Members.Count);
+            bool allFound = true;
+            for (int j = 0; j < live.Members.Count; j++)
+            {
+                TabViewModel? tab = FindTab(live.Members[j]);
+                if (tab == null)
+                {
+                    allFound = false;
+                    break;
+                }
+                tabs.Add(tab);
+            }
+            if (allFound && tabs.Count >= 2)
+                projected.Add((live.CompositeId, live.Preset, tabs));
+        }
+
+        if (projected.Count == 0)
+            _viewModel.ClearSplitComposite();
+        else
+            _viewModel.SetSplitComposites(projected);
+    }
 
     internal static bool ShouldShowSplitDividerPopup(
         bool isSplitPresented,
@@ -454,11 +554,12 @@ public partial class ContainerWindow
             return false;
 
         IntPtr foreground = NativeMethods.GetForegroundWindow();
-        ReadOnlySpan<IntPtr> guests = stackalloc IntPtr[]
-        {
-            _splitController.Left?.Hwnd ?? IntPtr.Zero,
-            _splitController.Right?.Hwnd ?? IntPtr.Zero,
-        };
+        IReadOnlyList<CapturedWindow> presented = _splitController.PresentedMembers;
+        int count = Math.Min(4, presented.Count);
+        Span<IntPtr> guests = stackalloc IntPtr[count];
+        for (int i = 0; i < count; i++)
+            guests[i] = presented[i].Hwnd;
+
         return WindowShepherdService.IsForegroundWithinWorkspace(
             foreground,
             _containerHwnd,
@@ -529,7 +630,7 @@ public partial class ContainerWindow
         double widthDip = Math.Max(1.0, bottomRightDip.X - topLeftDip.X);
         double heightDip = Math.Max(1.0, bottomRightDip.Y - topLeftDip.Y);
 
-        SplitDividerThumb.Cursor = _splitController.Preset == LayoutPresetKind.DualRows
+        SplitDividerThumb.Cursor = _splitController.Preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop
             ? Cursors.SizeNS
             : Cursors.SizeWE;
         SplitDividerThumb.Width = widthDip;
@@ -556,9 +657,9 @@ public partial class ContainerWindow
         if (!NativeMethods.GetCursorPos(out NativeMethods.POINT cursorPt))
             return;
 
-        bool isRows = _splitController.Preset == LayoutPresetKind.DualRows;
-        int firstMin = isRows ? _constraintMinLeftH : _constraintMinLeftW;
-        int secondMin = isRows ? _constraintMinRightH : _constraintMinRightW;
+        bool isRows = _splitController.Preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop;
+        int firstMin = isRows ? _constraintMinHeights[0] : _constraintMinWidths[0];
+        int secondMin = isRows ? _constraintMinHeights[1] : _constraintMinWidths[1];
         double clampedRatio = LayoutGeometryEngine.ComputeRatioFromPhysicalCursor(
             content,
             _splitController.Preset,
@@ -600,10 +701,10 @@ public partial class ContainerWindow
         double clamped = LayoutGeometryEngine.ClampRatio(desiredRatio);
         if (TryGetContentAreaScreenRect(out NativeMethods.RECT content) && content.Width > 0 && content.Height > 0)
         {
-            bool isRows = _splitController.Preset == LayoutPresetKind.DualRows;
+            bool isRows = _splitController.Preset is LayoutPresetKind.DualRows or LayoutPresetKind.TripleMainTop;
             int axisLength = isRows ? content.Height : content.Width;
-            int firstMin = isRows ? _constraintMinLeftH : _constraintMinLeftW;
-            int secondMin = isRows ? _constraintMinRightH : _constraintMinRightW;
+            int firstMin = isRows ? _constraintMinHeights[0] : _constraintMinWidths[0];
+            int secondMin = isRows ? _constraintMinHeights[1] : _constraintMinWidths[1];
             clamped = LayoutGeometryEngine.ClampRatioForMinima(
                 desiredRatio,
                 axisLength,
@@ -628,15 +729,12 @@ public partial class ContainerWindow
         if (!IsSplitPresented || !_splitController.SwapPanes())
             return;
 
-        (_constraintMinLeftW, _constraintMinRightW) = (_constraintMinRightW, _constraintMinLeftW);
-        (_constraintMinLeftH, _constraintMinRightH) = (_constraintMinRightH, _constraintMinLeftH);
+        (_constraintMinWidths[0], _constraintMinWidths[1]) = (_constraintMinWidths[1], _constraintMinWidths[0]);
+        (_constraintMinHeights[0], _constraintMinHeights[1]) = (_constraintMinHeights[1], _constraintMinHeights[0]);
         _constraintDirty = true;
         _paneContainment.InvalidateAll();
 
-        TabViewModel? leftTab = FindTab(_splitController.Left);
-        TabViewModel? rightTab = FindTab(_splitController.Right);
-        if (leftTab != null && rightTab != null)
-            _viewModel.SetSplitComposite(leftTab, rightTab);
+        SyncViewModelComposites();
 
         SyncPersistedLayoutState();
         RequestRelayout(ensureFinalPass: true);
@@ -647,9 +745,15 @@ public partial class ContainerWindow
         if (!IsSplitPresented)
             return;
 
-        LayoutPresetKind next = _splitController.Preset == LayoutPresetKind.DualRows
-            ? LayoutPresetKind.DualColumns
-            : LayoutPresetKind.DualRows;
+        LayoutPresetKind next = _splitController.Preset switch
+        {
+            LayoutPresetKind.DualColumns => LayoutPresetKind.DualRows,
+            LayoutPresetKind.DualRows => LayoutPresetKind.DualColumns,
+            LayoutPresetKind.TripleMainLeft => LayoutPresetKind.TripleMainTop,
+            LayoutPresetKind.TripleMainTop => LayoutPresetKind.TripleColumns,
+            LayoutPresetKind.TripleColumns => LayoutPresetKind.TripleMainLeft,
+            _ => _splitController.Preset,
+        };
         if (!_splitController.SetOrientation(next))
             return;
 
@@ -657,6 +761,150 @@ public partial class ContainerWindow
         _paneContainment.InvalidateAll();
         SyncPersistedLayoutState();
         RequestRelayout(ensureFinalPass: true);
+    }
+
+    private void ApplySplitPreset(LayoutPresetKind preset)
+    {
+        int required = LayoutGeometryEngine.SlotCount(preset);
+        if (required < 2)
+            return;
+
+        var chosen = new List<CapturedWindow>(required);
+        LiveComposite? presented = _splitController.PresentedComposite;
+        if (presented != null)
+        {
+            for (int i = 0; i < presented.Members.Count && chosen.Count < required; i++)
+            {
+                CapturedWindow m = presented.Members[i];
+                if (_shepherd.IsCurrentCapturedWindow(m) && !chosen.Contains(m))
+                    chosen.Add(m);
+            }
+        }
+        else if (_viewModel.ActiveTab != null && _shepherd.IsCurrentCapturedWindow(_viewModel.ActiveTab.Model))
+        {
+            chosen.Add(_viewModel.ActiveTab.Model);
+        }
+
+        // Fill remaining slots from eligible tabs in deterministic tab-strip order.
+        foreach (TabViewModel tab in _viewModel.Tabs)
+        {
+            if (chosen.Count >= required)
+                break;
+            if (!chosen.Contains(tab.Model) && _shepherd.IsCurrentCapturedWindow(tab.Model))
+                chosen.Add(tab.Model);
+        }
+
+        if (chosen.Count < required)
+            return;
+
+        // Hide currently visible single guest if it is not part of the new composite.
+        CapturedWindow? priorVisible = ShepherdActiveWindow;
+        if (!IsSplitPresented && priorVisible != null && !chosen.Contains(priorVisible)
+            && _viewModel.Tabs.Any(t => ReferenceEquals(t.Model, priorVisible)))
+        {
+            WindowHideOutcome hideOutcome = _shepherd.Hide(priorVisible);
+            LogHidePending(priorVisible, hideOutcome);
+            if (hideOutcome == WindowHideOutcome.RecoveryPending)
+                return;
+        }
+
+        SplitTransitionResult result = _splitController.DefineComposite(
+            preset,
+            chosen,
+            focusedMember: _splitController.Foreground ?? chosen[0],
+            preserveDisjointComposites: _splitController.Composites.Count > 1);
+        if (!result.Committed)
+        {
+            if (IsSplitPresented)
+                LayoutSplitPanes();
+            else
+                LayoutShepherdActiveWindow();
+            return;
+        }
+
+        InvalidateSplitPresentationSettle();
+        _constraintDirty = true;
+        _paneContainment.InvalidateAll();
+
+        TabViewModel? focusedTab = FindTab(_splitController.Foreground ?? chosen[0]);
+        if (focusedTab != null)
+            _viewModel.SetActiveTab(focusedTab);
+
+        SyncViewModelComposites();
+        SyncPersistedLayoutState();
+        LayoutSplitPanes(forceZOrder: true);
+    }
+
+    private void CreateDisjointSplitPair(CapturedWindow source, CapturedWindow target)
+    {
+        if (source == null || target == null || ReferenceEquals(source, target))
+            return;
+        if (!_shepherd.IsCurrentCapturedWindow(source) || !_shepherd.IsCurrentCapturedWindow(target))
+            return;
+
+        CapturedWindow? priorVisible = ShepherdActiveWindow;
+        if (!IsSplitPresented && priorVisible != null
+            && !ReferenceEquals(priorVisible, source) && !ReferenceEquals(priorVisible, target)
+            && _viewModel.Tabs.Any(t => ReferenceEquals(t.Model, priorVisible)))
+        {
+            WindowHideOutcome hideOutcome = _shepherd.Hide(priorVisible);
+            LogHidePending(priorVisible, hideOutcome);
+            if (hideOutcome == WindowHideOutcome.RecoveryPending)
+                return;
+        }
+
+        LayoutPresetKind dualPreset = _splitController.Preset == LayoutPresetKind.DualRows
+            ? LayoutPresetKind.DualRows
+            : LayoutPresetKind.DualColumns;
+        SplitTransitionResult result = _splitController.DefineComposite(
+            dualPreset,
+            new[] { source, target },
+            focusedMember: source,
+            preserveDisjointComposites: true);
+        if (!result.Committed)
+        {
+            if (IsSplitPresented)
+                LayoutSplitPanes();
+            else
+                LayoutShepherdActiveWindow();
+            return;
+        }
+
+        InvalidateSplitPresentationSettle();
+        _constraintDirty = true;
+        _paneContainment.InvalidateAll();
+
+        TabViewModel? focusTab = FindTab(source);
+        if (focusTab != null)
+            _viewModel.SetActiveTab(focusTab);
+
+        SyncViewModelComposites();
+        SyncPersistedLayoutState();
+        LayoutSplitPanes(forceZOrder: true);
+    }
+
+    private void ToggleTemporaryPaneMaximize(CapturedWindow? target)
+    {
+        if (!IsSplitPresented)
+            return;
+
+        CapturedWindow? resolved = target ?? _splitController.Foreground ?? _splitController.Left;
+        if (resolved == null)
+            return;
+
+        if (!_splitController.ToggleTemporaryMaximize(resolved))
+            return;
+
+        if (_splitController.IsTemporarilyMaximized)
+            HideSplitDividerPopup();
+
+        _constraintDirty = true;
+        _paneContainment.InvalidateAll();
+        TabViewModel? tab = FindTab(resolved);
+        if (tab != null)
+            _viewModel.SetActiveTab(tab);
+        LayoutSplitPanes(forceZOrder: true);
+        _shepherd.SetForeground(resolved);
     }
 
     private void ToggleSplitDividerMode()
@@ -679,18 +927,23 @@ public partial class ContainerWindow
 
     internal static PersistedLayoutState BuildPersistedLayoutState(SplitPresentationController controller)
     {
-        var memberIds = new List<Guid>(2);
-        if (controller.Left != null)
-            memberIds.Add(controller.Left.TabId);
-        if (controller.Right != null)
-            memberIds.Add(controller.Right.TabId);
+        IReadOnlyList<LiveComposite> composites = controller.Composites;
+        var entries = new List<(Guid CompositeId, LayoutPresetKind Preset, double PrimaryRatio, double SecondaryRatio, int DividerThicknessDip, IReadOnlyList<Guid> MemberTabIds)>(composites.Count);
+        for (int i = 0; i < composites.Count; i++)
+        {
+            LiveComposite c = composites[i];
+            var memberIds = new List<Guid>(c.Members.Count);
+            for (int j = 0; j < c.Members.Count; j++)
+                memberIds.Add(c.Members[j].TabId);
+            entries.Add((c.CompositeId, c.Preset, c.PrimaryRatio, c.SecondaryRatio, c.DividerThicknessDip, memberIds));
+        }
 
         return LayoutPersistenceMapper.ToPersistedLayout(
+            entries,
             controller.Preset,
             controller.PrimaryRatio,
-            controller.DividerThicknessDip,
-            memberIds,
-            controller.IsRelationshipDefined);
+            controller.SecondaryRatio,
+            controller.DividerThicknessDip);
     }
 
     private void SyncPersistedLayoutState()
