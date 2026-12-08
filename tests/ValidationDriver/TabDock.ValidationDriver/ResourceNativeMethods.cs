@@ -19,6 +19,15 @@ internal static class ResourceNativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetProcessHandleCount(IntPtr processHandle, out uint handleCount);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetProcessTimes(
+        IntPtr processHandle,
+        out FileTime creationTime,
+        out FileTime exitTime,
+        out FileTime kernelTime,
+        out FileTime userTime);
+
     [DllImport("user32.dll")]
     internal static extern uint GetGuiResources(IntPtr processHandle, uint flags);
 
@@ -28,6 +37,22 @@ internal static class ResourceNativeMethods
         IntPtr processHandle,
         out ProcessMemoryCounters counters,
         uint size);
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetProcessMemoryInfo(
+        IntPtr processHandle,
+        out ProcessMemoryCountersEx2 counters,
+        uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FileTime
+    {
+        internal uint LowDateTime;
+        internal uint HighDateTime;
+
+        internal long ToTicks() => ((long)HighDateTime << 32) | LowDateTime;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct ProcessMemoryCounters
@@ -42,5 +67,23 @@ internal static class ResourceNativeMethods
         internal UIntPtr QuotaNonPagedPoolUsage;
         internal UIntPtr PagefileUsage;
         internal UIntPtr PeakPagefileUsage;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ProcessMemoryCountersEx2
+    {
+        internal uint Cb;
+        internal uint PageFaultCount;
+        internal UIntPtr PeakWorkingSetSize;
+        internal UIntPtr WorkingSetSize;
+        internal UIntPtr QuotaPeakPagedPoolUsage;
+        internal UIntPtr QuotaPagedPoolUsage;
+        internal UIntPtr QuotaPeakNonPagedPoolUsage;
+        internal UIntPtr QuotaNonPagedPoolUsage;
+        internal UIntPtr PagefileUsage;
+        internal UIntPtr PeakPagefileUsage;
+        internal UIntPtr PrivateUsage;
+        internal UIntPtr PrivateWorkingSetSize;
+        internal ulong SharedCommitUsage;
     }
 }

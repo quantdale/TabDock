@@ -16,7 +16,8 @@ internal static class ResourceSnapshotProbe
         int sequence,
         string phase,
         out ResourceSnapshot snapshot,
-        out string reason)
+        out string reason,
+        ResourceSnapshot? previousSnapshot = null)
     {
         var failures = new List<string>();
         long startTicks = NativeMethods.GetProcessStartTimeUtcTicks(processId);
@@ -29,6 +30,11 @@ internal static class ResourceSnapshotProbe
         long? gdiObjects = null;
         long? privateBytes = null;
         long? workingSet = null;
+        long? privateWorkingSetBytes = null;
+        long? processCpuTimeTicks = null;
+        double? cpuPercentMachine = null;
+        double? cpuPercentSingleCore = null;
+        DateTimeOffset sampleTimestampUtc = DateTimeOffset.UtcNow;
         IntPtr process = IntPtr.Zero;
         try
         {
@@ -56,21 +62,73 @@ internal static class ResourceSnapshotProbe
                     process,
                     ResourceNativeMethods.GuiGdiObjects);
 
-                var counters = new ResourceNativeMethods.ProcessMemoryCounters
+                var countersEx2 = new ResourceNativeMethods.ProcessMemoryCountersEx2
                 {
-                    Cb = (uint)Marshal.SizeOf<ResourceNativeMethods.ProcessMemoryCounters>(),
+                    Cb = (uint)Marshal.SizeOf<ResourceNativeMethods.ProcessMemoryCountersEx2>(),
                 };
                 if (ResourceNativeMethods.GetProcessMemoryInfo(
                     process,
-                    out counters,
-                    counters.Cb))
+                    out countersEx2,
+                    countersEx2.Cb))
                 {
-                    privateBytes = ToInt64(counters.PagefileUsage);
-                    workingSet = ToInt64(counters.WorkingSetSize);
+                    privateBytes = ToInt64(countersEx2.PagefileUsage);
+                    workingSet = ToInt64(countersEx2.WorkingSetSize);
+                    privateWorkingSetBytes = ToInt64(countersEx2.PrivateWorkingSetSize);
                 }
                 else
                 {
-                    failures.Add("memory-counters-unavailable");
+                    // Fallback to basic counters for Pagefile/WorkingSet while
+                    // keeping PrivateWorkingSetBytes null (unavailable -> BLOCKED,
+                    // never fabricated as zero).
+                    var counters = new ResourceNativeMethods.ProcessMemoryCounters
+                    {
+                        Cb = (uint)Marshal.SizeOf<ResourceNativeMethods.ProcessMemoryCounters>(),
+                    };
+                    if (ResourceNativeMethods.GetProcessMemoryInfo(
+                        process,
+                        out counters,
+                        counters.Cb))
+                    {
+                        privateBytes = ToInt64(counters.PagefileUsage);
+                        workingSet = ToInt64(counters.WorkingSetSize);
+                        failures.Add("private-working-set-unavailable");
+                    }
+                    else
+                    {
+                        failures.Add("memory-counters-unavailable");
+                    }
+                }
+
+                if (ResourceNativeMethods.GetProcessTimes(
+                    process,
+                    out _,
+                    out _,
+                    out ResourceNativeMethods.FileTime kernelTime,
+                    out ResourceNativeMethods.FileTime userTime))
+                {
+                    sampleTimestampUtc = DateTimeOffset.UtcNow;
+                    processCpuTimeTicks = kernelTime.ToTicks() + userTime.ToTicks();
+                    if (previousSnapshot != null
+                        && previousSnapshot.ProcessIdentity == identity
+                        && previousSnapshot.ProcessCpuTimeTicks.HasValue)
+                    {
+                        double elapsedSeconds = (sampleTimestampUtc - previousSnapshot.TimestampUtc).TotalSeconds;
+                        long deltaTicks = processCpuTimeTicks.Value - previousSnapshot.ProcessCpuTimeTicks.Value;
+                        if (ResourceCpuMath.TryComputeCpuPercent(
+                            deltaTicks,
+                            elapsedSeconds,
+                            Environment.ProcessorCount,
+                            out double machinePct,
+                            out double singleCorePct))
+                        {
+                            cpuPercentMachine = machinePct;
+                            cpuPercentSingleCore = singleCorePct;
+                        }
+                    }
+                }
+                else
+                {
+                    failures.Add("process-times-unavailable");
                 }
             }
         }
@@ -90,7 +148,7 @@ internal static class ResourceSnapshotProbe
         snapshot = new ResourceSnapshot(
             sequence,
             string.IsNullOrWhiteSpace(phase) ? "unspecified" : phase,
-            DateTimeOffset.UtcNow,
+            sampleTimestampUtc,
             identity,
             handles,
             userObjects,
@@ -99,7 +157,11 @@ internal static class ResourceSnapshotProbe
             workingSet,
             threadCount,
             topLevelWindows,
-            string.IsNullOrWhiteSpace(reason) ? null : reason);
+            string.IsNullOrWhiteSpace(reason) ? null : reason,
+            privateWorkingSetBytes,
+            processCpuTimeTicks,
+            cpuPercentMachine,
+            cpuPercentSingleCore);
         return failures.Count == 0;
     }
 

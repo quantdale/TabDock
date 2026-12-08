@@ -154,18 +154,32 @@ function Measure-Startup([string]$Path, [int]$RunCount) {
         $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
         $completed = $false
         while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Milliseconds 40
-            if ((Read-LogTail $logPath $offset) -match [regex]::Escape($startupCompleteMarker)) {
+            Start-Sleep -Milliseconds 15
+            $tail = Read-LogTail $logPath $offset
+            if ($tail -match [regex]::Escape($startupCompleteMarker)) {
                 $completed = $true
                 break
             }
         }
         $watch.Stop()
+        Start-Sleep -Milliseconds 150
+        $tail = Read-LogTail $logPath $offset
+        $firstPaintMs = $null
+        $startupCompleteMs = $null
+        if ($tail -match 'PERF\[startup\][^\r\n]*firstPaintMs=([0-9.]+)') {
+            $firstPaintMs = [Math]::Round([double]$Matches[1], 2)
+        }
+        if ($tail -match 'PERF\[startup\][^\r\n]*startupCompleteMs=([0-9.]+)') {
+            $startupCompleteMs = [Math]::Round([double]$Matches[1], 2)
+        }
 
         $samples.Add([pscustomobject]@{
             run = $run
+            phase = if ($run -eq 1) { 'first-or-cold' } else { 'warm' }
             completed = $completed
             elapsedMs = if ($completed) { [Math]::Round($watch.Elapsed.TotalMilliseconds, 1) } else { $null }
+            firstPaintMs = $firstPaintMs
+            startupCompleteMs = $startupCompleteMs
         })
         if (-not $completed) {
             Write-Warning "run $run did not reach '$startupCompleteMarker' within $TimeoutSeconds s"
@@ -179,8 +193,11 @@ function Measure-Startup([string]$Path, [int]$RunCount) {
 
 $samples = Measure-Startup $Exe $Runs
 $valid = @($samples | Where-Object { $_.completed } | ForEach-Object { $_.elapsedMs })
+$warmValid = @($samples | Where-Object { $_.completed -and $_.phase -eq 'warm' } | ForEach-Object { $_.elapsedMs })
+$firstPaintValid = @($samples | Where-Object { $null -ne $_.firstPaintMs } | ForEach-Object { $_.firstPaintMs })
+$startupCompleteValid = @($samples | Where-Object { $null -ne $_.startupCompleteMs } | ForEach-Object { $_.startupCompleteMs })
 $summary = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 2
     exe = $Exe
     published = [bool]$Published
     configuration = $Configuration
@@ -189,6 +206,9 @@ $summary = [ordered]@{
     minMs = if ($valid.Count -gt 0) { ($valid | Measure-Object -Minimum).Minimum } else { $null }
     medianMs = if ($valid.Count -gt 0) { [Math]::Round(($valid | Sort-Object)[[int][Math]::Floor($valid.Count / 2)], 1) } else { $null }
     maxMs = if ($valid.Count -gt 0) { ($valid | Measure-Object -Maximum).Maximum } else { $null }
+    warmMedianMs = if ($warmValid.Count -gt 0) { [Math]::Round(($warmValid | Sort-Object)[[int][Math]::Floor($warmValid.Count / 2)], 1) } else { $null }
+    firstPaintMedianMs = if ($firstPaintValid.Count -gt 0) { [Math]::Round(($firstPaintValid | Sort-Object)[[int][Math]::Floor($firstPaintValid.Count / 2)], 2) } else { $null }
+    startupCompleteMedianMs = if ($startupCompleteValid.Count -gt 0) { [Math]::Round(($startupCompleteValid | Sort-Object)[[int][Math]::Floor($startupCompleteValid.Count / 2)], 2) } else { $null }
     samples = @($samples)
 }
 

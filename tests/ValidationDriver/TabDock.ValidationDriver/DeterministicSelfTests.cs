@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -2745,6 +2746,62 @@ internal static class DeterministicSelfTests
             };
             return ResourceSeriesAnalyzer.Analyze("process-exit", snapshots).Outcome
                 == ResourceStabilityOutcome.Blocked;
+        });
+
+        yield return ("R15-process-memory-counters-ex2-abi-and-live-probe", () =>
+        {
+            int expectedSize = IntPtr.Size == 8 ? 96 : 56;
+            if (Marshal.SizeOf<ResourceNativeMethods.ProcessMemoryCountersEx2>() != expectedSize)
+                return false;
+            bool ok = ResourceSnapshotProbe.TryCapture(
+                (uint)Environment.ProcessId,
+                1,
+                "selftest",
+                out ResourceSnapshot snap,
+                out _);
+            return ok
+                && snap.PrivateWorkingSetBytes is > 0
+                && snap.ProcessCpuTimeTicks is >= 0;
+        });
+
+        yield return ("R16-cpu-math-and-absolute-ceilings-enforced", () =>
+        {
+            if (!ResourceCpuMath.TryComputeCpuPercent(500_000, 10.0, 8, out double machine, out double single))
+                return false;
+            if (Math.Abs(single - 0.5) > 0.01 || Math.Abs(machine - 0.0625) > 0.001)
+                return false;
+
+            List<ResourceSnapshot> passing = ResourceSnapshots(Enumerable.Repeat(100L, 10).ToArray())
+                .Select((s, i) => s with
+                {
+                    PrivateWorkingSetBytes = 64L * 1024 * 1024,
+                    ProcessCpuTimeTicks = 1_000_000L + i * 10_000L,
+                })
+                .ToList();
+            ResourceSeriesAnalysis passResult = ResourceSeriesAnalyzer.Analyze(
+                "ceiling-pass",
+                passing,
+                new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+
+            List<ResourceSnapshot> failingPws = passing
+                .Select(s => s with { PrivateWorkingSetBytes = 180L * 1024 * 1024 })
+                .ToList();
+            ResourceSeriesAnalysis failResult = ResourceSeriesAnalyzer.Analyze(
+                "ceiling-fail",
+                failingPws,
+                new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+
+            List<ResourceSnapshot> missingPws = passing
+                .Select(s => s with { PrivateWorkingSetBytes = null })
+                .ToList();
+            ResourceSeriesAnalysis blockedResult = ResourceSeriesAnalyzer.Analyze(
+                "ceiling-blocked",
+                missingPws,
+                new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+
+            return passResult.Outcome == ResourceStabilityOutcome.Pass
+                && failResult.Outcome == ResourceStabilityOutcome.Fail
+                && blockedResult.Outcome == ResourceStabilityOutcome.Blocked;
         });
 
         yield return ("R14-all-snapshot-metrics-are-explicit", () =>

@@ -396,6 +396,7 @@ internal static partial class Scenarios
             (Kind: "chrome-normal", Token: "CHR"),
             (Kind: "edge-normal", Token: "EDG"),
             (Kind: "brave-normal", Token: "BRV"),
+            (Kind: "firefox-normal", Token: "FFX"),
         };
         string? requestedScope = Environment.GetEnvironmentVariable("TABDOCK_QA_BROWSER_SCOPE");
         string? scopedKind = string.IsNullOrWhiteSpace(requestedScope)
@@ -405,6 +406,7 @@ internal static partial class Scenarios
                 "edge" => "edge-normal",
                 "brave" => "brave-normal",
                 "chrome" => "chrome-normal",
+                "firefox" => "firefox-normal",
                 _ => throw new InvalidOperationException($"Unknown browser qualification scope '{requestedScope}'."),
             };
         var available = requested
@@ -414,6 +416,7 @@ internal static partial class Scenarios
                 "chrome-normal" => ChromeExe,
                 "edge-normal" => EdgeExe,
                 "brave-normal" => BraveExe,
+                "firefox-normal" => FirefoxExe,
                 _ => string.Empty,
             }))
             .ToArray();

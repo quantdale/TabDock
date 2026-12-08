@@ -123,6 +123,7 @@ internal static class ResourceSoakRunner
                     WarmupSamples = 3,
                     MinimumSettledSamples = 5,
                     TailSampleCount = Math.Min(8, Math.Max(5, snapshots.Count / 3)),
+                    EnforceAbsoluteCeilings = !options.ResourceHeadless,
                 });
         }
         catch (OperationCanceledException)
@@ -266,6 +267,7 @@ internal static class ResourceSoakRunner
             ? Math.Max(8, options.ResourceDurationSeconds * 10)
             : Math.Max(8, cycles);
         var snapshots = new List<ResourceSnapshot>(sampleCount);
+        ResourceSnapshot? previous = null;
         for (int i = 0; i < sampleCount; i++)
         {
             Util.ThrowIfCancelled();
@@ -274,8 +276,10 @@ internal static class ResourceSoakRunner
                 i + 1,
                 i < 3 ? "warmup" : "settled",
                 out ResourceSnapshot snapshot,
-                out _);
+                out _,
+                previous);
             snapshots.Add(snapshot);
+            previous = snapshot;
             if (i + 1 < sampleCount)
                 Thread.Sleep(100);
         }
@@ -317,7 +321,11 @@ internal static class ResourceSoakRunner
                 100L * 1024 * 1024 + warmup * 1024,
                 50L * 1024 * 1024 + warmup * 1024,
                 8,
-                1));
+                1,
+                PrivateWorkingSetBytes: 45L * 1024 * 1024 + warmup * 1024,
+                ProcessCpuTimeTicks: 100_000L + i * 5_000L,
+                CpuPercentMachine: 0.01,
+                CpuPercentSingleCore: 0.05));
         }
         return snapshots;
     }

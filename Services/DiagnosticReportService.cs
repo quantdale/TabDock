@@ -38,6 +38,7 @@ public static class DiagnosticReportService
             DisplayAdapters = DiagnosticEnvironmentService.CaptureDisplayAdapters(),
             Persistence = DiagnosticEnvironmentService.InspectPersistence(),
             Trace = DiagnosticRuntime.Trace.Snapshot().ToList(),
+            Telemetry = RuntimeTelemetry.Instance.GetSnapshot(),
             RecentLog = DiagnosticEnvironmentService.ReadSanitizedRecentLogText(),
         };
         report.Build.ExecutablePath = DiagnosticEnvironmentService.RedactPath(report.Build.ExecutablePath);
@@ -175,6 +176,19 @@ public static class DiagnosticReportService
         builder.AppendLine($"capacity={DiagnosticRuntime.Trace.Capacity} retained={report.Trace.Count}");
         foreach (DiagnosticEventRecord trace in report.Trace)
             builder.AppendLine($"seq={trace.Sequence} t={trace.TimestampUtc} kind={trace.Kind} group={trace.GroupId ?? "none"} container={DiagnosticEnvironmentService.FormatHwnd(new IntPtr(trace.ContainerHwnd))} guest={DiagnosticEnvironmentService.FormatHwnd(new IntPtr(trace.GuestHwnd))} foreground={DiagnosticEnvironmentService.FormatHwnd(new IntPtr(trace.ForegroundHwnd))} action={trace.Action ?? "none"} result={trace.Result ?? "none"} data={FormatData(trace.Data)}");
+        builder.AppendLine();
+        builder.AppendLine("[telemetry]");
+        RuntimeTelemetrySnapshot telemetry = report.Telemetry ?? new RuntimeTelemetrySnapshot();
+        builder.AppendLine($"enabled={telemetry.Enabled}");
+        builder.AppendLine(string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            "startup=firstPaintMs={0} startupCompleteMs={1}",
+            telemetry.FirstPaintMs.HasValue ? telemetry.FirstPaintMs.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "unavailable",
+            telemetry.StartupCompleteMs.HasValue ? telemetry.StartupCompleteMs.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "unavailable"));
+        builder.AppendLine(RuntimeTelemetry.FormatMetricLine("tabSwitch", telemetry.TabSwitch));
+        builder.AppendLine(RuntimeTelemetry.FormatMetricLine("workspaceSwitch", telemetry.WorkspaceSwitch));
+        builder.AppendLine(RuntimeTelemetry.FormatMetricLine("layoutAdjust", telemetry.LayoutAdjust));
+        builder.AppendLine($"nativeCalls=showWindow={telemetry.ShowWindowCount} setWindowPos={telemetry.SetWindowPosCount} deferBatch={telemetry.DeferBatchCount} setForeground={telemetry.SetForegroundCount} journalCommit={telemetry.JournalCommitCount} stateJsonCommit={telemetry.StateJsonCommitCount} requestRelayout={telemetry.RequestRelayoutCount} relayoutGuests={telemetry.RelayoutGuestsCount}");
         builder.AppendLine();
         builder.AppendLine("[recent-log-sanitized]");
         builder.AppendLine(report.RecentLog);

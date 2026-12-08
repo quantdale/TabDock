@@ -1,43 +1,72 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
+using System.Globalization;
 using System.Threading;
 
 namespace TabDock.Services;
 
 /// <summary>
+/// Bounded summary of sub-millisecond latency samples in milliseconds.
+/// Contains only numeric aggregates (no PII, paths, or window titles).
+/// </summary>
+public readonly record struct LatencySummary(
+    int Count,
+    double MedianMs,
+    double P95Ms,
+    double P99Ms,
+    double MaxMs);
+
+/// <summary>
+/// Privacy-safe runtime telemetry snapshot exported by --doctor and
+/// --support-bundle. Contains only numeric timings and native-call counters.
+/// </summary>
+public sealed class RuntimeTelemetrySnapshot
+{
+    public bool Enabled { get; init; }
+    public double? FirstPaintMs { get; init; }
+    public double? StartupCompleteMs { get; init; }
+    public LatencySummary TabSwitch { get; init; }
+    public LatencySummary WorkspaceSwitch { get; init; }
+    public LatencySummary LayoutAdjust { get; init; }
+    public long ShowWindowCount { get; init; }
+    public long SetWindowPosCount { get; init; }
+    public long DeferBatchCount { get; init; }
+    public long SetForegroundCount { get; init; }
+    public long JournalCommitCount { get; init; }
+    public long StateJsonCommitCount { get; init; }
+    public long RequestRelayoutCount { get; init; }
+    public long RelayoutGuestsCount { get; init; }
+}
+
+/// <summary>
 /// Low-overhead, opt-in telemetry for the real TabDock presentation path.
 ///
-/// Everything here is a no-op while <see cref="Enabled"/> is false, so the
-/// production runtime pays nothing. Enable it (e.g. behind a diagnostic switch)
-/// to record per-transition timings and native-operation counts, then read
-/// p50/p95/p99 latency over a run. No data is written to disk by this class;
-/// callers decide whether to export it.
-///
-/// Thread-safe: transition records keyed by an opaque id, counters via
-/// interlocked increments, latencies in a bounded concurrent queue.
+/// Everything on hot paths is a zero-allocation no-op while <see cref="Enabled"/>
+/// is false. When enabled (via TABDOCK_RUNTIME_TELEMETRY=1 or <see cref="Enabled"/>),
+/// records sub-millisecond <see cref="double"/> timings in bounded 256-sample
+/// ring buffers across TabSwitch, WorkspaceSwitch, and LayoutAdjust plus startup
+/// milestones and native-operation counters.
 /// </summary>
 public sealed class RuntimeTelemetry
 {
     public static RuntimeTelemetry Instance { get; } = new();
 
     /// <summary>
-    /// Master switch. Defaults to false (zero overhead). Enable explicitly via
-    /// the TABDOCK_RUNTIME_TELEMETRY=1 environment variable (checked once at
-    /// type initialization) or by setting this property before the
-    /// transitions/counters you want to observe.
+    /// Master switch. Defaults to false (zero hot-path allocations). Enable
+    /// explicitly via the TABDOCK_RUNTIME_TELEMETRY=1 environment variable or
+    /// by setting this property before the transitions/counters you want to observe.
     /// </summary>
     public static bool Enabled { get; set; } = string.Equals(
         Environment.GetEnvironmentVariable("TABDOCK_RUNTIME_TELEMETRY"),
         "1",
         StringComparison.Ordinal);
 
-    /// <summary>Upper bound on in-flight transition records. A caller that
-    /// abandons a transition without CompleteTransition cannot grow storage
-    /// without limit; the oldest record is dropped first.</summary>
+    /// <summary>Upper bound on in-flight transition records.</summary>
     private const int MaxInFlightTransitions = 256;
+
+    /// <summary>Per-metric bounded sample ring capacity.</summary>
+    public const int RingCapacity = 256;
 
     public enum TransitionStage
     {
@@ -52,11 +81,16 @@ public sealed class RuntimeTelemetry
         Stable,
     }
 
-    private const int MaxSamples = 4096;
-
     private readonly ConcurrentDictionary<int, TransitionRecord> _transitions = new();
-    private readonly ConcurrentQueue<long> _latencyTicks = new();
+    private readonly LatencyRingBuffer _transitionLatencies = new(RingCapacity);
+    private readonly LatencyRingBuffer _tabSwitchLatencies = new(RingCapacity);
+    private readonly LatencyRingBuffer _workspaceSwitchLatencies = new(RingCapacity);
+    private readonly LatencyRingBuffer _layoutAdjustLatencies = new(RingCapacity);
     private int _nextId = 1;
+
+    private readonly object _startupGate = new();
+    private double? _firstPaintMs;
+    private double? _startupCompleteMs;
 
     private long _showWindow;
     private long _setWindowPos;
@@ -80,12 +114,72 @@ public sealed class RuntimeTelemetry
         public long Stable;
     }
 
+    private sealed class LatencyRingBuffer
+    {
+        private readonly double[] _buffer;
+        private readonly object _gate = new();
+        private int _next;
+        private int _count;
+
+        public LatencyRingBuffer(int capacity)
+            => _buffer = new double[capacity];
+
+        public int Count
+        {
+            get
+            {
+                lock (_gate)
+                    return _count;
+            }
+        }
+
+        public void Add(double valueMs)
+        {
+            if (double.IsNaN(valueMs) || double.IsInfinity(valueMs) || valueMs < 0)
+                return;
+            lock (_gate)
+            {
+                _buffer[_next] = valueMs;
+                _next = (_next + 1) % _buffer.Length;
+                if (_count < _buffer.Length)
+                    _count++;
+            }
+        }
+
+        public LatencySummary Summarize()
+        {
+            double[] copy;
+            lock (_gate)
+            {
+                if (_count == 0)
+                    return default;
+                copy = new double[_count];
+                Array.Copy(_buffer, copy, _count);
+            }
+            Array.Sort(copy);
+            return new LatencySummary(
+                copy.Length,
+                Percentile(copy, 50),
+                Percentile(copy, 95),
+                Percentile(copy, 99),
+                copy[^1]);
+        }
+
+        public void Clear()
+        {
+            lock (_gate)
+            {
+                _next = 0;
+                _count = 0;
+            }
+        }
+    }
+
     /// <summary>Begins a transition; returns its id, or -1 when telemetry is disabled.</summary>
     public int BeginTransition()
     {
         if (!Enabled)
             return -1;
-        // Bound abandoned transitions: drop the oldest record when over the cap.
         while (_transitions.Count >= MaxInFlightTransitions)
         {
             int oldest = int.MaxValue;
@@ -94,7 +188,7 @@ public sealed class RuntimeTelemetry
             if (oldest == int.MaxValue || !_transitions.TryRemove(oldest, out _))
                 break;
         }
-        int id = System.Threading.Interlocked.Increment(ref _nextId);
+        int id = Interlocked.Increment(ref _nextId);
         _transitions[id] = new TransitionRecord();
         return id;
     }
@@ -120,28 +214,75 @@ public sealed class RuntimeTelemetry
         }
     }
 
-    /// <summary>Closes a transition, recording its end-to-end latency (InputDown -> Stable).</summary>
+    /// <summary>Closes a transition, recording its sub-millisecond end-to-end latency (InputDown -> Stable).</summary>
     public void CompleteTransition(int id)
     {
         if (!Enabled || id < 0)
             return;
         if (_transitions.TryRemove(id, out TransitionRecord? rec) && rec.Stable != 0 && rec.Stable >= rec.InputDown)
         {
-            long ms = (long)Stopwatch.GetElapsedTime(rec.InputDown, rec.Stable).TotalMilliseconds;
-            _latencyTicks.Enqueue(ms);
-            while (_latencyTicks.Count > MaxSamples)
-                _latencyTicks.TryDequeue(out _);
+            double ms = Stopwatch.GetElapsedTime(rec.InputDown, rec.Stable).TotalMilliseconds;
+            _transitionLatencies.Add(ms);
+            _tabSwitchLatencies.Add(ms);
         }
     }
 
-    public void RecordShowWindow() { if (Enabled) System.Threading.Interlocked.Increment(ref _showWindow); }
-    public void RecordSetWindowPos() { if (Enabled) System.Threading.Interlocked.Increment(ref _setWindowPos); }
-    public void RecordDeferBatch() { if (Enabled) System.Threading.Interlocked.Increment(ref _deferBatch); }
-    public void RecordSetForeground() { if (Enabled) System.Threading.Interlocked.Increment(ref _setForeground); }
-    public void RecordJournalCommit() { if (Enabled) System.Threading.Interlocked.Increment(ref _journalCommit); }
-    public void RecordStateJsonCommit() { if (Enabled) System.Threading.Interlocked.Increment(ref _stateJsonCommit); }
-    public void RecordRequestRelayout() { if (Enabled) System.Threading.Interlocked.Increment(ref _requestRelayout); }
-    public void RecordRelayoutGuests() { if (Enabled) System.Threading.Interlocked.Increment(ref _relayoutGuests); }
+    /// <summary>Records one-shot startup milestones (always stored, zero hot-path overhead).</summary>
+    public void RecordStartup(double firstPaintMs, double startupCompleteMs)
+    {
+        lock (_startupGate)
+        {
+            if (firstPaintMs >= 0 && !double.IsNaN(firstPaintMs) && !double.IsInfinity(firstPaintMs))
+                _firstPaintMs = firstPaintMs;
+            if (startupCompleteMs >= 0 && !double.IsNaN(startupCompleteMs) && !double.IsInfinity(startupCompleteMs))
+                _startupCompleteMs = startupCompleteMs;
+        }
+    }
+
+    public void RecordTabSwitch(double elapsedMs)
+    {
+        if (Enabled)
+            _tabSwitchLatencies.Add(elapsedMs);
+    }
+
+    public void RecordTabSwitchFrom(long startTimestamp)
+    {
+        if (Enabled && startTimestamp > 0)
+            _tabSwitchLatencies.Add(Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+    }
+
+    public void RecordWorkspaceSwitch(double elapsedMs)
+    {
+        if (Enabled)
+            _workspaceSwitchLatencies.Add(elapsedMs);
+    }
+
+    public void RecordWorkspaceSwitchFrom(long startTimestamp)
+    {
+        if (Enabled && startTimestamp > 0)
+            _workspaceSwitchLatencies.Add(Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+    }
+
+    public void RecordLayoutAdjust(double elapsedMs)
+    {
+        if (Enabled)
+            _layoutAdjustLatencies.Add(elapsedMs);
+    }
+
+    public void RecordLayoutAdjustFrom(long startTimestamp)
+    {
+        if (Enabled && startTimestamp > 0)
+            _layoutAdjustLatencies.Add(Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+    }
+
+    public void RecordShowWindow() { if (Enabled) Interlocked.Increment(ref _showWindow); }
+    public void RecordSetWindowPos() { if (Enabled) Interlocked.Increment(ref _setWindowPos); }
+    public void RecordDeferBatch() { if (Enabled) Interlocked.Increment(ref _deferBatch); }
+    public void RecordSetForeground() { if (Enabled) Interlocked.Increment(ref _setForeground); }
+    public void RecordJournalCommit() { if (Enabled) Interlocked.Increment(ref _journalCommit); }
+    public void RecordStateJsonCommit() { if (Enabled) Interlocked.Increment(ref _stateJsonCommit); }
+    public void RecordRequestRelayout() { if (Enabled) Interlocked.Increment(ref _requestRelayout); }
+    public void RecordRelayoutGuests() { if (Enabled) Interlocked.Increment(ref _relayoutGuests); }
 
     public long ShowWindowCount => Volatile.Read(ref _showWindow);
     public long SetWindowPosCount => Volatile.Read(ref _setWindowPos);
@@ -152,19 +293,64 @@ public sealed class RuntimeTelemetry
     public long RequestRelayoutCount => Volatile.Read(ref _requestRelayout);
     public long RelayoutGuestsCount => Volatile.Read(ref _relayoutGuests);
 
-    /// <summary>Returns p50/p95/p99 latency in milliseconds over collected samples (0 when none).</summary>
+    /// <summary>Returns p50/p95/p99 latency in milliseconds over collected transition samples (0 when none).</summary>
     public (double p50, double p95, double p99) LatencyPercentiles()
     {
-        if (_latencyTicks.IsEmpty)
-            return (0, 0, 0);
-        long[] samples = _latencyTicks.ToArray();
-        Array.Sort(samples);
-        return (Percentile(samples, 50), Percentile(samples, 95), Percentile(samples, 99));
+        LatencySummary summary = _transitionLatencies.Summarize();
+        return (summary.MedianMs, summary.P95Ms, summary.P99Ms);
     }
 
-    public int SampleCount => _latencyTicks.Count;
+    public int SampleCount => _transitionLatencies.Count;
 
-    private static double Percentile(long[] sorted, double p)
+    public LatencySummary TabSwitchSummary() => _tabSwitchLatencies.Summarize();
+    public LatencySummary WorkspaceSwitchSummary() => _workspaceSwitchLatencies.Summarize();
+    public LatencySummary LayoutAdjustSummary() => _layoutAdjustLatencies.Summarize();
+
+    public RuntimeTelemetrySnapshot GetSnapshot()
+    {
+        double? firstPaint;
+        double? startupComplete;
+        lock (_startupGate)
+        {
+            firstPaint = _firstPaintMs;
+            startupComplete = _startupCompleteMs;
+        }
+
+        return new RuntimeTelemetrySnapshot
+        {
+            Enabled = Enabled,
+            FirstPaintMs = firstPaint,
+            StartupCompleteMs = startupComplete,
+            TabSwitch = _tabSwitchLatencies.Summarize(),
+            WorkspaceSwitch = _workspaceSwitchLatencies.Summarize(),
+            LayoutAdjust = _layoutAdjustLatencies.Summarize(),
+            ShowWindowCount = ShowWindowCount,
+            SetWindowPosCount = SetWindowPosCount,
+            DeferBatchCount = DeferBatchCount,
+            SetForegroundCount = SetForegroundCount,
+            JournalCommitCount = JournalCommitCount,
+            StateJsonCommitCount = StateJsonCommitCount,
+            RequestRelayoutCount = RequestRelayoutCount,
+            RelayoutGuestsCount = RelayoutGuestsCount,
+        };
+    }
+
+    public static string FormatMetricLine(string name, LatencySummary summary)
+    {
+        if (summary.Count == 0)
+            return $"{name}=count=0";
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            "{0}=count={1} medianMs={2:F3} p95Ms={3:F3} p99Ms={4:F3} maxMs={5:F3}",
+            name,
+            summary.Count,
+            summary.MedianMs,
+            summary.P95Ms,
+            summary.P99Ms,
+            summary.MaxMs);
+    }
+
+    private static double Percentile(double[] sorted, double p)
     {
         if (sorted.Length == 0)
             return 0;
@@ -180,7 +366,15 @@ public sealed class RuntimeTelemetry
     public void Reset()
     {
         _transitions.Clear();
-        while (_latencyTicks.TryDequeue(out _)) { }
+        _transitionLatencies.Clear();
+        _tabSwitchLatencies.Clear();
+        _workspaceSwitchLatencies.Clear();
+        _layoutAdjustLatencies.Clear();
+        lock (_startupGate)
+        {
+            _firstPaintMs = null;
+            _startupCompleteMs = null;
+        }
         _showWindow = _setWindowPos = _deferBatch = _setForeground = 0;
         _journalCommit = _stateJsonCommit = _requestRelayout = _relayoutGuests = 0;
     }

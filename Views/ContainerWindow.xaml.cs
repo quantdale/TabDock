@@ -880,11 +880,21 @@ public partial class ContainerWindow : Window
     /// </summary>
     private void RelayoutGuests()
     {
+        long layoutStart = RuntimeTelemetry.Enabled
+            ? System.Diagnostics.Stopwatch.GetTimestamp()
+            : 0;
         RuntimeTelemetry.Instance.RecordRelayoutGuests();
-        if (IsSplitPresented)
-            LayoutSplitPanes();
-        else
-            LayoutShepherdActiveWindow();
+        try
+        {
+            if (IsSplitPresented)
+                LayoutSplitPanes();
+            else
+                LayoutShepherdActiveWindow();
+        }
+        finally
+        {
+            RuntimeTelemetry.Instance.RecordLayoutAdjustFrom(layoutStart);
+        }
     }
 
     /// <summary>
@@ -2936,6 +2946,22 @@ public partial class ContainerWindow : Window
         CapturedWindow? oldWindow = ShepherdActiveWindow;
         if (ReferenceEquals(oldWindow, newWindow))
             return;
+
+        long tabSwitchStart = RuntimeTelemetry.Enabled
+            ? System.Diagnostics.Stopwatch.GetTimestamp()
+            : 0;
+        try
+        {
+            SyncShepherdActiveWindowCore(oldWindow, newWindow);
+        }
+        finally
+        {
+            RuntimeTelemetry.Instance.RecordTabSwitchFrom(tabSwitchStart);
+        }
+    }
+
+    private void SyncShepherdActiveWindowCore(CapturedWindow? oldWindow, CapturedWindow? newWindow)
+    {
 
         DiagnosticRuntime.Record("presentation.active-member", _containerHwnd, newWindow?.Hwnd ?? IntPtr.Zero,
             group: Group.Id.ToString("N"), action: "active-tab-change", result: "logical-state-updated",
