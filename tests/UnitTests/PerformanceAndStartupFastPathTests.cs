@@ -157,6 +157,7 @@ public sealed class PerformanceAndStartupFastPathTests
 
         try
         {
+            Assert.Equal(TimeSpan.FromSeconds(5), RuntimeTelemetry.Instance.PersistThrottleInterval);
             using IDisposable storageScope = ProductStorage.OverrideForTests(redirectedStorage);
 
             // Simulate running GUI process recording real telemetry and persisting snapshot.
@@ -332,6 +333,7 @@ public sealed class PerformanceAndStartupFastPathTests
         bool previousEnabled = RuntimeTelemetry.Enabled;
         try
         {
+            Assert.Equal(TimeSpan.FromSeconds(5), RuntimeTelemetry.Instance.PersistThrottleInterval);
             using IDisposable storageScope = ProductStorage.OverrideForTests(redirectedStorage);
             RuntimeTelemetry.Enabled = true;
             var telemetry = new RuntimeTelemetry

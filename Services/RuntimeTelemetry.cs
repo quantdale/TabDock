@@ -92,15 +92,13 @@ public sealed class RuntimeTelemetry
     /// <summary>Filename for the persisted privacy-safe telemetry snapshot in ProductStorage logs.</summary>
     public const string SnapshotFileName = "runtime-telemetry.json";
 
-    private static readonly TimeSpan s_persistThrottleInterval = TimeSpan.FromSeconds(5);
-
     /// <summary>
     /// Opt-in flag set by the running GUI App after acquiring the single-instance
     /// lease so hot-path sample recording triggers throttled background snapshot
     /// writes without affecting unit tests or CLI processes.
     /// </summary>
     internal bool AutoPersistEnabled { get; set; }
-    internal TimeSpan PersistThrottleInterval { get; set; } = s_persistThrottleInterval;
+    internal TimeSpan PersistThrottleInterval { get; set; } = TimeSpan.FromSeconds(5);
 
     private readonly object _persistGate = new();
     private long _lastPersistTimestamp;
