@@ -430,10 +430,33 @@ public sealed class WorkspaceRestorationService
     /// Executes a restoration plan. Every candidate is revalidated through the
     /// live Shepherd capture callback immediately before attachment.
     /// </summary>
-    public async Task<RestoreBatchResult> ExecuteRestoreAsync(
+    public Task<RestoreBatchResult> ExecuteRestoreAsync(
         IReadOnlyList<RestoreItemRequest> requests,
         bool globalAllowTemplateAppLaunch,
         Func<WindowCaptureTarget, (bool Success, string? Error)> captureTarget,
+        CancellationToken cancellationToken = default)
+    {
+        if (captureTarget == null)
+            throw new ArgumentNullException(nameof(captureTarget));
+
+        return ExecuteRestoreAsync(
+            requests,
+            globalAllowTemplateAppLaunch,
+            (_, target) => captureTarget(target),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Executes a restoration plan, passing both the <see cref="WorkspaceTemplateSlot"/>
+    /// and matched <see cref="WindowCaptureTarget"/> to <paramref name="captureTarget"/>
+    /// so saved slot metadata (<see cref="WorkspaceTemplateSlot.CustomLabel"/>,
+    /// <see cref="WorkspaceTemplateSlot.IsPinned"/>, and <see cref="WorkspaceTemplateSlot.SlotId"/>)
+    /// can be applied before reporting <see cref="RestoreItemOutcome.Attached"/>.
+    /// </summary>
+    public async Task<RestoreBatchResult> ExecuteRestoreAsync(
+        IReadOnlyList<RestoreItemRequest> requests,
+        bool globalAllowTemplateAppLaunch,
+        Func<WorkspaceTemplateSlot, WindowCaptureTarget, (bool Success, string? Error)> captureTarget,
         CancellationToken cancellationToken = default)
     {
         if (requests == null)
@@ -493,6 +516,15 @@ public sealed class WorkspaceRestorationService
             if (!item.LaunchIfMissing)
             {
                 results.Add(new RestoreItemResult(item.Slot, RestoreItemOutcome.Missing, "Application is not running."));
+                continue;
+            }
+
+            if (launchBudgetCts.IsCancellationRequested)
+            {
+                results.Add(new RestoreItemResult(
+                    item.Slot,
+                    RestoreItemOutcome.Failed,
+                    "Shared launch time budget expired; skipped launching remaining missing apps."));
                 continue;
             }
 
@@ -617,11 +649,11 @@ public sealed class WorkspaceRestorationService
     private static RestoreItemResult TryAttachTarget(
         WorkspaceTemplateSlot slot,
         WindowCaptureTarget target,
-        Func<WindowCaptureTarget, (bool Success, string? Error)> captureTarget)
+        Func<WorkspaceTemplateSlot, WindowCaptureTarget, (bool Success, string? Error)> captureTarget)
     {
         try
         {
-            (bool ok, string? error) = captureTarget(target);
+            (bool ok, string? error) = captureTarget(slot, target);
             if (ok)
                 return new RestoreItemResult(slot, RestoreItemOutcome.Attached, "Attached", target.Hwnd);
 

@@ -201,7 +201,7 @@ public sealed class WorkspaceRestoreViewModel : ViewModelBase, IDisposable
 {
     private readonly WorkspaceRestorationService _restoration;
     private readonly Func<bool> _getAllowTemplateAppLaunch;
-    private readonly Func<WindowCaptureTarget, (bool Success, string? Error)> _captureTarget;
+    private readonly Func<WorkspaceTemplateSlot, WindowCaptureTarget, (bool Success, string? Error)> _captureTarget;
     private readonly IReadOnlyList<WorkspaceTemplateSlot> _sourceSlots;
     private CancellationTokenSource? _restoreCts;
     private bool _isRestoring;
@@ -257,6 +257,23 @@ public sealed class WorkspaceRestoreViewModel : ViewModelBase, IDisposable
         WorkspaceRestorationService restoration,
         Func<bool> getAllowTemplateAppLaunch,
         Func<WindowCaptureTarget, (bool Success, string? Error)> captureTarget)
+        : this(
+            workspaceName,
+            slots,
+            restoration,
+            getAllowTemplateAppLaunch,
+            captureTarget != null
+                ? (_, target) => captureTarget(target)
+                : throw new ArgumentNullException(nameof(captureTarget)))
+    {
+    }
+
+    public WorkspaceRestoreViewModel(
+        string workspaceName,
+        IReadOnlyList<WorkspaceTemplateSlot> slots,
+        WorkspaceRestorationService restoration,
+        Func<bool> getAllowTemplateAppLaunch,
+        Func<WorkspaceTemplateSlot, WindowCaptureTarget, (bool Success, string? Error)> captureTarget)
     {
         WorkspaceName = string.IsNullOrWhiteSpace(workspaceName) ? "Workspace" : workspaceName.Trim();
         _sourceSlots = slots ?? throw new ArgumentNullException(nameof(slots));

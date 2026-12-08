@@ -159,6 +159,13 @@ public sealed class GroupViewModel : ViewModelBase
     /// </summary>
     public event EventHandler? EmptiedByPopOut;
 
+    /// <summary>
+    /// Raised when the user deliberately detaches (PopOut / DetachOthers) or
+    /// requests close on a captured tab so the optional workspace rule engine
+    /// excludes that window/app for the remainder of the session.
+    /// </summary>
+    public event EventHandler<CapturedWindow>? MemberManuallyDetachedOrClosed;
+
     public void RequestAddWindows()
     {
         AddWindowsRequested?.Invoke(this, EventArgs.Empty);
@@ -176,6 +183,8 @@ public sealed class GroupViewModel : ViewModelBase
         _manager.TabCustomLabelChanged += Manager_TabCustomLabelChanged;
         _manager.TabPinnedChanged += Manager_TabPinnedChanged;
         _manager.TabTransferred += Manager_TabTransferred;
+        _manager.TabTransferRolledBack += Manager_TabTransferRolledBack;
+        _manager.TabTransferCompleted += Manager_TabTransferCompleted;
 
         // The strip projection mirrors every Tabs mutation; subscribe before
         // populating so DisplayTabs is filled by the same Add events.
@@ -441,6 +450,12 @@ public sealed class GroupViewModel : ViewModelBase
             OnCloseWindowRequested(this, tab);
     }
 
+    public void DetachTabManually(TabViewModel tab)
+    {
+        if (tab != null)
+            OnPopOutRequested(this, tab);
+    }
+
     public int DetachOtherUnpinnedTabs(TabViewModel keepTab)
     {
         if (keepTab == null)
@@ -453,9 +468,13 @@ public sealed class GroupViewModel : ViewModelBase
             TabViewModel target = targets[i];
             if (Tabs.Contains(target))
             {
+                CapturedWindow model = target.Model;
                 ReleaseTab(target);
                 if (!Tabs.Contains(target))
+                {
+                    MemberManuallyDetachedOrClosed?.Invoke(this, model);
                     released++;
+                }
             }
         }
         return released;
@@ -649,10 +668,17 @@ public sealed class GroupViewModel : ViewModelBase
     // Pop-out is an ordinary visible release; it was a second, drifted copy of
     // ReleaseTab's body (which is where the "keep the active tab active" rule
     // lives), so it delegates instead of duplicating it.
-    private void OnPopOutRequested(object? sender, TabViewModel tab) => ReleaseTab(tab);
+    private void OnPopOutRequested(object? sender, TabViewModel tab)
+    {
+        CapturedWindow model = tab.Model;
+        ReleaseTab(tab);
+        if (!Tabs.Contains(tab))
+            MemberManuallyDetachedOrClosed?.Invoke(this, model);
+    }
 
     private void OnCloseWindowRequested(object? sender, TabViewModel tab)
     {
+        MemberManuallyDetachedOrClosed?.Invoke(this, tab.Model);
         IntPtr hwnd = tab.Model.Hwnd;
         if (hwnd == IntPtr.Zero || !_manager.IsCurrentCapturedWindow(tab.Model))
         {
@@ -747,7 +773,6 @@ public sealed class GroupViewModel : ViewModelBase
             if (Tabs.Count == 0)
             {
                 ActiveTab = null;
-                EmptiedByPopOut?.Invoke(this, EventArgs.Empty);
                 return;
             }
 
@@ -780,6 +805,77 @@ public sealed class GroupViewModel : ViewModelBase
         }
     }
 
+    private void Manager_TabTransferRolledBack(object? sender, TabTransferredEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, _group) || ReferenceEquals(e.Target, _group))
+            SyncFromModel();
+    }
+
+    private void Manager_TabTransferCompleted(object? sender, TabTransferredEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, _group) && Tabs.Count == 0 && _group.Members.Count == 0)
+            EmptiedByPopOut?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Reconciles <see cref="Tabs"/> and <see cref="ActiveTab"/> to match the
+    /// authoritative <see cref="Group.Members"/> and <see cref="Group.ActiveIndex"/>
+    /// after a transactional rollback.
+    /// </summary>
+    public void SyncFromModel()
+    {
+        var existingByModel = new Dictionary<CapturedWindow, TabViewModel>(Tabs.Count);
+        foreach (TabViewModel t in Tabs)
+            existingByModel[t.Model] = t;
+
+        var authoritative = new HashSet<CapturedWindow>(_group.Members);
+        for (int i = Tabs.Count - 1; i >= 0; i--)
+        {
+            if (!authoritative.Contains(Tabs[i].Model))
+            {
+                TabViewModel stale = Tabs[i];
+                stale.PopOutRequested -= OnPopOutRequested;
+                stale.CloseWindowRequested -= OnCloseWindowRequested;
+                Tabs.RemoveAt(i);
+            }
+        }
+
+        for (int targetIdx = 0; targetIdx < _group.Members.Count; targetIdx++)
+        {
+            CapturedWindow member = _group.Members[targetIdx];
+            if (existingByModel.TryGetValue(member, out TabViewModel? existing))
+            {
+                int currentIdx = Tabs.IndexOf(existing);
+                if (currentIdx < 0)
+                {
+                    existing.PopOutRequested += OnPopOutRequested;
+                    existing.CloseWindowRequested += OnCloseWindowRequested;
+                    Tabs.Insert(targetIdx, existing);
+                }
+                else if (currentIdx != targetIdx)
+                {
+                    Tabs.Move(currentIdx, targetIdx);
+                }
+            }
+            else
+            {
+                var created = new TabViewModel(member);
+                created.PopOutRequested += OnPopOutRequested;
+                created.CloseWindowRequested += OnCloseWindowRequested;
+                Tabs.Insert(targetIdx, created);
+                ProjectIcon(created, member.ExePath);
+            }
+        }
+
+        OnPropertyChanged(nameof(PinnedCount));
+        if (Tabs.Count == 0)
+            ActiveTab = null;
+        else if (_group.ActiveIndex >= 0 && _group.ActiveIndex < Tabs.Count)
+            ActiveTab = Tabs[_group.ActiveIndex];
+        else
+            ActiveTab = Tabs[0];
+    }
+
     /// <summary>
     /// Unsubscribes from the (long-lived, possibly-outlives-this-view-model)
     /// Group. Without this, a GroupViewModel whose container closed while the
@@ -800,6 +896,9 @@ public sealed class GroupViewModel : ViewModelBase
         _manager.TabCustomLabelChanged -= Manager_TabCustomLabelChanged;
         _manager.TabPinnedChanged -= Manager_TabPinnedChanged;
         _manager.TabTransferred -= Manager_TabTransferred;
+        _manager.TabTransferRolledBack -= Manager_TabTransferRolledBack;
+        _manager.TabTransferCompleted -= Manager_TabTransferCompleted;
+        MemberManuallyDetachedOrClosed = null;
         // Tabs is a VM-owned ObservableCollection — its CollectionChanged keeps
         // this VM (and its ContainerWindow) rooted if a view keeps a reference
         // to Tabs/DisplayTabs after the container closes (capture-picker

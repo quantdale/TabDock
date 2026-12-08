@@ -435,13 +435,16 @@ public partial class ContainerWindow
         for (int i = 0; i < count; i++)
             minima[i] = (_constraintMinWidths[i], _constraintMinHeights[i]);
 
+        int focusedSlotIndex = Math.Max(0, IndexOfReference(presented.Members, _splitController.Foreground));
+
         return LayoutGeometryEngine.ResolveWithDegradation(
             content,
             presented.Preset,
             minima,
             presented.PrimaryRatio,
             presented.SecondaryRatio,
-            GetCurrentDividerPhysicalPx());
+            GetCurrentDividerPhysicalPx(),
+            focusedSlotIndex);
     }
 
     private LayoutPartitionResult PartitionSplitContent(NativeMethods.RECT content)
@@ -651,6 +654,33 @@ public partial class ContainerWindow
             SplitDividerPopup.IsOpen = false;
     }
 
+    /// <summary>
+    /// Reconciles SplitDividerPopup visibility against current system foreground
+    /// (including transitions directly from a captured split guest to an
+    /// unrelated desktop app where ContainerWindow does not receive WM_ACTIVATE).
+    /// </summary>
+    internal void SyncSplitDividerPopupForForeground()
+    {
+        if (!IsSplitPresented)
+        {
+            HideSplitDividerPopup();
+            return;
+        }
+
+        if (!IsSplitWorkspaceForeground())
+        {
+            HideSplitDividerPopup();
+            return;
+        }
+
+        if (_splitController.DividerThicknessDip > 0
+            && SplitDividerPopup != null
+            && !SplitDividerPopup.IsOpen)
+        {
+            RequestRelayout();
+        }
+    }
+
     private void SplitDividerThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
         if (!IsSplitPresented)
@@ -701,6 +731,13 @@ public partial class ContainerWindow
             return;
         ApplySplitRatio(LayoutGeometryEngine.DefaultRatio, persist: true);
         e.Handled = true;
+    }
+
+    internal bool NudgeSplitRatioFromHotkey(double delta)
+    {
+        if (!IsSplitPresented || _modalElevation.IsModalOpen || IsContainerChromeInteractionActive())
+            return false;
+        return NudgeSplitRatio(delta);
     }
 
     private bool NudgeSplitRatio(double delta)

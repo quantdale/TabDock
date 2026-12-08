@@ -119,6 +119,7 @@ public sealed class WorkspaceRuleEngine : IDisposable
 
     private readonly HashSet<IntPtr> _excludedHwnds = new();
     private readonly HashSet<(uint Pid, string ExePath)> _excludedProcessInstances = new();
+    private readonly HashSet<(string ExePath, string WindowClass)> _excludedAppClasses = new();
     private readonly HashSet<IntPtr> _handledHwnds = new();
 
     private List<WorkspaceRule> _rules = new();
@@ -211,16 +212,53 @@ public sealed class WorkspaceRuleEngine : IDisposable
         }
     }
 
-    public bool IsExcluded(IntPtr hwnd, uint pid, string? exePath)
+    /// <summary>
+    /// Records an application executable + window class that the user
+    /// deliberately detached, closed, or dismissed from a rule suggestion so
+    /// this session will not re-capture or re-suggest it.
+    /// </summary>
+    public void RecordManualDetachOrClose(string? exePath, string? windowClass)
+    {
+        string normalizedExe = WorkspaceWindowMatcher.NormalizeExePath(exePath);
+        string normalizedClass = string.IsNullOrWhiteSpace(windowClass) ? string.Empty : windowClass.Trim();
+        if (normalizedExe.Length == 0 && normalizedClass.Length == 0)
+            return;
+
+        lock (_gate)
+        {
+            _excludedAppClasses.Add((normalizedExe, normalizedClass));
+        }
+    }
+
+    public bool IsExcluded(IntPtr hwnd, uint pid, string? exePath, string? windowClass = null)
     {
         lock (_gate)
         {
             if (hwnd != IntPtr.Zero && _excludedHwnds.Contains(hwnd))
                 return true;
-            if (pid != 0 && !string.IsNullOrWhiteSpace(exePath))
-                return _excludedProcessInstances.Contains((pid, WorkspaceWindowMatcher.NormalizeExePath(exePath)));
-            return false;
+            string normalizedExe = WorkspaceWindowMatcher.NormalizeExePath(exePath);
+            if (pid != 0 && normalizedExe.Length > 0 && _excludedProcessInstances.Contains((pid, normalizedExe)))
+                return true;
+            return IsExcludedByAppClassLocked(normalizedExe, windowClass);
         }
+    }
+
+    private bool IsExcludedByAppClassLocked(string normalizedExe, string? windowClass)
+    {
+        if (_excludedAppClasses.Count == 0)
+            return false;
+
+        string normalizedClass = string.IsNullOrWhiteSpace(windowClass) ? string.Empty : windowClass.Trim();
+        if (normalizedExe.Length > 0 && normalizedClass.Length > 0
+            && _excludedAppClasses.Contains((normalizedExe, normalizedClass)))
+        {
+            return true;
+        }
+        if (normalizedExe.Length > 0 && _excludedAppClasses.Contains((normalizedExe, string.Empty)))
+            return true;
+        if (normalizedClass.Length > 0 && _excludedAppClasses.Contains((string.Empty, normalizedClass)))
+            return true;
+        return false;
     }
 
     public RuleEvaluationResult EvaluateCandidate(WindowCaptureTarget candidate)
@@ -244,6 +282,9 @@ public sealed class WorkspaceRuleEngine : IDisposable
             {
                 return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredExcluded, "Application instance was deliberately detached or closed in this session.");
             }
+
+            if (IsExcludedByAppClassLocked(normalizedCandidateExe, candidate.ClassName))
+                return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredExcluded, "Application was deliberately detached, closed, or dismissed in this session.");
 
             if (_handledHwnds.Contains(candidate.Hwnd))
                 return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredExcluded, "Window already processed by rule engine (loop prevention).");

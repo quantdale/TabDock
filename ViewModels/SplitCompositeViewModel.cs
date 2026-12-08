@@ -76,6 +76,8 @@ public sealed class SplitCompositeViewModel : ViewModelBase
     public ImageSource? FourthIcon => Fourth?.Icon;
     public bool ThirdIsActive => Third?.IsActive ?? false;
     public bool FourthIsActive => Fourth?.IsActive ?? false;
+    public bool ThirdIsRenaming => Third?.IsRenaming ?? false;
+    public bool FourthIsRenaming => Fourth?.IsRenaming ?? false;
     public string ThirdAutomationName => Third?.AutomationName ?? string.Empty;
     public string FourthAutomationName => Fourth?.AutomationName ?? string.Empty;
     public string ThirdCloseButtonAutomationName => Third?.CloseButtonAutomationName ?? string.Empty;
@@ -154,6 +156,13 @@ public sealed class SplitCompositeViewModel : ViewModelBase
                 OnPropertyChanged(nameof(ThirdIsActive));
             else if (ReferenceEquals(sender, Fourth))
                 OnPropertyChanged(nameof(FourthIsActive));
+        }
+        else if (e.PropertyName == nameof(TabViewModel.IsRenaming))
+        {
+            if (ReferenceEquals(sender, Third))
+                OnPropertyChanged(nameof(ThirdIsRenaming));
+            else if (ReferenceEquals(sender, Fourth))
+                OnPropertyChanged(nameof(FourthIsRenaming));
         }
     }
 

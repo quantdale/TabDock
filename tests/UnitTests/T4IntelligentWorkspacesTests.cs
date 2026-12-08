@@ -392,7 +392,7 @@ public sealed class T4IntelligentWorkspacesTests : IDisposable
             _log,
             fakeLaunch,
             candidateSnapshotOverride: () => Array.Empty<WindowCaptureTarget>(),
-            launchTimeout: TimeSpan.FromMilliseconds(80));
+            launchTimeout: TimeSpan.FromSeconds(10));
 
         // 1. Default OFF refuses even a valid exe.
         var validSlot = new WorkspaceTemplateSlot
@@ -433,7 +433,15 @@ public sealed class T4IntelligentWorkspacesTests : IDisposable
         fakeLaunch.ReturnAppearedWindow = null;
         fakeLaunch.SimulateTimeout = true;
 
-        RestoreBatchResult timeoutResult = await service.ExecuteRestoreAsync(
+        var shortBudgetService = new WorkspaceRestorationService(
+            _groups,
+            _icons,
+            _log,
+            fakeLaunch,
+            candidateSnapshotOverride: () => Array.Empty<WindowCaptureTarget>(),
+            launchTimeout: TimeSpan.FromMilliseconds(80));
+
+        RestoreBatchResult timeoutResult = await shortBudgetService.ExecuteRestoreAsync(
             new[] { new RestoreItemRequest(validSlot, null, IsSelected: true, LaunchIfMissing: true, WorkspaceMatchTier.Missing) },
             globalAllowTemplateAppLaunch: true,
             _ => (true, null));
