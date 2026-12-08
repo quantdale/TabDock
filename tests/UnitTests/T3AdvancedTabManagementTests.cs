@@ -822,24 +822,7 @@ public sealed class T3AdvancedTabManagementTests
         });
     }
 
-    private static ResourceDictionary LoadAppResources()
-    {
-        string repo = FindRepoRoot();
-        string appXaml = File.ReadAllText(Path.Combine(repo, "App.xaml"));
-        var doc = System.Xml.Linq.XDocument.Parse(appXaml);
-        System.Xml.Linq.XNamespace p = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
-        System.Xml.Linq.XElement app = doc.Root!;
-        var dict = new System.Xml.Linq.XElement(p + "ResourceDictionary");
-        foreach (System.Xml.Linq.XAttribute attr in app.Attributes().Where(a => a.IsNamespaceDeclaration))
-            dict.Add(new System.Xml.Linq.XAttribute(attr.Name, attr.Value
-                + (attr.Value.StartsWith("clr-namespace:TabDock.", StringComparison.Ordinal) ? ";assembly=TabDock" : "")));
-        dict.Add(app.Element(p + "Application.Resources")!.Elements());
-        string parsed = System.Text.RegularExpressions.Regex.Replace(
-            dict.ToString(),
-            @"clr-namespace:TabDock\.([^"";]+)""",
-            "clr-namespace:TabDock.$1;assembly=TabDock\"");
-        return (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(parsed);
-    }
+    private static ResourceDictionary LoadAppResources() => SharedTemplateLoader.Load();
 
     private sealed class CaptureTraceListener : TraceListener
     {

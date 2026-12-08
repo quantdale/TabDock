@@ -208,7 +208,7 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
         _currentWindowSet.Clear();
         Groups.Clear();
 
-        Groups.Add(new GroupOption(Guid.Empty, "<New group>"));
+        Groups.Add(new GroupOption(Guid.Empty, "<New workspace>"));
         foreach (var g in _manager.Groups)
         {
             Groups.Add(new GroupOption(g.Id, g.Name));

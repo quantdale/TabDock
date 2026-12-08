@@ -13,8 +13,8 @@
         MaxWidth="{x:Static SystemParameters.MaximizedPrimaryScreenWidth}"
         MaxHeight="{x:Static SystemParameters.MaximizedPrimaryScreenHeight}"
         WindowStartupLocation="CenterOwner"
-        Background="{StaticResource TdWindowBackgroundBrush}"
-        Foreground="{StaticResource TdTextBrush}"
+        Background="{DynamicResource TdWindowBackgroundBrush}"
+        Foreground="{DynamicResource TdTextBrush}"
         FontFamily="{StaticResource TdUiFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
@@ -67,8 +67,9 @@
                     <ComboBox Style="{StaticResource TdComboBox}"
                               ItemsSource="{Binding Groups}"
                               SelectedItem="{Binding SelectedGroupOption}"
-                              AutomationProperties.Name="Destination group"
-                              AutomationProperties.HelpText="Choose an existing workspace or create a new group.">
+                              AutomationProperties.AutomationId="CaptureDestinationWorkspace"
+                              AutomationProperties.Name="Destination workspace"
+                              AutomationProperties.HelpText="Choose an existing workspace or create a new workspace.">
                         <ComboBox.ItemTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
@@ -135,18 +136,18 @@
                                     <Border CornerRadius="10"
                                             infra:MotionProfile.EnableBorderStates="True"
                                             infra:MotionProfile.IsMotionSelected="{Binding IsSelected, Mode=OneWay}"
-                                            infra:MotionProfile.FocusBorder="{StaticResource TdFocusBrush}"
-                                            infra:MotionProfile.HoverBackground="{StaticResource TdSurfaceHoverBrush}"
-                                            infra:MotionProfile.SelectedBackground="{StaticResource TdAccentSoftBrush}"
-                                            infra:MotionProfile.SelectedBorder="{StaticResource TdAccentBrush}">
+                                            infra:MotionProfile.FocusBorder="{DynamicResource TdFocusBrush}"
+                                            infra:MotionProfile.HoverBackground="{DynamicResource TdSurfaceHoverBrush}"
+                                            infra:MotionProfile.SelectedBackground="{DynamicResource TdAccentSoftBrush}"
+                                            infra:MotionProfile.SelectedBorder="{DynamicResource TdAccentBrush}">
                                     <Border.Style>
                                         <Style TargetType="Border">
-                                            <Setter Property="Background" Value="{StaticResource TdSurfaceRaisedBrush}" />
-                                            <Setter Property="BorderBrush" Value="{StaticResource TdBorderBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource TdSurfaceRaisedBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource TdBorderBrush}" />
                                             <Setter Property="BorderThickness" Value="1" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -168,8 +169,8 @@
                                                   AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}"
                                                   AutomationProperties.HelpText="Select this window for capture" />
                                         <Border Grid.Column="1" Width="36" Height="36" CornerRadius="10"
-                                                Background="{StaticResource TdSurfaceInteractiveBrush}"
-                                                BorderBrush="{StaticResource TdBorderBrush}" BorderThickness="1"
+                                                Background="{DynamicResource TdSurfaceInteractiveBrush}"
+                                                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1"
                                                 Margin="0,0,11,0">
                                             <Grid>
                                                 <TextBlock Style="{StaticResource TdWindowIconFallback}" />
@@ -178,11 +179,11 @@
                                             </Grid>
                                         </Border>
                                         <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Title}" Foreground="{StaticResource TdTextBrush}"
+                                            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TdTextBrush}"
                                                        FontWeight="SemiBold" FontSize="12"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
-                                            <TextBlock Text="{Binding ExePath}" Foreground="{StaticResource TdTextSubtleBrush}"
-                                                       FontFamily="{StaticResource TdMonoFont}" FontSize="10.5"
+                                            <TextBlock Text="{Binding ExePath}" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
                                                        TextTrimming="CharacterEllipsis" Margin="0,3,0,0" ToolTip="{Binding ExePath}" />
                                         </StackPanel>
                                         </Grid>
@@ -221,7 +222,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0" Text="{Binding CaptureAdmissionReason}"
-                       Foreground="{StaticResource TdWarningBrush}"
+                       Foreground="{DynamicResource TdWarningBrush}"
                        TextWrapping="Wrap" Margin="0,0,0,8" FontSize="11"
                        AutomationProperties.AutomationId="CaptureAdmissionStatus"
                        AutomationProperties.Name="Capture admission status"
@@ -247,7 +248,7 @@
                 <Border Grid.Column="0" Style="{StaticResource TdBadge}"
                         HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0" Padding="7,2">
                     <TextBlock Text="{Binding SelectionSummary}"
-                               Foreground="{StaticResource TdTextMutedBrush}" FontSize="10"
+                               Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11"
                                AutomationProperties.AutomationId="CaptureSelectionSummary"
                                AutomationProperties.LiveSetting="Polite" />
                 </Border>
@@ -257,11 +258,11 @@
                             Command="{Binding CancelCommand}"
                             AutomationProperties.AutomationId="CaptureCancel" />
                     <Button Style="{StaticResource TdPrimaryButton}"
-                            Content="Group selected" MinWidth="132" Margin="8,0,0,0" IsDefault="True"
+                            Content="Add to workspace" MinWidth="132" Margin="8,0,0,0" IsDefault="True"
                             Command="{Binding GroupSelectedCommand}"
                             IsEnabled="{Binding CaptureAllowed}"
                             AutomationProperties.AutomationId="CaptureGroupThese"
-                            AutomationProperties.Name="Group selected windows"
+                            AutomationProperties.Name="Add selected windows to workspace"
                             AutomationProperties.HelpText="{Binding GroupSelectedHelpText}"
                             ToolTip="{Binding GroupSelectedHelpText}"
                             ToolTipService.ShowOnDisabled="True" />

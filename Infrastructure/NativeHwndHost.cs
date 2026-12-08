@@ -15,25 +15,100 @@ namespace TabDock.Infrastructure;
 /// and the real-input test harness can query identically via GetClientRect +
 /// ClientToScreen, in physical pixels, with no DPI math needed on either side.
 ///
-/// This used to be a ~500-line cross-thread input-attachment state machine for
-/// the "Reparent" capture backend (SetParent a guest into this host, join its
-/// input queue via AttachThreadInput, forward synthetic WM_ACTIVATE). That
-/// backend and everything it required was deleted:
-/// docs/internal/deep-audit-2026-07-17.md traces the recurring keyboard-input
-/// bugs directly to cross-process SetParent + AttachThreadInput, and TabDock
-/// now exclusively uses the "Shepherd" model (Services/WindowShepherdService.cs)
-/// — a captured guest keeps its identity as a top-level window: no style/parent/
-/// owner mutation, only reversible placement, z-order, visibility, and DWM
-/// transition-suppression changes. Windows manages its focus and activation
-/// exactly as if TabDock didn't exist.
+/// The visible void color tracks the active theme's <c>TdContentVoidBrush</c>
+/// token dynamically via <see cref="VoidBrushProperty"/> / <see cref="VoidColorProperty"/>
+/// and <c>WM_ERASEBKGND</c>, deterministically destroying replaced GDI brushes
+/// on color change and in <see cref="DestroyWindowCore"/> (zero GDI handle leaks).
 /// </summary>
 public class NativeHwndHost : HwndHost
 {
     private const string WindowClass = "TabDockContentHost";
+    internal const uint DefaultVoidColorRef = 0x000D0907; // Dark TdContentVoidBrush #07090D -> 0x00BBGGRR
+    private static readonly Color DefaultVoidColor = Color.FromRgb(0x07, 0x09, 0x0D);
     private static readonly NativeMethods.WndProc s_wndProc = new(NativeMethods.DefWindowProc);
     private static bool s_classRegistered;
 
+    public static readonly DependencyProperty VoidBrushProperty =
+        DependencyProperty.Register(
+            nameof(VoidBrush),
+            typeof(Brush),
+            typeof(NativeHwndHost),
+            new PropertyMetadata(null, OnVoidBrushChanged));
+
+    public static readonly DependencyProperty VoidColorProperty =
+        DependencyProperty.Register(
+            nameof(VoidColor),
+            typeof(Color),
+            typeof(NativeHwndHost),
+            new PropertyMetadata(DefaultVoidColor, OnVoidColorChanged));
+
     private IntPtr _hwnd;
+    private IntPtr _voidBrushHandle;
+    private uint _voidColorRef = DefaultVoidColorRef;
+
+    public Brush? VoidBrush
+    {
+        get => (Brush?)GetValue(VoidBrushProperty);
+        set => SetValue(VoidBrushProperty, value);
+    }
+
+    public Color VoidColor
+    {
+        get => (Color)GetValue(VoidColorProperty);
+        set => SetValue(VoidColorProperty, value);
+    }
+
+    internal uint CurrentVoidColorRef => _voidColorRef;
+    internal IntPtr ActiveVoidBrushHandle => _voidBrushHandle;
+
+    internal static uint ToColorRef(Color color) =>
+        (uint)(color.R | (color.G << 8) | (color.B << 16));
+
+    private static void OnVoidBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is NativeHwndHost host && e.NewValue is SolidColorBrush solid)
+            host.UpdateVoidColor(solid.Color);
+    }
+
+    private static void OnVoidColorChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is NativeHwndHost host && e.NewValue is Color color)
+            host.UpdateVoidColor(color);
+    }
+
+    private void UpdateVoidColor(Color color)
+    {
+        uint nextColorRef = ToColorRef(color);
+        if (nextColorRef == _voidColorRef && (_hwnd == IntPtr.Zero || _voidBrushHandle != IntPtr.Zero))
+            return;
+
+        _voidColorRef = nextColorRef;
+        if (_hwnd != IntPtr.Zero)
+        {
+            ReplaceVoidBrushHandle(_voidColorRef);
+            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, true);
+        }
+    }
+
+    private void ReplaceVoidBrushHandle(uint colorRef)
+    {
+        IntPtr nextBrush = NativeMethods.CreateSolidBrush(colorRef);
+        if (nextBrush == IntPtr.Zero)
+            return;
+
+        IntPtr previous = _voidBrushHandle;
+        _voidBrushHandle = nextBrush;
+        if (previous != IntPtr.Zero)
+            NativeMethods.DeleteObject(previous);
+    }
+
+    private void ReleaseVoidBrushHandle()
+    {
+        IntPtr previous = _voidBrushHandle;
+        _voidBrushHandle = IntPtr.Zero;
+        if (previous != IntPtr.Zero)
+            NativeMethods.DeleteObject(previous);
+    }
 
     protected override HandleRef BuildWindowCore(HandleRef hwndParent)
     {
@@ -47,11 +122,9 @@ public class NativeHwndHost : HwndHost
                 hInstance = hInstance,
                 hCursor = NativeMethods.LoadCursor(IntPtr.Zero, NativeMethods.IDC_ARROW),
                 // A brush handed to RegisterClassEx is owned by the system for the
-                // class's lifetime — it must never be DeleteObject'd. Must stay in
-                // lockstep with the WPF TdContentVoidBrush token (#07090D → COLORREF
-                // 0x000D0907): this child HWND paints above its WPF siblings
-                // (airspace), so the native fill is the visible void wherever a
-                // guest does not fully cover the content rect.
+                // class's lifetime — it must never be DeleteObject'd. Initial fallback
+                // matches Dark TdContentVoidBrush (#07090D -> COLORREF 0x000D0907);
+                // live theme updates paint via per-instance WM_ERASEBKGND brush.
                 hbrBackground = NativeMethods.CreateSolidBrush(0x000D0907),
                 lpszClassName = WindowClass,
             };
@@ -76,6 +149,13 @@ public class NativeHwndHost : HwndHost
             s_classRegistered = true;
         }
 
+        if (VoidBrush is SolidColorBrush initialBrush)
+            _voidColorRef = ToColorRef(initialBrush.Color);
+        else
+            _voidColorRef = ToColorRef(VoidColor);
+
+        ReplaceVoidBrushHandle(_voidColorRef);
+
         _hwnd = NativeMethods.CreateWindowEx(
             0,
             WindowClass,
@@ -91,15 +171,51 @@ public class NativeHwndHost : HwndHost
             IntPtr.Zero);
 
         if (_hwnd == IntPtr.Zero)
+        {
+            ReleaseVoidBrushHandle();
             throw new InvalidOperationException($"CreateWindowEx failed: {NativeMethods.FormatLastError()}");
+        }
 
         return new HandleRef(this, _hwnd);
     }
 
+    protected override IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == NativeMethods.WM_ERASEBKGND && _voidBrushHandle != IntPtr.Zero && wParam != IntPtr.Zero)
+        {
+            if (NativeMethods.GetClientRect(hwnd, out NativeMethods.RECT rc))
+            {
+                NativeMethods.FillRect(wParam, ref rc, _voidBrushHandle);
+                handled = true;
+                return new IntPtr(1);
+            }
+        }
+        return base.WndProc(hwnd, msg, wParam, lParam, ref handled);
+    }
+
     protected override void DestroyWindowCore(HandleRef hwnd)
     {
-        NativeMethods.DestroyWindow(hwnd.Handle);
-        _hwnd = IntPtr.Zero;
+        try
+        {
+            NativeMethods.DestroyWindow(hwnd.Handle);
+        }
+        finally
+        {
+            _hwnd = IntPtr.Zero;
+            ReleaseVoidBrushHandle();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        try
+        {
+            base.Dispose(disposing);
+        }
+        finally
+        {
+            ReleaseVoidBrushHandle();
+        }
     }
 
     public IntPtr HostWindowHandle => _hwnd;

@@ -176,6 +176,12 @@ public static partial class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool UpdateWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    public static extern int FillRect(IntPtr hDC, ref RECT lprc, IntPtr hbr);
+
+    [DllImport("user32.dll")]
+    public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyIcon(IntPtr hIcon);
 
@@ -722,6 +728,8 @@ public static partial class NativeMethods
     public const uint DWMWA_BORDER_COLOR = 34;
     public const uint DWMWA_CAPTION_COLOR = 35;
     public const uint DWMWA_TEXT_COLOR = 36;
+    public const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
+    public const int WM_ERASEBKGND = 0x0014;
 
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000;
     public const uint TOKEN_QUERY = 0x0008;

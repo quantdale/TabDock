@@ -71,6 +71,8 @@ public partial class ContainerWindow : Window
     private QuickSwitcherViewModel? _quickSwitcherVm;
     private IInputElement? _preQuickSwitcherFocus;
     private TabViewModel? _renamingTab;
+    private bool _cancelingRename;
+    private EventHandler<UserSettings>? _settingsChangedHandler;
     internal SplitPresentationController SplitController => _splitController;
 
     // The shepherded active guest is OWNED by SplitPresentationController
@@ -208,6 +210,7 @@ public partial class ContainerWindow : Window
     public event EventHandler<GroupSelectionEventArgs>? GroupSelectedRequested;
     public event EventHandler? NewGroupRequested;
     public event EventHandler? DashboardRequested;
+    public event EventHandler? SettingsRequested;
     public event EventHandler<Group>? SaveAsTemplateRequested;
     public event EventHandler<Group>? RestoreWorkspaceRequested;
     public event EventHandler<TabTransferRequestedEventArgs>? TabTransferRequested;
@@ -393,6 +396,16 @@ public partial class ContainerWindow : Window
         _paneContainment = new PaneContainmentCoordinator(message => _log.Log(message));
         DataContext = viewModel;
         InitializeComponent();
+        ApplyDensity(_settings?.Current.Appearance.DensityMode ?? DensityMode.Comfortable);
+        if (_settings != null)
+        {
+            _settingsChangedHandler = (_, updated) =>
+            {
+                if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    Dispatcher.BeginInvoke(new Action(() => ApplyDensity(updated.Appearance.DensityMode)));
+            };
+            _settings.SettingsChanged += _settingsChangedHandler;
+        }
         ContentRendered += ContainerWindow_ContentRendered;
         Loaded += ContainerWindow_Loaded;
         MotionProfile.PlayEntrance((FrameworkElement)Content);
@@ -957,10 +970,39 @@ public partial class ContainerWindow : Window
             }
         }
 
+        Key effectiveKey = ResolveEffectiveKey(e.Key, e.SystemKey);
+
+        if (EmptyStateOverlay.IsOpen && _viewModel.CaptureAllowed && !_viewModel.IsRenaming)
+        {
+            if (effectiveKey == Key.A && Keyboard.Modifiers == ModifierKeys.Alt)
+            {
+                OpenCapturePanel();
+                e.Handled = true;
+                return;
+            }
+            if (effectiveKey == Key.Enter
+                && Keyboard.Modifiers == ModifierKeys.None
+                && (ReferenceEquals(e.OriginalSource, this) || ReferenceEquals(e.OriginalSource, TabsListBox)))
+            {
+                OpenCapturePanel();
+                e.Handled = true;
+                return;
+            }
+        }
+
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
             return;
 
-        Key key = ResolveEffectiveKey(e.Key, e.SystemKey);
+        Key key = effectiveKey;
+
+        if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.None
+            && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.None
+            && key == Key.OemComma)
+        {
+            SettingsRequested?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+            return;
+        }
 
         if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt
             && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.None)
@@ -1282,6 +1324,11 @@ public partial class ContainerWindow : Window
         ColorContextMenu.Closed -= ColorContextMenu_Closed;
         ColorContextMenu.Opened -= ChromeContextMenu_Opened;
         GroupContextMenu.Opened -= ChromeContextMenu_Opened;
+        if (_settings != null && _settingsChangedHandler != null)
+        {
+            _settings.SettingsChanged -= _settingsChangedHandler;
+            _settingsChangedHandler = null;
+        }
         TabOverflowContextMenu.Opened -= ChromeContextMenu_Opened;
         TabOverflowContextMenu.IsOpen = false;
         QuickSwitcherOverlay.Opened -= QuickSwitcherOverlay_Opened;
@@ -2062,11 +2109,15 @@ public partial class ContainerWindow : Window
 
     private void RenameBox_LostFocus(object sender, RoutedEventArgs e)
     {
+        if (_cancelingRename)
+        {
+            _cancelingRename = false;
+            return;
+        }
+        if (!_viewModel.IsRenaming)
+            return;
+
         _viewModel.IsRenaming = false;
-        // Persist the (possibly) new name now; state is otherwise only saved on
-        // clean app exit, so a rename would not survive a crash. Fires on every
-        // completion path (Enter, Escape, click-away) because collapsing the
-        // focused TextBox always forces a focus loss.
         _manager.SaveState();
     }
 
@@ -2074,10 +2125,8 @@ public partial class ContainerWindow : Window
     {
         if (e.Key == Key.Enter)
         {
-            // Commit explicitly rather than relying on collapse-induced
-            // LostFocus ordering (the binding is UpdateSourceTrigger=LostFocus),
-            // and persist immediately so the new name is durable at the moment of
-            // commit rather than whenever focus happens to drop.
+            // Commit explicitly and clear IsRenaming before SaveState so the
+            // collapse-induced LostFocus does not trigger a duplicate SaveState.
             RenameBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
             _viewModel.IsRenaming = false;
             _manager.SaveState();
@@ -2085,10 +2134,18 @@ public partial class ContainerWindow : Window
         }
         else if (e.Key == Key.Escape)
         {
-            // Revert the box to the current name so the forced focus loss
-            // below does not commit the abandoned edit.
-            RenameBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
-            _viewModel.IsRenaming = false;
+            // Guard against LostFocus saving an abandoned edit when the box collapses.
+            _cancelingRename = true;
+            try
+            {
+                RenameBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+                _viewModel.IsRenaming = false;
+            }
+            finally
+            {
+                if (!RenameBox.IsKeyboardFocusWithin)
+                    _cancelingRename = false;
+            }
             e.Handled = true;
         }
     }
@@ -2145,6 +2202,11 @@ public partial class ContainerWindow : Window
         dashboardItem.Click += (_, _) => DashboardRequested?.Invoke(this, EventArgs.Empty);
         GroupContextMenu.Items.Add(dashboardItem);
 
+        var settingsItem = new MenuItem { Header = "Settings", InputGestureText = "Ctrl+,", Tag = "SETTINGS" };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(settingsItem, "OpenSettings");
+        settingsItem.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+        GroupContextMenu.Items.Add(settingsItem);
+
         if (Group.PersistedTabs.Count > 0)
         {
             var restoreItem = new MenuItem { Header = "Restore workspace", Tag = "RESTORE-WORKSPACE" };
@@ -2160,17 +2222,17 @@ public partial class ContainerWindow : Window
 
         GroupContextMenu.Items.Add(new Separator());
 
-        var newGroup = new MenuItem { Header = "+ New group", Tag = "NEW-GROUP" };
+        var newGroup = new MenuItem { Header = "+ New workspace", Tag = "NEW-GROUP" };
         System.Windows.Automation.AutomationProperties.SetAutomationId(newGroup, "NewGroup");
         newGroup.Click += NewGroupMenuItem_Click;
         GroupContextMenu.Items.Add(newGroup);
 
-        var renameGroup = new MenuItem { Header = "Rename group", Tag = "RENAME-GROUP" };
+        var renameGroup = new MenuItem { Header = "Rename workspace", Tag = "RENAME-GROUP" };
         System.Windows.Automation.AutomationProperties.SetAutomationId(renameGroup, "RenameGroup");
         renameGroup.Click += RenameGroupMenuItem_Click;
         GroupContextMenu.Items.Add(renameGroup);
 
-        var deleteGroup = new MenuItem { Header = "Delete group", Tag = "DELETE-GROUP" };
+        var deleteGroup = new MenuItem { Header = "Delete workspace", Tag = "DELETE-GROUP" };
         System.Windows.Automation.AutomationProperties.SetAutomationId(deleteGroup, "DeleteGroup");
         deleteGroup.Click += DeleteGroupMenuItem_Click;
         GroupContextMenu.Items.Add(deleteGroup);
@@ -2545,9 +2607,42 @@ public partial class ContainerWindow : Window
         }
     }
 
-    private void ContainerWindow_LocationChanged(object? sender, EventArgs e) => RequestRelayout();
+    internal void ApplyDensity(DensityMode mode)
+    {
+        bool compact = mode == DensityMode.Compact;
+        WorkspaceBand.MinHeight = compact ? 32 : 40;
+        TabsListBox.Padding = compact ? new Thickness(4, 1, 4, 1) : new Thickness(4, 3, 4, 3);
+        double pillHeight = compact ? 22 : 26;
+        Thickness pillPadding = compact ? new Thickness(7, 1, 7, 1) : new Thickness(8, 3, 8, 3);
+        GroupSelectorButton.MinHeight = pillHeight;
+        GroupSelectorButton.Padding = pillPadding;
+        SplitAffordanceButton.MinHeight = pillHeight;
+        SplitAffordanceButton.Padding = pillPadding;
+        TabOverflowButton.Height = pillHeight;
+        TabOverflowButton.MinHeight = pillHeight;
+        TabOverflowButton.Width = pillHeight;
+    }
 
-    private void ContainerWindow_SizeChanged(object sender, SizeChangedEventArgs e) => RequestRelayout();
+    internal void NudgeEmptyStateOverlay()
+    {
+        if (!EmptyStateOverlay.IsOpen)
+            return;
+        double current = EmptyStateOverlay.HorizontalOffset;
+        EmptyStateOverlay.HorizontalOffset = current + 0.01;
+        EmptyStateOverlay.HorizontalOffset = current;
+    }
+
+    private void ContainerWindow_LocationChanged(object? sender, EventArgs e)
+    {
+        NudgeEmptyStateOverlay();
+        RequestRelayout();
+    }
+
+    private void ContainerWindow_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        NudgeEmptyStateOverlay();
+        RequestRelayout();
+    }
 
     private ContextMenu CreateSplitCompositeContextMenu(TabViewModel member)
     {

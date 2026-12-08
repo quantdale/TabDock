@@ -369,8 +369,15 @@ public partial class ContainerWindow
         }
     }
 
+    private bool _cancelingTabRename;
+
     private void TabRenameBox_LostFocus(object sender, RoutedEventArgs e)
     {
+        if (_cancelingTabRename)
+        {
+            _cancelingTabRename = false;
+            return;
+        }
         if (sender is TextBox box && box.DataContext is TabViewModel tab)
             CommitTabRename(tab, box);
     }
@@ -393,11 +400,19 @@ public partial class ContainerWindow
         if (!tab.IsRenaming)
             return;
 
-        tab.IsRenaming = false;
-        if (ReferenceEquals(_renamingTab, tab))
-            _renamingTab = null;
+        _cancelingTabRename = true;
+        try
+        {
+            tab.IsRenaming = false;
+            if (ReferenceEquals(_renamingTab, tab))
+                _renamingTab = null;
 
-        RestoreFocusToTabItem(tab);
+            RestoreFocusToTabItem(tab);
+        }
+        finally
+        {
+            _cancelingTabRename = false;
+        }
     }
 
     private void RestoreFocusToTabItem(TabViewModel tab)
@@ -608,6 +623,7 @@ public partial class ContainerWindow
         {
             new("add-windows", "Add windows to workspace", OpenCapturePanel),
             new("new-workspace", "New workspace", () => NewGroupRequested?.Invoke(this, EventArgs.Empty)),
+            new("settings", "Settings", () => SettingsRequested?.Invoke(this, EventArgs.Empty), "Ctrl+,"),
             new("rename-workspace", "Rename workspace", BeginRename, "F2"),
         };
 

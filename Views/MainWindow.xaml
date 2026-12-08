@@ -11,8 +11,8 @@
         MinWidth="620"
         MinHeight="500"
         WindowStartupLocation="CenterScreen"
-        Background="{StaticResource TdWindowBackgroundBrush}"
-        Foreground="{StaticResource TdTextBrush}"
+        Background="{DynamicResource TdWindowBackgroundBrush}"
+        Foreground="{DynamicResource TdTextBrush}"
         FontFamily="{StaticResource TdUiFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
@@ -33,16 +33,16 @@
 
             <StackPanel Grid.Column="0" Orientation="Horizontal">
                 <Border Width="40" Height="40" CornerRadius="12"
-                        Background="{StaticResource TdAccentSoftBrush}"
-                        BorderBrush="{StaticResource TdAccentBrush}"
+                        Background="{DynamicResource TdAccentSoftBrush}"
+                        BorderBrush="{DynamicResource TdAccentBrush}"
                         BorderThickness="1" Margin="0,0,10,0">
                     <Grid>
                         <Border Width="13" Height="13" CornerRadius="3"
-                                Background="{StaticResource TdAccentBrush}"
+                                Background="{DynamicResource TdAccentBrush}"
                                 HorizontalAlignment="Left" VerticalAlignment="Top"
                                 Margin="8,8,0,0" />
                         <Border Width="13" Height="13" CornerRadius="3"
-                                Background="{StaticResource TdAccentTextBrush}"
+                                Background="{DynamicResource TdAccentTextBrush}"
                                 HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                 Margin="0,0,8,8" />
                     </Grid>
@@ -60,9 +60,9 @@
                         <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsWorkspacesView}" Value="True">
-                                    <Setter Property="Background" Value="{StaticResource TdAccentSoftBrush}" />
-                                    <Setter Property="BorderBrush" Value="{StaticResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{StaticResource TdTextBrush}" />
+                                    <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -70,28 +70,35 @@
                 </Button>
                 <Button Content="Templates"
                         Command="{Binding ShowTemplatesCommand}"
-                        MinHeight="30" Padding="12,4"
+                        MinHeight="30" Padding="12,4" Margin="0,0,6,0"
                         AutomationProperties.AutomationId="DashboardTemplatesTab"
                         AutomationProperties.Name="Show templates">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsTemplatesView}" Value="True">
-                                    <Setter Property="Background" Value="{StaticResource TdAccentSoftBrush}" />
-                                    <Setter Property="BorderBrush" Value="{StaticResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{StaticResource TdTextBrush}" />
+                                    <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
                 </Button>
+                <Button Style="{StaticResource TdToolbarButton}"
+                        Content="Settings"
+                        Command="{Binding OpenSettingsCommand}"
+                        MinHeight="30" Padding="10,4"
+                        ToolTip="Settings (Ctrl+,)"
+                        AutomationProperties.AutomationId="LauncherSettingsButton"
+                        AutomationProperties.Name="Open settings" />
             </StackPanel>
         </Grid>
 
         <StackPanel Grid.Row="1">
         <Border Margin="0,0,0,10" Padding="12,10"
-                Background="{StaticResource TdWarningSurfaceBrush}"
-                BorderBrush="{StaticResource TdWarningBorderBrush}" BorderThickness="1" CornerRadius="8"
+                Background="{DynamicResource TdWarningSurfaceBrush}"
+                BorderBrush="{DynamicResource TdWarningBorderBrush}" BorderThickness="1" CornerRadius="8"
                 AutomationProperties.AutomationId="PendingRecoveryBanner"
                 AutomationProperties.Name="{Binding PendingRecoveryBannerText}"
                 AutomationProperties.LiveSetting="Assertive"
@@ -113,27 +120,27 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Border Grid.Column="0" Width="28" Height="28" CornerRadius="7"
-                        Background="{StaticResource TdWarningIconSurfaceBrush}" BorderBrush="{StaticResource TdWarningBorderBrush}" BorderThickness="1"
+                        Background="{DynamicResource TdWarningIconSurfaceBrush}" BorderBrush="{DynamicResource TdWarningBorderBrush}" BorderThickness="1"
                         Margin="0,0,10,0">
-                    <TextBlock Text="!" Foreground="{StaticResource TdWarningBrush}"
+                    <TextBlock Text="!" Foreground="{DynamicResource TdWarningBrush}"
                                FontWeight="Bold" FontSize="14"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="{Binding PendingRecoveryBannerText}"
-                               Foreground="{StaticResource TdWarningBrush}"
+                               Foreground="{DynamicResource TdWarningBrush}"
                                FontWeight="SemiBold" FontSize="12"
                                TextWrapping="Wrap"
                                AutomationProperties.AutomationId="PendingRecoverySummary" />
                     <WrapPanel Margin="0,4,0,0">
                         <TextBlock Text="Review: TabDock.exe --pending-recovery"
                                    Margin="0,0,14,0"
-                                   Foreground="{StaticResource TdTextMutedBrush}"
-                                   FontFamily="{StaticResource TdMonoFont}" FontSize="10"
+                                   Foreground="{DynamicResource TdTextMutedBrush}"
+                                   FontFamily="{StaticResource TdMonoFont}" FontSize="11"
                                    AutomationProperties.AutomationId="PendingRecoveryInspectCommand" />
                         <TextBlock Text="Recover: TabDock.exe --recover-pending"
-                                   Foreground="{StaticResource TdTextMutedBrush}"
-                                   FontFamily="{StaticResource TdMonoFont}" FontSize="10"
+                                   Foreground="{DynamicResource TdTextMutedBrush}"
+                                   FontFamily="{StaticResource TdMonoFont}" FontSize="11"
                                    AutomationProperties.AutomationId="PendingRecoveryRecoverCommand" />
                     </WrapPanel>
                 </StackPanel>
@@ -148,8 +155,8 @@
         </Border>
 
         <Border Margin="0,0,0,10" Padding="12,8"
-                Background="{StaticResource TdAccentSoftBrush}"
-                BorderBrush="{StaticResource TdAccentBrush}" BorderThickness="1" CornerRadius="8"
+                Background="{DynamicResource TdAccentSoftBrush}"
+                BorderBrush="{DynamicResource TdAccentBrush}" BorderThickness="1" CornerRadius="8"
                 AutomationProperties.AutomationId="RuleSuggestionBanner"
                 AutomationProperties.Name="{Binding RuleSuggestionText}">
             <Border.Style>
@@ -170,7 +177,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0"
                            Text="{Binding RuleSuggestionText}"
-                           Foreground="{StaticResource TdTextBrush}"
+                           Foreground="{DynamicResource TdTextBrush}"
                            FontWeight="SemiBold" FontSize="12"
                            TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center"
@@ -209,7 +216,7 @@
                         <Border Grid.Column="1" Style="{StaticResource TdBadge}" VerticalAlignment="Center">
                             <TextBlock Text="{Binding SectionCountText}"
                                        FontFamily="{StaticResource TdMonoFont}"
-                                       Foreground="{StaticResource TdTextMutedBrush}" FontSize="11" />
+                                       Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11" />
                         </Border>
                     </Grid>
                     <WrapPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,10,0,0">
@@ -268,8 +275,8 @@
 
                 <!-- Inline rename bar (shown only when renaming a workspace or template) -->
                 <Border Grid.Row="1" Margin="0,0,0,8" Padding="8,6" CornerRadius="6"
-                        Background="{StaticResource TdSurfaceRaisedBrush}"
-                        BorderBrush="{StaticResource TdBorderStrongBrush}" BorderThickness="1">
+                        Background="{DynamicResource TdSurfaceRaisedBrush}"
+                        BorderBrush="{DynamicResource TdBorderStrongBrush}" BorderThickness="1">
                     <Border.Style>
                         <Style TargetType="Border">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -345,15 +352,15 @@
                                     <Border Grid.Column="0" Width="40" Height="40" CornerRadius="11"
                                             Background="{Binding AccentColor, Converter={StaticResource ColorToBrushConverter}}"
                                             Margin="0,0,12,0">
-                                        <TextBlock Text="&#xE8F1;" FontFamily="{StaticResource TdIconFont}" FontSize="18" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <TextBlock Text="&#xE8F1;" FontFamily="{StaticResource TdIconFont}" FontSize="18" Foreground="{DynamicResource TdAccentGlyphForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
 
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TdTextBrush}"
+                                                   Foreground="{DynamicResource TdTextBrush}"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding WorkspaceStatusSummary}" Margin="0,2,0,0" FontSize="11"
-                                                   Foreground="{StaticResource TdTextMutedBrush}" />
+                                                   Foreground="{DynamicResource TdTextMutedBrush}" />
                                     </StackPanel>
 
                                     <Button Grid.Column="2" Style="{StaticResource TdToolbarButton}"
@@ -425,15 +432,15 @@
                                     <Border Grid.Column="0" Width="40" Height="40" CornerRadius="11"
                                             Background="{Binding AccentColor, Converter={StaticResource ColorToBrushConverter}}"
                                             Margin="0,0,12,0">
-                                        <TextBlock Text="&#xE8A1;" FontFamily="{StaticResource TdIconFont}" FontSize="18" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <TextBlock Text="&#xE8A1;" FontFamily="{StaticResource TdIconFont}" FontSize="18" Foreground="{DynamicResource TdAccentGlyphForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
 
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TdTextBrush}"
+                                                   Foreground="{DynamicResource TdTextBrush}"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding SlotCountSummary}" Margin="0,2,0,0" FontSize="11"
-                                                   Foreground="{StaticResource TdTextMutedBrush}" />
+                                                   Foreground="{DynamicResource TdTextMutedBrush}" />
                                     </StackPanel>
 
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
@@ -481,7 +488,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" VerticalAlignment="Center">
                 <TextBlock Text="{Binding CaptureAdmissionReason}"
-                           Foreground="{StaticResource TdWarningBrush}"
+                           Foreground="{DynamicResource TdWarningBrush}"
                            TextWrapping="Wrap" FontSize="11"
                            AutomationProperties.AutomationId="CaptureAdmissionStatus"
                            AutomationProperties.LiveSetting="Polite">
@@ -497,9 +504,20 @@
                     </TextBlock.Style>
                 </TextBlock>
                 <TextBlock Text="{Binding TabNavigationAvailabilityText}"
-                           Foreground="{StaticResource TdTextSubtleBrush}" FontSize="10"
+                           Foreground="{DynamicResource TdWarningBrush}" FontSize="11"
                            Margin="0,2,0,0"
-                           AutomationProperties.AutomationId="TabNavigationAvailability" />
+                           AutomationProperties.AutomationId="TabNavigationAvailability">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding GlobalTabNavigationHotkeysAvailable}" Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
             <Button Grid.Column="1" Style="{StaticResource TdGhostButton}"
                     Content="Exit TabDock" Padding="10,5" MinHeight="30"

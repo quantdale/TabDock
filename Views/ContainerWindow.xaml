@@ -14,8 +14,8 @@
         MinHeight="300"
         WindowStyle="None"
         ResizeMode="CanResize"
-        Background="{StaticResource TdWindowBackgroundBrush}"
-        Foreground="{StaticResource TdTextBrush}"
+        Background="{DynamicResource TdWindowBackgroundBrush}"
+        Foreground="{DynamicResource TdTextBrush}"
         FontFamily="{StaticResource TdUiFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -27,13 +27,13 @@
              while using the same surface/focus system as the rest of TabDock. -->
         <Style TargetType="Button" x:Key="CaptionButtonStyle">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource TdTextMutedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TdTextMutedBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="38" />
             <Setter Property="FontFamily" Value="{StaticResource TdIconFont}" />
-            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontSize" Value="11" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
             <Setter Property="Template">
@@ -48,14 +48,14 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="CaptionBorder" Property="Background" Value="{StaticResource TdSurfaceHoverBrush}" />
-                                <Setter Property="Foreground" Value="{StaticResource TdTextBrush}" />
+                                <Setter TargetName="CaptionBorder" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="CaptionBorder" Property="Background" Value="{StaticResource TdSurfaceInteractiveBrush}" />
+                                <Setter TargetName="CaptionBorder" Property="Background" Value="{DynamicResource TdSurfaceInteractiveBrush}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="CaptionBorder" Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                <Setter TargetName="CaptionBorder" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="CaptionBorder" Property="Opacity" Value="0.4" />
@@ -67,12 +67,12 @@
         </Style>
 
         <Style TargetType="Button" x:Key="ChromePillButtonStyle" BasedOn="{StaticResource TdGhostButton}">
-            <Setter Property="Background" Value="{StaticResource TdSurfaceInteractiveBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource TdBorderBrush}" />
-            <Setter Property="Foreground" Value="{StaticResource TdTextMutedBrush}" />
+            <Setter Property="Background" Value="{DynamicResource TdSurfaceInteractiveBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource TdBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TdTextMutedBrush}" />
             <Setter Property="MinHeight" Value="26" />
-            <Setter Property="Padding" Value="9,3" />
-            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="11" />
             <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
         </Style>
 
@@ -82,7 +82,7 @@
             <Setter Property="MinHeight" Value="22" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="Margin" Value="7,0,0,0" />
-            <Setter Property="Foreground" Value="{StaticResource TdTextSubtleBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TdTextSubtleBrush}" />
             <Setter Property="FontSize" Value="14" />
             <Setter Property="ToolTip" Value="Pop out" />
             <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
@@ -96,7 +96,7 @@
                       CornerRadius="0" />
     </WindowChrome.WindowChrome>
 
-    <Grid x:Name="WorkspaceLayout" Background="{StaticResource TdWindowBackgroundBrush}">
+    <Grid x:Name="WorkspaceLayout" Background="{DynamicResource TdWindowBackgroundBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -107,8 +107,8 @@
         <!-- True-centered * Auto * caption geometry is intentionally retained;
              tests and presentation guarantees depend on the title remaining
              centered independently of the controls on either side. -->
-        <Border x:Name="CaptionBand" Grid.Row="0" Height="38" Background="{StaticResource TdChromeBrush}"
-                BorderBrush="{StaticResource TdBorderBrush}" BorderThickness="0,0,0,1">
+        <Border x:Name="CaptionBand" Grid.Row="0" Height="38" Background="{DynamicResource TdChromeBrush}"
+                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -121,9 +121,10 @@
                     <Button Style="{StaticResource CaptionButtonStyle}"
                             Width="18" Height="18" MinHeight="18" Margin="12,0,9,0"
                             Padding="0" Background="{Binding AccentBrush}"
-                            BorderBrush="{StaticResource TdBorderStrongBrush}" BorderThickness="1"
+                            BorderBrush="{DynamicResource TdBorderStrongBrush}" BorderThickness="1"
                             WindowChrome.IsHitTestVisibleInChrome="True"
                             ToolTip="Change workspace accent" Click="ColorChip_Click"
+                            AutomationProperties.AutomationId="WorkspaceAccentButton"
                             AutomationProperties.Name="Change workspace accent">
                         <Button.ContextMenu>
                             <ContextMenu x:Name="ColorContextMenu">
@@ -142,7 +143,7 @@
 
                 <Grid Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Name}" VerticalAlignment="Center"
-                               Foreground="{StaticResource TdTextBrush}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TdTextBrush}" FontSize="13" FontWeight="SemiBold"
                                MaxWidth="140" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" TextAlignment="Center"
                                WindowChrome.IsHitTestVisibleInChrome="True"
                                ToolTip="Double-click to rename"
@@ -204,68 +205,74 @@
             </Grid>
         </Border>
 
-        <!-- Dense tab strip modeled after compact developer/productivity tools:
-             tonal layering does most of the work, with accent reserved for the
-             active tab and keyboard focus. MinHeight (not Height) lets the strip
-             grow by the horizontal-scrollbar height when tabs overflow, so tab
-             content is never squeezed or clipped. -->
-        <Border x:Name="WorkspaceBand" Grid.Row="1" Background="{StaticResource TdSurfaceBrush}" MinHeight="42"
-                BorderBrush="{StaticResource TdBorderBrush}" BorderThickness="0,0,0,1">
+        <!-- Dense tab strip: Workspace and Split controls live inline to the left of
+             TabsListBox (2-row chrome: <= 80 DIP Comfortable / <= 72 DIP Compact).
+             MinHeight (not Height) lets the strip grow by the horizontal-scrollbar
+             height when tabs overflow, so tab content is never squeezed or clipped. -->
+        <Border x:Name="WorkspaceBand" Grid.Row="1" Background="{DynamicResource TdSurfaceBrush}" MinHeight="40"
+                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="True">
-                <Border DockPanel.Dock="Top" Padding="8,5" BorderBrush="{StaticResource TdBorderBrush}" BorderThickness="0,0,0,1" Background="{StaticResource TdChromeBrush}">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-                        <Button Style="{StaticResource ChromePillButtonStyle}"
-                                Content="Workspace ▾" Margin="0,0,2,0"
-                                AutomationProperties.AutomationId="GroupSelector"
-                                AutomationProperties.Name="Switch workspace"
-                                Click="GroupButton_Click"
-                                ToolTip="Switch workspace, create a new one, rename, or delete this workspace">
-                            <Button.ContextMenu>
-                                <ContextMenu x:Name="GroupContextMenu" Closed="GroupContextMenu_Closed" />
-                            </Button.ContextMenu>
-                        </Button>
-                        <Button Style="{StaticResource ChromePillButtonStyle}"
-                                Content="Split ▾" Margin="2,0,0,0"
-                                Click="SplitAffordance_Click"
-                                IsEnabled="{Binding CanUseSplitAffordance}"
-                                ToolTip="{Binding SplitAffordanceToolTip}"
-                                AutomationProperties.AutomationId="SplitAffordance"
-                                AutomationProperties.Name="Split tabs"
-                                AutomationProperties.HelpText="{Binding SplitAffordanceToolTip}" />
-                    </StackPanel>
-                </Border>
-            <Button x:Name="TabOverflowButton"
-                    DockPanel.Dock="Right"
-                    Style="{StaticResource ChromePillButtonStyle}"
-                    Content="▾"
-                    Width="28" Height="28" MinHeight="28" Padding="0" Margin="4,0,6,0"
-                    VerticalAlignment="Center"
-                    Click="TabOverflowButton_Click"
-                    ToolTip="All tabs"
-                    AutomationProperties.AutomationId="TabOverflowButton"
-                    AutomationProperties.Name="All tabs">
-                <Button.ContextMenu>
-                    <ContextMenu x:Name="TabOverflowContextMenu" Closed="TabOverflowContextMenu_Closed" />
-                </Button.ContextMenu>
-            </Button>
-            <ListBox x:Name="TabsListBox"
-                     ItemsSource="{Binding DisplayTabs}"
-                     SelectedItem="{Binding ActiveTab, Mode=OneWay}"
-                     SelectionChanged="TabsListBox_SelectionChanged"
-                     PreviewKeyDown="TabsListBox_PreviewKeyDown"
-                     PreviewMouseLeftButtonDown="TabsListBox_PreviewMouseLeftButtonDown_SplitInteraction"
-                     PreviewMouseRightButtonDown="TabsListBox_PreviewMouseRightButtonDown"
-                     Background="Transparent"
-                     BorderThickness="0"
-                     Focusable="True"
-                     IsTabStop="True"
-                     KeyboardNavigation.TabNavigation="Once"
-                     AutomationProperties.AutomationId="WorkspaceTabs"
-                     AutomationProperties.Name="Workspace tabs"
-                     AutomationProperties.HelpText="Use Left and Right arrows to move between tabs. Use Enter or Space on a close button to pop out a tab."
-                     Padding="6,3"
-                     ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                     ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="WorkspaceControlsStrip"
+                            DockPanel.Dock="Left"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="6,0,0,0">
+                    <Button x:Name="GroupSelectorButton"
+                            Style="{StaticResource ChromePillButtonStyle}"
+                            Content="Workspace ▾" Margin="0,0,4,0"
+                            AutomationProperties.AutomationId="GroupSelector"
+                            AutomationProperties.Name="Switch workspace"
+                            Click="GroupButton_Click"
+                            ToolTip="Switch workspace, create a new one, rename, or open settings">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="GroupContextMenu" Closed="GroupContextMenu_Closed" />
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button x:Name="SplitAffordanceButton"
+                            Style="{StaticResource ChromePillButtonStyle}"
+                            Content="Split ▾"
+                            Click="SplitAffordance_Click"
+                            IsEnabled="{Binding CanUseSplitAffordance}"
+                            ToolTip="{Binding SplitAffordanceToolTip}"
+                            AutomationProperties.AutomationId="SplitAffordance"
+                            AutomationProperties.Name="Split tabs"
+                            AutomationProperties.HelpText="{Binding SplitAffordanceToolTip}" />
+                    <Border Width="1" Margin="6,6,2,6"
+                            Background="{DynamicResource TdBorderBrush}"
+                            SnapsToDevicePixels="True" />
+                </StackPanel>
+                <Button x:Name="TabOverflowButton"
+                        DockPanel.Dock="Right"
+                        Style="{StaticResource ChromePillButtonStyle}"
+                        Content="▾"
+                        Width="26" Height="26" MinHeight="26" Padding="0" Margin="4,0,6,0"
+                        VerticalAlignment="Center"
+                        Click="TabOverflowButton_Click"
+                        ToolTip="All tabs"
+                        AutomationProperties.AutomationId="TabOverflowButton"
+                        AutomationProperties.Name="All tabs">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="TabOverflowContextMenu" Closed="TabOverflowContextMenu_Closed" />
+                    </Button.ContextMenu>
+                </Button>
+                <ListBox x:Name="TabsListBox"
+                         ItemsSource="{Binding DisplayTabs}"
+                         SelectedItem="{Binding ActiveTab, Mode=OneWay}"
+                         SelectionChanged="TabsListBox_SelectionChanged"
+                         PreviewKeyDown="TabsListBox_PreviewKeyDown"
+                         PreviewMouseLeftButtonDown="TabsListBox_PreviewMouseLeftButtonDown_SplitInteraction"
+                         PreviewMouseRightButtonDown="TabsListBox_PreviewMouseRightButtonDown"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Focusable="True"
+                         IsTabStop="True"
+                         KeyboardNavigation.TabNavigation="Once"
+                         AutomationProperties.AutomationId="WorkspaceTabs"
+                         AutomationProperties.Name="Workspace tabs"
+                         AutomationProperties.HelpText="Use Left and Right arrows to move between tabs. Use Enter or Space on a close button to pop out a tab."
+                         Padding="4,3"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
                 <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Orientation="Horizontal" />
@@ -293,13 +300,13 @@
                         <Border CornerRadius="6"
                                 infra:MotionProfile.EnableEntrance="True"
                                 infra:MotionProfile.EnableBorderStates="True"
-                                infra:MotionProfile.HoverBackground="{StaticResource TdSurfaceHoverBrush}"
-                                infra:MotionProfile.SelectedBackground="{StaticResource TdAccentSoftBrush}"
-                                infra:MotionProfile.SelectedBorder="{StaticResource TdAccentBrush}"
-                                infra:MotionProfile.FocusBorder="{StaticResource TdFocusBrush}">
+                                infra:MotionProfile.HoverBackground="{DynamicResource TdSurfaceHoverBrush}"
+                                infra:MotionProfile.SelectedBackground="{DynamicResource TdAccentSoftBrush}"
+                                infra:MotionProfile.SelectedBorder="{DynamicResource TdAccentBrush}"
+                                infra:MotionProfile.FocusBorder="{DynamicResource TdFocusBrush}">
                             <Border.Style>
                                 <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{StaticResource TdSurfaceRaisedBrush}" />
+                                    <Setter Property="Background" Value="{DynamicResource TdSurfaceRaisedBrush}" />
                                     <Setter Property="BorderBrush" Value="Transparent" />
                                     <Setter Property="BorderThickness" Value="1" />
                                 </Style>
@@ -321,8 +328,8 @@
                                 </StackPanel.Style>
                                 <TextBlock Text="&#xE718;"
                                            FontFamily="{StaticResource TdIconFont}"
-                                           FontSize="9.5"
-                                           Foreground="{StaticResource TdTextMutedBrush}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TdTextMutedBrush}"
                                            VerticalAlignment="Center"
                                            Margin="0,0,5,0"
                                            IsHitTestVisible="False">
@@ -338,7 +345,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                                 <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,7,0" />
-                                <TextBlock Text="{Binding Title}" Foreground="{StaticResource TdTextBrush}"
+                                <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TdTextBrush}"
                                            VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" FontSize="11">
                                     <TextBlock.Style>
@@ -401,8 +408,8 @@
 
                         <DataTemplate DataType="{x:Type vm:SplitCompositeViewModel}">
                             <Border Padding="5" CornerRadius="6"
-                                    Background="{StaticResource TdAccentSoftBrush}"
-                                    BorderBrush="{StaticResource TdAccentBrush}" BorderThickness="1"
+                                    Background="{DynamicResource TdAccentSoftBrush}"
+                                    BorderBrush="{DynamicResource TdAccentBrush}" BorderThickness="1"
                                     infra:MotionProfile.EnableEntrance="True"
                                 AutomationProperties.AutomationId="SplitCompositeItem"
                                 AutomationProperties.Name="{Binding AutomationName}"
@@ -427,7 +434,7 @@
                                         PreviewMouseLeftButtonDown="SplitHalf_PreviewMouseLeftButtonDown"
                                         PreviewMouseDown="SplitHalf_PreviewMouseDown"
                                         infra:MotionProfile.EnableBorderStates="True"
-                                        infra:MotionProfile.HoverBackground="{StaticResource TdSplitHoverBrush}">
+                                        infra:MotionProfile.HoverBackground="{DynamicResource TdSplitHoverBrush}">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="Background" Value="Transparent" />
@@ -435,10 +442,10 @@
                                             <Setter Property="BorderThickness" Value="1" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding Left.IsActive}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource TdSplitActiveBrush}" />
+                                                    <Setter Property="Background" Value="{DynamicResource TdSplitActiveBrush}" />
                                                 </DataTrigger>
                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
                                                 </Trigger>
                                             </Style.Triggers>
                                         </Style>
@@ -447,7 +454,7 @@
                                         <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="4" IsHitTestVisible="False" Opacity="0" />
                                     <StackPanel Orientation="Horizontal" Margin="6,1">
                                         <Image Source="{Binding Left.Icon}" Width="16" Height="16" Margin="0,0,6,0" />
-                                        <TextBlock Text="{Binding Left.Title}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
+                                        <TextBlock Text="{Binding Left.Title}" Foreground="{DynamicResource TdTextBrush}" VerticalAlignment="Center"
                                                    MaxWidth="125" TextTrimming="CharacterEllipsis" FontSize="11">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
@@ -487,7 +494,7 @@
                                     </Grid>
                                 </Border>
 
-                                <Border Grid.Column="1" Width="1" Background="{StaticResource TdBorderStrongBrush}" Margin="1,3" />
+                                <Border Grid.Column="1" Width="1" Background="{DynamicResource TdBorderStrongBrush}" Margin="1,3" />
 
                                 <Border Grid.Column="2" Tag="RIGHT" Margin="3,0,0,0" CornerRadius="4"
                                         AutomationProperties.AutomationId="SplitHalfRight"
@@ -498,7 +505,7 @@
                                         PreviewMouseLeftButtonDown="SplitHalf_PreviewMouseLeftButtonDown"
                                         PreviewMouseDown="SplitHalf_PreviewMouseDown"
                                         infra:MotionProfile.EnableBorderStates="True"
-                                        infra:MotionProfile.HoverBackground="{StaticResource TdSplitHoverBrush}">
+                                        infra:MotionProfile.HoverBackground="{DynamicResource TdSplitHoverBrush}">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="Background" Value="Transparent" />
@@ -506,10 +513,10 @@
                                             <Setter Property="BorderThickness" Value="1" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding Right.IsActive}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource TdSplitActiveBrush}" />
+                                                    <Setter Property="Background" Value="{DynamicResource TdSplitActiveBrush}" />
                                                 </DataTrigger>
                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
                                                 </Trigger>
                                             </Style.Triggers>
                                         </Style>
@@ -518,7 +525,7 @@
                                         <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="4" IsHitTestVisible="False" Opacity="0" />
                                     <StackPanel Orientation="Horizontal" Margin="6,1">
                                         <Image Source="{Binding Right.Icon}" Width="16" Height="16" Margin="0,0,6,0" />
-                                        <TextBlock Text="{Binding Right.Title}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
+                                        <TextBlock Text="{Binding Right.Title}" Foreground="{DynamicResource TdTextBrush}" VerticalAlignment="Center"
                                                    MaxWidth="125" TextTrimming="CharacterEllipsis" FontSize="11">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
@@ -558,7 +565,7 @@
                                     </Grid>
                                 </Border>
 
-                                <Border Grid.Column="3" Width="1" Background="{StaticResource TdBorderStrongBrush}" Margin="1,3"
+                                <Border Grid.Column="3" Width="1" Background="{DynamicResource TdBorderStrongBrush}" Margin="1,3"
                                         Visibility="{Binding HasThird, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                                 <Border Grid.Column="4" Tag="SLOT2" Margin="3,0,0,0" CornerRadius="4"
@@ -570,7 +577,7 @@
                                         PreviewMouseLeftButtonDown="SplitHalf_PreviewMouseLeftButtonDown"
                                         PreviewMouseDown="SplitHalf_PreviewMouseDown"
                                         infra:MotionProfile.EnableBorderStates="True"
-                                        infra:MotionProfile.HoverBackground="{StaticResource TdSplitHoverBrush}">
+                                        infra:MotionProfile.HoverBackground="{DynamicResource TdSplitHoverBrush}">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="Background" Value="Transparent" />
@@ -578,10 +585,10 @@
                                             <Setter Property="BorderThickness" Value="1" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding ThirdIsActive}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource TdSplitActiveBrush}" />
+                                                    <Setter Property="Background" Value="{DynamicResource TdSplitActiveBrush}" />
                                                 </DataTrigger>
                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
                                                 </Trigger>
                                             </Style.Triggers>
                                         </Style>
@@ -590,7 +597,7 @@
                                         <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="4" IsHitTestVisible="False" Opacity="0" />
                                         <StackPanel Orientation="Horizontal" Margin="6,1">
                                             <Image Source="{Binding ThirdIcon}" Width="16" Height="16" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding ThirdTitle}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
+                                            <TextBlock Text="{Binding ThirdTitle}" Foreground="{DynamicResource TdTextBrush}" VerticalAlignment="Center"
                                                        MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
@@ -630,7 +637,7 @@
                                     </Grid>
                                 </Border>
 
-                                <Border Grid.Column="5" Width="1" Background="{StaticResource TdBorderStrongBrush}" Margin="1,3"
+                                <Border Grid.Column="5" Width="1" Background="{DynamicResource TdBorderStrongBrush}" Margin="1,3"
                                         Visibility="{Binding HasFourth, Converter={StaticResource BoolToVisibilityConverter}}" />
 
                                 <Border Grid.Column="6" Tag="SLOT3" Margin="3,0,0,0" CornerRadius="4"
@@ -642,7 +649,7 @@
                                         PreviewMouseLeftButtonDown="SplitHalf_PreviewMouseLeftButtonDown"
                                         PreviewMouseDown="SplitHalf_PreviewMouseDown"
                                         infra:MotionProfile.EnableBorderStates="True"
-                                        infra:MotionProfile.HoverBackground="{StaticResource TdSplitHoverBrush}">
+                                        infra:MotionProfile.HoverBackground="{DynamicResource TdSplitHoverBrush}">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="Background" Value="Transparent" />
@@ -650,10 +657,10 @@
                                             <Setter Property="BorderThickness" Value="1" />
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding FourthIsActive}" Value="True">
-                                                    <Setter Property="Background" Value="{StaticResource TdSplitActiveBrush}" />
+                                                    <Setter Property="Background" Value="{DynamicResource TdSplitActiveBrush}" />
                                                 </DataTrigger>
                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
                                                 </Trigger>
                                             </Style.Triggers>
                                         </Style>
@@ -662,7 +669,7 @@
                                         <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="4" IsHitTestVisible="False" Opacity="0" />
                                         <StackPanel Orientation="Horizontal" Margin="6,1">
                                             <Image Source="{Binding FourthIcon}" Width="16" Height="16" Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding FourthTitle}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
+                                            <TextBlock Text="{Binding FourthTitle}" Foreground="{DynamicResource TdTextBrush}" VerticalAlignment="Center"
                                                        MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
@@ -716,8 +723,8 @@
              GroupViewModel would log path errors before the panel is populated. -->
         <Border Grid.Row="2" x:Name="CapturePanel" Visibility="Collapsed"
                 DataContext="{x:Null}"
-                Background="{StaticResource TdSurfaceRaisedBrush}"
-                BorderBrush="{StaticResource TdBorderStrongBrush}"
+                Background="{DynamicResource TdSurfaceRaisedBrush}"
+                BorderBrush="{DynamicResource TdBorderStrongBrush}"
                 BorderThickness="0,0,0,1" Padding="12,8">
             <Border.MaxHeight>
                 <MultiBinding Converter="{StaticResource RemainingHeight}" ConverterParameter="360">
@@ -749,7 +756,7 @@
                         <TextBlock x:Name="CaptureSearchPrompt" Text="Search windows"
                                    FontFamily="{Binding FontFamily, ElementName=CaptureSearch}"
                                    FontSize="{Binding FontSize, ElementName=CaptureSearch}"
-                                   Foreground="{StaticResource TdTextMutedBrush}" Margin="10,0"
+                                   Foreground="{DynamicResource TdTextMutedBrush}" Margin="10,0"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    IsHitTestVisible="False" Focusable="False">
                             <TextBlock.Style>
@@ -808,18 +815,18 @@
                                     <Border CornerRadius="6"
                                             infra:MotionProfile.EnableBorderStates="True"
                                             infra:MotionProfile.IsMotionSelected="{Binding IsSelected, Mode=OneWay}"
-                                            infra:MotionProfile.FocusBorder="{StaticResource TdFocusBrush}"
-                                            infra:MotionProfile.HoverBackground="{StaticResource TdSurfaceHoverBrush}"
-                                            infra:MotionProfile.SelectedBackground="{StaticResource TdAccentSoftBrush}"
-                                            infra:MotionProfile.SelectedBorder="{StaticResource TdAccentBrush}">
+                                            infra:MotionProfile.FocusBorder="{DynamicResource TdFocusBrush}"
+                                            infra:MotionProfile.HoverBackground="{DynamicResource TdSurfaceHoverBrush}"
+                                            infra:MotionProfile.SelectedBackground="{DynamicResource TdAccentSoftBrush}"
+                                            infra:MotionProfile.SelectedBorder="{DynamicResource TdAccentBrush}">
                                         <Border.Style>
                                             <Style TargetType="Border">
-                                                <Setter Property="Background" Value="{StaticResource TdSurfaceRaisedBrush}" />
-                                                <Setter Property="BorderBrush" Value="{StaticResource TdBorderBrush}" />
+                                                <Setter Property="Background" Value="{DynamicResource TdSurfaceRaisedBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource TdBorderBrush}" />
                                                 <Setter Property="BorderThickness" Value="1" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                                        <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -840,8 +847,8 @@
                                                       AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}"
                                                       AutomationProperties.HelpText="Select this window for capture" />
                                             <Border Grid.Column="1" Width="28" Height="28" CornerRadius="5"
-                                                    Background="{StaticResource TdSurfaceInteractiveBrush}"
-                                                    BorderBrush="{StaticResource TdBorderBrush}" BorderThickness="1"
+                                                    Background="{DynamicResource TdSurfaceInteractiveBrush}"
+                                                    BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1"
                                                     Margin="0,0,9,0">
                                                 <Grid>
                                                     <TextBlock Style="{StaticResource TdWindowIconFallback}" FontSize="14" />
@@ -850,10 +857,10 @@
                                                 </Grid>
                                             </Border>
                                             <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Title}" Foreground="{StaticResource TdTextBrush}"
+                                                <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TdTextBrush}"
                                                            FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
-                                                <TextBlock Text="{Binding ExePath}" Foreground="{StaticResource TdTextSubtleBrush}"
-                                                           FontFamily="{StaticResource TdMonoFont}" FontSize="9"
+                                                <TextBlock Text="{Binding ExePath}" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                           FontFamily="{StaticResource TdMonoFont}" FontSize="11"
                                                            TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding ExePath}" />
                                             </StackPanel>
                                             </Grid>
@@ -864,7 +871,7 @@
                         </ListBox>
 
                         <TextBlock Text="{Binding EmptyFilterText}"
-                                   Foreground="{StaticResource TdTextMutedBrush}" FontSize="11"
+                                   Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    TextAlignment="Center" IsHitTestVisible="False">
                             <TextBlock.Style>
@@ -887,11 +894,11 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding SelectionSummary}" Foreground="{StaticResource TdTextMutedBrush}"
-                                   FontSize="10" AutomationProperties.AutomationId="CaptureSelectionSummary"
+                        <TextBlock Text="{Binding SelectionSummary}" Foreground="{DynamicResource TdTextMutedBrush}"
+                                   FontSize="11" AutomationProperties.AutomationId="CaptureSelectionSummary"
                                    AutomationProperties.LiveSetting="Polite" />
-                        <TextBlock Text="{Binding CaptureAdmissionReason}" Foreground="{StaticResource TdWarningBrush}"
-                                   FontSize="10" TextWrapping="Wrap" Margin="0,2,12,0"
+                        <TextBlock Text="{Binding CaptureAdmissionReason}" Foreground="{DynamicResource TdWarningBrush}"
+                                   FontSize="11" TextWrapping="Wrap" Margin="0,2,12,0"
                                    AutomationProperties.LiveSetting="Assertive">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
@@ -927,8 +934,8 @@
              so it never inherits GroupViewModel or logs binding errors. -->
         <Border Grid.Row="2" x:Name="RestorePanel" Visibility="Collapsed"
                 DataContext="{x:Null}"
-                Background="{StaticResource TdSurfaceRaisedBrush}"
-                BorderBrush="{StaticResource TdBorderStrongBrush}"
+                Background="{DynamicResource TdSurfaceRaisedBrush}"
+                BorderBrush="{DynamicResource TdBorderStrongBrush}"
                 BorderThickness="0,0,0,1" Padding="12,8"
                 AutomationProperties.AutomationId="WorkspaceRestorePanel">
             <Border.MaxHeight>
@@ -951,7 +958,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="{Binding Heading}"
-                               Foreground="{StaticResource TdTextBrush}"
+                               Foreground="{DynamicResource TdTextBrush}"
                                FontSize="12.5" FontWeight="SemiBold"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"
@@ -986,8 +993,8 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Border CornerRadius="6" Padding="8,6"
-                                        Background="{StaticResource TdSurfaceRaisedBrush}"
-                                        BorderBrush="{StaticResource TdBorderBrush}" BorderThickness="1">
+                                        Background="{DynamicResource TdSurfaceRaisedBrush}"
+                                        BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -1000,10 +1007,10 @@
                                                   VerticalAlignment="Center" Margin="0,0,8,0"
                                                   AutomationProperties.Name="{Binding DisplayName, StringFormat='Restore {0}'}" />
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                            <TextBlock Text="{Binding DisplayName}" Foreground="{StaticResource TdTextBrush}"
+                                            <TextBlock Text="{Binding DisplayName}" Foreground="{DynamicResource TdTextBrush}"
                                                        FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding ExeFileName}" Foreground="{StaticResource TdTextSubtleBrush}"
-                                                       FontFamily="{StaticResource TdMonoFont}" FontSize="9.5"
+                                            <TextBlock Text="{Binding ExeFileName}" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
                                                        TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <ComboBox Grid.Column="2"
@@ -1039,8 +1046,8 @@
                                                 </CheckBox.Style>
                                             </CheckBox>
                                             <Border Style="{StaticResource TdBadge}" ToolTip="{Binding StatusDetail}">
-                                                <TextBlock Text="{Binding StatusText}" FontSize="10"
-                                                           Foreground="{StaticResource TdTextMutedBrush}" />
+                                                <TextBlock Text="{Binding StatusText}" FontSize="11"
+                                                           Foreground="{DynamicResource TdTextMutedBrush}" />
                                             </Border>
                                         </StackPanel>
                                     </Grid>
@@ -1056,7 +1063,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="{Binding SummaryText}"
-                               Foreground="{StaticResource TdTextMutedBrush}" FontSize="10.5"
+                               Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                AutomationProperties.AutomationId="RestoreSummary"
                                AutomationProperties.LiveSetting="Polite" />
@@ -1092,10 +1099,11 @@
         <!-- The native marker remains the single content-area authority. It is
              deliberately not a keyboard tab stop: focusing the marker HWND
              would park keyboard focus on a pane with no interactive behavior. -->
-        <Border Grid.Row="3" Background="{StaticResource TdContentVoidBrush}" x:Name="ContentBorder">
+        <Border Grid.Row="3" Background="{DynamicResource TdContentVoidBrush}" x:Name="ContentBorder">
             <Grid>
                 <infra:NativeHwndHost x:Name="ContentHost"
                                       Focusable="False"
+                                      VoidBrush="{DynamicResource TdContentVoidBrush}"
                                       AutomationProperties.AutomationId="ContentHost" />
                 <!-- The marker is a real child HWND and always paints above WPF
                      siblings (airspace), so the empty-workspace prompt lives in a
@@ -1122,31 +1130,31 @@
                             </Style.Triggers>
                         </Style>
                     </Popup.Style>
-                    <Border Background="{StaticResource TdSurfaceRaisedBrush}"
-                            BorderBrush="{StaticResource TdBorderStrongBrush}"
+                    <Border Background="{DynamicResource TdSurfaceRaisedBrush}"
+                            BorderBrush="{DynamicResource TdBorderStrongBrush}"
                             BorderThickness="1" CornerRadius="18"
-                            Padding="30,26" MaxWidth="390"
+                            Padding="28,24" MaxWidth="360"
                             SnapsToDevicePixels="True">
                         <StackPanel>
-                            <Border Width="48" Height="48" CornerRadius="8"
-                                    Background="{StaticResource TdAccentSoftBrush}"
-                                    BorderBrush="{StaticResource TdBorderStrongBrush}" BorderThickness="1"
-                                    HorizontalAlignment="Center" Margin="0,0,0,11"
+                            <Border Width="44" Height="44" CornerRadius="8"
+                                    Background="{DynamicResource TdAccentSoftBrush}"
+                                    BorderBrush="{DynamicResource TdBorderStrongBrush}" BorderThickness="1"
+                                    HorizontalAlignment="Center" Margin="0,0,0,12"
                                     IsHitTestVisible="False">
-                                <TextBlock Text="+" Foreground="{StaticResource TdAccentTextBrush}" FontSize="26"
+                                <TextBlock Text="+" Foreground="{DynamicResource TdAccentTextBrush}" FontSize="24"
                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
-                            <TextBlock Text="Your windows belong here" Style="{StaticResource TdSubheading}"
-                                       HorizontalAlignment="Center" />
-                            <TextBlock Text="Add a window to begin."
-                                       Style="{StaticResource TdBodyMuted}" FontSize="11"
-                                       TextWrapping="Wrap" TextAlignment="Center" Margin="0,5,0,12" />
-                            <Button Style="{StaticResource TdPrimaryButton}"
-                                    Content="Add windows" MinWidth="112"
+                            <TextBlock Text="Empty workspace" Style="{StaticResource TdSubheading}"
+                                       HorizontalAlignment="Center" Margin="0,0,0,14"
+                                       AutomationProperties.AutomationId="EmptyWorkspaceHeading" />
+                            <Button x:Name="EmptyStateAddWindowsButton"
+                                    Style="{StaticResource TdPrimaryButton}"
+                                    Content="Add windows" MinWidth="124"
                                     HorizontalAlignment="Center"
                                     Click="AddWindow_Click"
                                     IsEnabled="{Binding CaptureAllowed}"
                                     ToolTip="{Binding AddWindowToolTip}"
+                                    AutomationProperties.AutomationId="EmptyStateAddWindowsButton"
                                     AutomationProperties.Name="Add windows to empty workspace"
                                     AutomationProperties.HelpText="{Binding AddWindowToolTip}" />
                         </StackPanel>

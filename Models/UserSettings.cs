@@ -12,6 +12,13 @@ public enum ThemeMode
     Light,
 }
 
+public enum ResolvedTheme
+{
+    Dark,
+    Light,
+    HighContrast,
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<DensityMode>))]
 public enum DensityMode
 {

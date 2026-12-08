@@ -38,6 +38,7 @@ public sealed class ProductionTemplateContinuityTests
                 new CapturePickerViewModel.WindowInfo(new IntPtr(12), 12, "fixture", "Terminal", "", 22, 32),
             }, dispatcher);
             ResourceDictionary palette = SharedTemplateLoader.Load();
+            host.Root.Resources = palette;
             var rowStyle = new Style(typeof(ListBoxItem));
             rowStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
             rowStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));

@@ -27,6 +27,7 @@ public partial class App : Application
     private WindowShepherdService _shepherd = null!;
     private PersistenceService _persistence = null!;
     private SettingsService _settings = null!;
+    private ThemeService _theme = null!;
     private TemplatesService _templates = null!;
     private WorkspaceRestorationService _restoration = null!;
     private WorkspaceRuleEngine _ruleEngine = null!;
@@ -39,6 +40,7 @@ public partial class App : Application
     private ProductMutationLease? _singleInstanceLease;
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
+    private SettingsWindow? _settingsWindow;
     private readonly Dictionary<Guid, ContainerWindow> _containers = new();
 
     // True after Application_Exit disposes the WinEvent monitor. Guards the
@@ -156,6 +158,9 @@ public partial class App : Application
             _persistence = new PersistenceService(_log);
             _settings = new SettingsService(_log);
             _settings.Load();
+            MotionProfile.SetUserReduceMotionMode(_settings.Current.Appearance.ReduceMotionOverride);
+            _theme = new ThemeService(_log);
+            _theme.ApplyThemeMode(_settings.Current.Appearance.ThemeMode);
             _templates = new TemplatesService(_log);
             _templates.Load();
             _groups = new GroupManager(_shepherd, _persistence, _log);
@@ -208,6 +213,7 @@ _shepherd.HideProvenance = hideProvenance;
             _mainViewModel.NewGroupRequested += OnNewGroupRequested;
             _mainViewModel.CaptureRequested += OnCaptureRequested;
             _mainViewModel.ExitRequested += OnExitRequested;
+            _mainViewModel.OpenSettingsRequested += OnOpenSettingsRequested;
             _mainViewModel.OpenGroupRequested += OnLauncherOpenGroupRequested;
             _mainViewModel.RestoreGroupRequested += OnRestoreGroupRequested;
             _mainViewModel.RestoreTemplateRequested += OnRestoreTemplateRequested;
@@ -433,6 +439,7 @@ _shepherd.HideProvenance = hideProvenance;
             _events?.Dispose();
             _winEventMonitorDisposed = true;
             _hotkey?.Dispose();
+            _theme?.Dispose();
             _singleInstanceLease?.Dispose();
             DiagnosticRuntime.LogicalSnapshotProvider = null;
             _log?.Dispose();
@@ -801,6 +808,65 @@ _shepherd.HideProvenance = hideProvenance;
         _hotkey.ApplyBindings(updated.Shortcuts);
         _mainViewModel?.UpdateHotkeyBindings(_hotkey.BindingResults);
         _ruleEngine?.Configure(updated.Intelligence.EnableAutoGroupRules, _templates.GetRules());
+        MotionProfile.SetUserReduceMotionMode(updated.Appearance.ReduceMotionOverride);
+        _theme?.ApplyThemeMode(updated.Appearance.ThemeMode);
+        foreach (ContainerWindow container in _containers.Values.ToArray())
+            container.ApplyDensity(updated.Appearance.DensityMode);
+    }
+
+    private void OnOpenSettingsRequested(object? sender, EventArgs e)
+    {
+        ShowSettingsWindow(sender as Window);
+    }
+
+    private void ShowSettingsWindow(Window? owner)
+    {
+        if (_settingsWindow != null)
+        {
+            if (_settingsWindow.WindowState == WindowState.Minimized)
+                _settingsWindow.WindowState = WindowState.Normal;
+            _settingsWindow.Show();
+            _settingsWindow.Activate();
+            return;
+        }
+
+        var vm = new SettingsViewModel(
+            _settings,
+            _hotkey,
+            _startupRegistration,
+            exportDiagnosticsAsync: async () =>
+            {
+                LogicalSnapshotCapture capture = CaptureLogicalSnapshots();
+                string output = await DiagnosticReportService.ExportToDesktopAsync(capture).ConfigureAwait(false);
+                _log.Log($"DIAGNOSTICS[export] path={DiagnosticEnvironmentService.RedactPath(output)}");
+                return output;
+            },
+            openLogsAction: OpenLogsDirectory);
+
+        var window = new SettingsWindow(vm);
+        Window? liveOwner = owner is { IsLoaded: true, IsVisible: true }
+            ? owner
+            : (_mainWindow is { IsLoaded: true, IsVisible: true } ? _mainWindow : null);
+        if (liveOwner != null)
+            window.Owner = liveOwner;
+        else
+            window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        window.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow = window;
+        window.Show();
+        window.Activate();
+    }
+
+    private void OpenLogsDirectory()
+    {
+        string logDir = Path.Combine(ProductStorage.Current.EffectiveDirectory, "logs");
+        Directory.CreateDirectory(logDir);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = logDir,
+            UseShellExecute = true,
+        });
     }
 
     private void ShowDashboard()
@@ -1021,6 +1087,7 @@ _shepherd.HideProvenance = hideProvenance;
                 registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
                 registered.NewGroupRequested -= OnContainerNewGroupRequested;
                 registered.DashboardRequested -= OnContainerDashboardRequested;
+                registered.SettingsRequested -= OnOpenSettingsRequested;
                 registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
                 registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
                 registered.TabTransferRequested -= OnContainerTabTransferRequested;
@@ -1604,6 +1671,7 @@ _shepherd.HideProvenance = hideProvenance;
             window.GroupSelectedRequested += OnContainerGroupSelectedRequested;
             window.NewGroupRequested += OnContainerNewGroupRequested;
             window.DashboardRequested += OnContainerDashboardRequested;
+            window.SettingsRequested += OnOpenSettingsRequested;
             window.SaveAsTemplateRequested += OnContainerSaveAsTemplateRequested;
             window.RestoreWorkspaceRequested += OnContainerRestoreWorkspaceRequested;
             window.TabTransferRequested += OnContainerTabTransferRequested;
@@ -1637,6 +1705,7 @@ _shepherd.HideProvenance = hideProvenance;
                 registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
                 registered.NewGroupRequested -= OnContainerNewGroupRequested;
                 registered.DashboardRequested -= OnContainerDashboardRequested;
+                registered.SettingsRequested -= OnOpenSettingsRequested;
                 registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
                 registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
                 registered.TabTransferRequested -= OnContainerTabTransferRequested;
