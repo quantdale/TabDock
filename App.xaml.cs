@@ -41,7 +41,10 @@ public partial class App : Application
     private System.Windows.Threading.DispatcherTimer? _winEventRetryTimer;
     private int _winEventRetryAttempts;
     private bool _sessionEndingTeardownStarted;
+    private bool _shutdownStatePersisted;
+    private int _dispatcherUnhandledGuard;
     private bool _winEventFailureHandled;
+    private bool _winEventRetryPausedCapture;
 
     // Re-entrancy guard for ShowCapturePicker. ShowDialog runs a nested
     // dispatcher loop, which keeps pumping WM_HOTKEY to the HotkeyService sink
@@ -381,8 +384,12 @@ _shepherd.HideProvenance = hideProvenance;
         _log?.Log("Application exiting; releasing all captured windows and saving state.");
         try
         {
-            _groups?.EmergencyReleaseAll();
-            _groups?.SaveState();
+            if (!_shutdownStatePersisted)
+            {
+                _groups?.EmergencyReleaseAll();
+                _groups?.SaveState();
+                _shutdownStatePersisted = true;
+            }
         }
         catch (Exception ex)
         {
@@ -403,6 +410,11 @@ _shepherd.HideProvenance = hideProvenance;
 
     private void Application_DispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
     {
+        if (System.Threading.Interlocked.Exchange(ref _dispatcherUnhandledGuard, 1) != 0)
+        {
+            e.Handled = true;
+            return;
+        }
         ContainerWindow.IsAppShuttingDown = true;
         _log?.LogException("DispatcherUnhandledException", e.Exception);
         SaveStateGuarded("dispatcher exception");
@@ -415,6 +427,7 @@ _shepherd.HideProvenance = hideProvenance;
         {
             _log?.LogException("EmergencyReleaseAll during dispatcher exception", ex);
         }
+        _shutdownStatePersisted = true;
         e.Handled = true;
         Shutdown(1);
     }
@@ -515,6 +528,7 @@ _shepherd.HideProvenance = hideProvenance;
 
             _groups?.ClearCapturedMembersAfterSessionEnding();
             SaveStateGuarded("session-ending post-release normalization");
+            _shutdownStatePersisted = true;
         }
         catch (Exception ex)
         {
@@ -594,11 +608,14 @@ _shepherd.HideProvenance = hideProvenance;
             if (_events.IsRunning)
             {
                 _winEventFailureHandled = false;
-                _groups.SetCaptureAllowed(true, "WinEvent monitor is healthy.");
+                _winEventRetryPausedCapture = false;
+                if (_shepherd.RecoveryJournalStorageAvailable)
+                    _groups.SetCaptureAllowed(true, "WinEvent monitor is healthy.");
                 StopWinEventMonitorRetry();
             }
             else
             {
+                _winEventRetryPausedCapture = true;
                 _groups.SetCaptureAllowed(false, "WinEvent monitor installation is pending retry.");
                 ScheduleWinEventMonitorRetry();
             }
@@ -606,6 +623,18 @@ _shepherd.HideProvenance = hideProvenance;
         }
 
         StopWinEventMonitorRetry();
+
+        // If a transient hook-installation failure had temporarily paused new
+        // captures while monitoring was needed, returning to idle (zero
+        // captured windows) restores capture eligibility only when durable
+        // recovery-journal storage is also available.
+        if (_winEventRetryPausedCapture
+            && !_winEventFailureHandled
+            && _shepherd.RecoveryJournalStorageAvailable)
+        {
+            _winEventRetryPausedCapture = false;
+            _groups.SetCaptureAllowed(true, "Returned to idle; WinEvent hooks will install on next capture.");
+        }
 
         // Removing hooks is deferred by one dispatcher turn. The zero-captured
         // transition is usually reached from inside a WinEvent handler (a guest
@@ -657,7 +686,9 @@ _shepherd.HideProvenance = hideProvenance;
             {
                 _log.Log("WinEventMonitor retry succeeded while captured windows remained active.");
                 _winEventFailureHandled = false;
-                _groups.SetCaptureAllowed(true, "WinEvent monitor retry succeeded.");
+                _winEventRetryPausedCapture = false;
+                if (_shepherd.RecoveryJournalStorageAvailable)
+                    _groups.SetCaptureAllowed(true, "WinEvent monitor retry succeeded.");
                 StopWinEventMonitorRetry();
                 return;
             }
@@ -712,7 +743,7 @@ _shepherd.HideProvenance = hideProvenance;
 
         try
         {
-            MessageBox.Show(
+            ShowOwnedMessageBox(
                 _mainWindow,
                 "TabDock could not maintain its native guest-lifecycle monitor. Captured windows were released safely and capture is disabled for this session. Restart TabDock to try again.",
                 "TabDock monitoring unavailable",
@@ -769,7 +800,7 @@ _shepherd.HideProvenance = hideProvenance;
                 _containers.Remove(group.Id);
             }
             _log.LogException("OpenContainer for new group", ex);
-            MessageBox.Show(owner ?? _mainWindow, "Could not open the container for the new group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowOwnedMessageBox(owner ?? _mainWindow, "Could not open the container for the new group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -819,6 +850,8 @@ _shepherd.HideProvenance = hideProvenance;
     /// </summary>
     private void OnTabNavigationHotkeyPressed(object? sender, HotkeyNavigationEventArgs e)
     {
+        if (_pickerOpen)
+            return;
         IntPtr foreground = NativeMethods.GetForegroundWindow();
         if (!GlobalTabNavigationPolicy.TryResolve(
                 foreground,
@@ -848,13 +881,33 @@ _shepherd.HideProvenance = hideProvenance;
         if (!_groups.TryGetCapturedMember(member.Hwnd, out Group? group, out CapturedWindow? current)
             || group == null
             || current == null
-            || !ReferenceEquals(member, current)
-            || !_groups.IsCurrentCapturedWindow(current))
+            || !ReferenceEquals(member, current))
         {
             return null;
         }
 
         return group.Id;
+    }
+
+    private MessageBoxResult ShowOwnedMessageBox(
+        Window? preferredOwner,
+        string text,
+        string caption,
+        MessageBoxButton buttons,
+        MessageBoxImage icon)
+    {
+        Window? liveOwner = preferredOwner is { IsLoaded: true, IsVisible: true }
+            ? preferredOwner
+            : (Window?)_containers.Values.FirstOrDefault(c => c.IsLoaded && c.IsVisible && c.IsActive)
+              ?? (Window?)_containers.Values.FirstOrDefault(c => c.IsLoaded && c.IsVisible)
+              ?? (_mainWindow is { IsLoaded: true, IsVisible: true } ? _mainWindow : null);
+
+        if (liveOwner is ContainerWindow container)
+            return container.ShowElevatedContainerMessageBox(text, caption, buttons, icon);
+
+        return liveOwner != null
+            ? MessageBox.Show(liveOwner, text, caption, buttons, icon)
+            : MessageBox.Show(text, caption, buttons, icon);
     }
 
     private Guid? ResolveContainerGroup(IntPtr foreground)
@@ -957,7 +1010,7 @@ _shepherd.HideProvenance = hideProvenance;
             {
                 _groups.RemoveGroup(group);
                 _log.LogException("OpenContainer for new group from capture picker", ex);
-                MessageBox.Show(picker, "Could not open the container for the new group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
+                ShowOwnedMessageBox(requestingWindow, "Could not open the container for the new group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
         }
@@ -977,7 +1030,7 @@ _shepherd.HideProvenance = hideProvenance;
                 {
                     _groups.RemoveGroup(group);
                     _log.LogException("OpenContainer for replacement group from capture picker", ex);
-                    MessageBox.Show(picker, "Could not open the container for the new group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ShowOwnedMessageBox(requestingWindow, "Could not open the container for the new group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
             }
@@ -996,7 +1049,7 @@ _shepherd.HideProvenance = hideProvenance;
             catch (Exception ex)
             {
                 _log.LogException($"OpenContainer for existing group {group.Id} from capture picker", ex);
-                MessageBox.Show(picker, "Could not open the container for this group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
+                ShowOwnedMessageBox(requestingWindow, "Could not open the container for this group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
         }
@@ -1022,11 +1075,7 @@ _shepherd.HideProvenance = hideProvenance;
 
             if (failures.Count > 0)
             {
-                // Explicit owner: an owner-less MessageBox falls back to WPF's
-                // own default modal-parent resolution, which can disable more
-                // than just this container if it resolves unexpectedly.
-                MessageBox.Show(
-                    container,
+                container.ShowElevatedContainerMessageBox(
                     CaptureFailureReport.Build(failures),
                     "Capture results",
                     MessageBoxButton.OK,

@@ -80,12 +80,19 @@ public sealed class NativeSnapshotService
 
     public List<NativeWindowSnapshot> CaptureTabDockWindows(IReadOnlyList<LogicalPresentationSnapshot>? logical = null)
     {
-        var logicalByHwnd = logical?.Where(s => s.ContainerHwnd != 0)
-            .ToDictionary(s => s.ContainerHwnd) ?? new Dictionary<long, LogicalPresentationSnapshot>();
-        var tabDockPids = GetTabDockProcessIds();
         var rows = new List<NativeWindowSnapshot>();
         try
         {
+            var logicalByHwnd = new Dictionary<long, LogicalPresentationSnapshot>();
+            if (logical != null)
+            {
+                foreach (LogicalPresentationSnapshot item in logical)
+                {
+                    if (item.ContainerHwnd != 0)
+                        logicalByHwnd[item.ContainerHwnd] = item;
+                }
+            }
+            var tabDockPids = GetTabDockProcessIds();
             NativeMethods.EnumWindows((hwnd, _) =>
             {
                 try

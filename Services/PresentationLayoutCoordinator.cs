@@ -59,17 +59,32 @@ public sealed class PresentationLayoutCoordinator
             return;
         }
         _relayoutPending = true;
-        scheduleRender(() =>
+        try
         {
-            // Clear BEFORE execute so a re-entrant RequestRelayout inside
-            // execute (Q1/Q2) correctly re-queues for the next frame.
-            _relayoutPending = false;
-            execute();
-            if (_relayoutAfterPending)
+            scheduleRender(() =>
             {
-                _relayoutAfterPending = false;
-                RequestRelayout(scheduleRender, execute);
-            }
-        });
+                // Clear BEFORE execute so a re-entrant RequestRelayout inside
+                // execute (Q1/Q2) correctly re-queues for the next frame.
+                _relayoutPending = false;
+                bool followUpNeeded = false;
+                try
+                {
+                    execute();
+                    followUpNeeded = _relayoutAfterPending;
+                }
+                finally
+                {
+                    _relayoutAfterPending = false;
+                }
+                if (followUpNeeded)
+                    RequestRelayout(scheduleRender, execute);
+            });
+        }
+        catch
+        {
+            _relayoutPending = false;
+            _relayoutAfterPending = false;
+            throw;
+        }
     }
 }

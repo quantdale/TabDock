@@ -75,6 +75,15 @@ public static class DiagnosticCommandLine
                 return true;
             }
         }
+        if (output != null
+            && kind is DiagnosticCommandKind.Version
+                or DiagnosticCommandKind.SelfTestNativeAbi
+                or DiagnosticCommandKind.RecoverPending
+                or DiagnosticCommandKind.ValidationStorageProbe)
+        {
+            error = $"--output is not supported for {values[0]}";
+            return true;
+        }
         request = new DiagnosticCommandRequest { Kind = kind, OutputPath = output };
         return true;
     }

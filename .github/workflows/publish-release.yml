@@ -518,7 +518,6 @@ jobs:
           $lines.Add('')
           $lines.Add('See the repository README "Known limitations" section. The most important ones:')
           $lines.Add('')
-          $lines.Add('- Maximizing a docked guest window itself fills the whole monitor (cosmetic UX gap).')
           $lines.Add('- Elevated (admin) applications cannot be captured by a standard-user TabDock (UIPI).')
           $lines.Add('- HWNDs are not stable across reboots; persisted state is layout intent, not live windows.')
           $lines.Add('- Force-killing TabDock is safe (guests are never reparented); the journaled recovery restores identity-valid guests on next launch.')

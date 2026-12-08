@@ -5,9 +5,7 @@
 Makes unresolved legacy recovery evidence visible in the normal launcher while
 keeping inspection read-only and preserving the supervised, explicitly
 confirmed recovery workflow.
-
 ## Requirements
-
 ### Requirement: Launcher SHALL surface unresolved pending-recovery evidence
 
 When unresolved pending-recovery evidence is present, the launcher SHALL show
@@ -59,3 +57,11 @@ guidance without relying on color or screen position.
 #### Scenario: Automation identifies recovery attention
 - **WHEN** the banner is visible
 - **THEN** it has a stable AutomationId and an accessible name describing pending recovery attention
+
+### Requirement: Abandoning a rebound recovery transaction SHALL persist the rebind and preserve UpdatedUtc
+`PendingRecoveryService.AbandonInterruptedTransaction` SHALL persist any pending `TransactionNeedsRebind` before calling `MarkResolved` so the sidecar ledger matches and retires the original transaction instead of leaving an unretirable duplicate. `MarkResolved` SHALL propagate `UpdatedUtc` on updated retired transactions, and ledger serialization SHALL reuse cached/source-generated `JsonSerializerOptions`.
+
+#### Scenario: Abandoning a rebound transaction retires the pending file cleanly
+- **WHEN** a legacy pending recovery entry has `TransactionNeedsRebind == true`, its target HWND is dead, and the operator abandons it
+- **THEN** the rebind is persisted, the transaction is marked `Retired` with updated `UpdatedUtc`, and both the pending file and `.recovered` sidecar retire cleanly
+

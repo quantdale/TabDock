@@ -140,6 +140,7 @@ public static class SplitPresentationPolicy
     public static SplitPresentationState FocusMember(SplitPresentationState current, string member)
     {
         if (!current.RelationshipDefined
+            || !current.PairPresented
             || !current.IsMember(member)
             || string.Equals(current.ActiveGuest, member, StringComparison.Ordinal))
             return current;
@@ -171,8 +172,9 @@ public static class SplitPresentationPolicy
     public static SplitPresentationState Reconfigure(
         SplitPresentationState current,
         string left,
-        string right)
-        => DefinePair(left, right, left, current.Generation);
+        string right,
+        string? focusedMember = null)
+        => DefinePair(left, right, focusedMember ?? left, current.Generation);
 
     /// <summary>Recovery uncertainty leaves the old authoritative presentation intact.</summary>
     public static SplitPresentationState ResolveNativeTransition(

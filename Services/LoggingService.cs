@@ -385,11 +385,16 @@ public sealed class LoggingService : IDisposable
         else
         {
             // Best-effort drain: the writer is stalled past the shutdown
-            // budget, so salvage whatever is still queued into the bounded
-            // memory tail instead of abandoning it silently. The queue itself
-            // is left for the writer thread (see the comment above).
-            while (_queue.TryTake(out string? remaining))
+            // budget, so salvage up to 512 queued lines into the bounded
+            // memory tail without stalling process exit on a huge backlog.
+            const int MaxDisposeDrainLines = 512;
+            int drained = 0;
+            while (drained < MaxDisposeDrainLines && _queue.TryTake(out string? remaining))
+            {
                 _memoryLines.Enqueue(remaining);
+                while (_memoryLines.Count > 512 && _memoryLines.TryDequeue(out _)) { }
+                drained++;
+            }
         }
     }
 }

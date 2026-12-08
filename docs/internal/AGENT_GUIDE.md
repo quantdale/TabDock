@@ -109,7 +109,7 @@ dotnet build TabDock.csproj
 Run the app:
 
 ```powershell
-.\bin\Debug\net8.0-windows\win-x64\TabDock.exe
+.\bin\Debug\net10.0-windows\win-x64\TabDock.exe
 ```
 
 ### Build the full solution
@@ -129,7 +129,7 @@ dotnet publish TabDock.csproj -c Release -r win-x64 --self-contained true -p:Pub
 Output:
 
 ```
-.\bin\Release\net8.0-windows\win-x64\publish\TabDock.exe
+.\bin\Release\net10.0-windows\win-x64\publish\TabDock.exe
 ```
 
 This produces one distributable file with no external runtime dependency. Native AOT is intentionally **not** used because WPF relies on COM activation, reflection emit, and other runtime features incompatible with trimming/AOT.

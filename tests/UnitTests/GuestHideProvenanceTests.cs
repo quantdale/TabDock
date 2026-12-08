@@ -41,18 +41,37 @@ public class GuestHideProvenanceTests
     }
 
     [Fact]
-    public void RapidSequence_NewestRegistrationSupersedesOlderOnes()
+    public void RapidSequence_FifoQueuePreservesEveryExpectedHideInOrder()
     {
-        // A -> B -> C -> A: each switch registers a fresh hide for the window
-        // being hidden; only the newest registration per HWND survives.
         var provenance = new GuestHideProvenance();
         CapturedWindow a = Window(1, token: 1001);
         provenance.RegisterExpectedHide(a, "switch-1", eventTime: 1_000);
         provenance.RegisterExpectedHide(a, "switch-2", eventTime: 2_000);
+        provenance.RegisterExpectedHide(a, "switch-3", eventTime: 3_000);
 
-        Assert.True(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: 2_100, out string operation));
-        Assert.Equal("switch-2", operation);
-        Assert.False(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: 2_200, out _));
+        Assert.True(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: 1_050, out string op1));
+        Assert.Equal("switch-1", op1);
+        Assert.True(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: 2_050, out string op2));
+        Assert.Equal("switch-2", op2);
+        Assert.True(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: 3_050, out string op3));
+        Assert.Equal("switch-3", op3);
+        Assert.False(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: 3_100, out _));
+    }
+
+    [Fact]
+    public void RapidSequence_QueueIsBoundedAtSixteenEntries_EvictingOldest()
+    {
+        var provenance = new GuestHideProvenance();
+        CapturedWindow a = Window(1, token: 1001);
+        for (int i = 1; i <= 20; i++)
+            provenance.RegisterExpectedHide(a, $"op-{i}", eventTime: (uint)(1_000 + i * 10));
+
+        for (int i = 5; i <= 20; i++)
+        {
+            Assert.True(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: (uint)(1_005 + i * 10), out string op));
+            Assert.Equal($"op-{i}", op);
+        }
+        Assert.False(provenance.TryConsumeExpectedHide(a.Hwnd, a, eventTime: 1_300, out _));
     }
 
     [Fact]

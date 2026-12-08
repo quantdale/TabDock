@@ -99,7 +99,7 @@ function Assert-SupportBundlePrivacy {
         $requiredEntries = @(
             'version.txt', 'doctor.txt', 'environment.json', 'environment.txt',
             'state-summary.json', 'hwnd-snapshot.json', 'logical-snapshot.json',
-            'trace.jsonl', 'recent-log.txt'
+            'logical-status.json', 'trace.jsonl', 'recent-log.txt'
         )
         $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
         foreach ($entryName in $requiredEntries) {
@@ -138,6 +138,12 @@ function Assert-SupportBundlePrivacy {
             if ($hasUsername) {
                 throw "Support bundle entry '$($entry.FullName)' contains the current username."
             }
+            $hasMachineName = -not [string]::IsNullOrWhiteSpace($env:COMPUTERNAME) -and
+                $env:COMPUTERNAME.Length -ge 3 -and
+                $content -match ("(?i)(?<![A-Za-z0-9_])" + [regex]::Escape($env:COMPUTERNAME) + "(?![A-Za-z0-9_])")
+            if ($hasMachineName) {
+                throw "Support bundle entry '$($entry.FullName)' contains the current machine name."
+            }
             if ($content -match '(?im)\bbearer\s+(?!<redacted>)[A-Za-z0-9._~+/=-]{12,}') {
                 throw "Support bundle entry '$($entry.FullName)' contains a bearer-like secret."
             }
@@ -157,7 +163,7 @@ $script:ValidationCandidate = $null
 New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
 Push-Location $RepoRoot
 try {
-    $restoreProjects = @($Solution, $DriverProject, $PigProject, $PerfProject, $UnitTestProject)
+    $restoreProjects = @($Solution, $DriverProject, $PigProject, $PerfProject)
     if ($Ci) {
         foreach ($project in $restoreProjects) {
             Invoke-Step "Restore with NuGet audit: $(Split-Path -Leaf $project)" {

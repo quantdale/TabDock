@@ -391,12 +391,14 @@ public partial class ContainerWindow : Window
         if (_closePromptOpen)
             return;
 
-        // Guard the modal the same way the close-confirm prompt does: while it
-        // pumps its nested dispatcher loop, WinEvents keep firing and App's
-        // picker-deferral guard (IsClosePromptOpen) must see this prompt so a
-        // hotkey-triggered capture picker cannot stack on top of it.
+        // Guard and elevate the modal the same way ContainerWindow_Closing does:
+        // independent top-level Shepherd guests sit above the container, so
+        // without elevation the MessageBox can spawn behind the active guest.
         MessageBoxResult result = MessageBoxResult.Cancel;
         _closePromptOpen = true;
+        if (_containerHwnd != IntPtr.Zero)
+            _shepherd.RaiseContainerForChrome(_containerHwnd, useTopmostBand: true);
+        ArmClosePromptRaise();
         try
         {
             result = MessageBox.Show(
@@ -409,9 +411,15 @@ public partial class ContainerWindow : Window
         finally
         {
             _closePromptOpen = false;
+            _closePromptRaiseTimer.Cancel();
+            if (_containerHwnd != IntPtr.Zero)
+                _shepherd.RestoreContainerFromChrome(_containerHwnd);
         }
         if (result != MessageBoxResult.OK)
+        {
+            ReconcileAfterTransientChromeClosed();
             return;
+        }
 
         // Use the same transaction-first release contract as the ordinary
         // close path. Removing the group/index before release would detach an
@@ -422,8 +430,7 @@ public partial class ContainerWindow : Window
         if (!_viewModel.CloseGroup())
         {
             _log.Log($"Delete group {Group.Id} retained because one or more guest releases are pending recovery.");
-            MessageBox.Show(
-                this,
+            ShowElevatedContainerMessageBox(
                 "One or more windows could not be safely released yet. The group remains open and recovery evidence was preserved; retry after the windows become verifiable.",
                 "Release pending",
                 MessageBoxButton.OK,
@@ -435,6 +442,30 @@ public partial class ContainerWindow : Window
         // clears the view model. This explicit Close also covers an empty-group
         // delete, where no tab-removal event can close the container.
         Close();
+    }
+
+    internal MessageBoxResult ShowElevatedContainerMessageBox(
+        string messageBoxText,
+        string caption,
+        MessageBoxButton button,
+        MessageBoxImage icon)
+    {
+        _closePromptOpen = true;
+        if (_containerHwnd != IntPtr.Zero)
+            _shepherd.RaiseContainerForChrome(_containerHwnd, useTopmostBand: true);
+        ArmClosePromptRaise();
+        try
+        {
+            return MessageBox.Show(this, messageBoxText, caption, button, icon);
+        }
+        finally
+        {
+            _closePromptOpen = false;
+            _closePromptRaiseTimer.Cancel();
+            if (_containerHwnd != IntPtr.Zero)
+                _shepherd.RestoreContainerFromChrome(_containerHwnd);
+            ReconcileAfterTransientChromeClosed();
+        }
     }
 
     private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -718,8 +749,8 @@ public partial class ContainerWindow : Window
         // Split-aware: in split mode this re-glues BOTH panes, never the active
         // guest to full width (LayoutShepherdActiveWindow alone would overwrite
         // a split member's half-pane position).
-        LocationChanged += (_, _) => RequestRelayout();
-        SizeChanged += (_, _) => RequestRelayout();
+        LocationChanged += ContainerWindow_LocationChanged;
+        SizeChanged += ContainerWindow_SizeChanged;
         // The content marker's native HWND is resized inside NativeHwndHost's
         // ArrangeOverride during WPF's layout pass, which runs asynchronously
         // AFTER this window's SizeChanged/StateChanged (the native resize
@@ -1088,10 +1119,15 @@ public partial class ContainerWindow : Window
             src?.RemoveHook(WndProc);
         }
         catch { }
-        // TabsListBox handler was added in code (+= PreviewMouseLeftButtonDown)
-        // and is not covered by ViewModel detach — remove so teardown clicks
-        // cannot re-enter drag/split logic with nulled state.
+        // Remove code-behind event handlers added in Loaded so teardown cannot
+        // re-enter drag/split/layout logic or retain subscriptions.
         try { TabsListBox.PreviewMouseLeftButtonDown -= TabsListBox_PreviewMouseLeftButtonDown; } catch { }
+        try { TabsListBox.PreviewMouseDown -= TabsListBox_PreviewMouseDown; } catch { }
+        try { TabsListBox.MouseMove -= TabsListBox_MouseMove; } catch { }
+        try { TabsListBox.PreviewMouseLeftButtonUp -= TabsListBox_PreviewMouseLeftButtonUp; } catch { }
+        try { PreviewKeyDown -= ContainerWindow_PreviewKeyDown; } catch { }
+        try { LocationChanged -= ContainerWindow_LocationChanged; } catch { }
+        try { SizeChanged -= ContainerWindow_SizeChanged; } catch { }
         try { LayoutUpdated -= ContainerWindow_LayoutUpdated; } catch { }
         _openTabContextMenu = null;
         if (_splitAffordanceContextMenu != null)
@@ -1339,15 +1375,7 @@ public partial class ContainerWindow : Window
                 return;
             initiatingTab = member;
             placementTarget = half;
-            menu = new ContextMenu();
-            var popOut = new MenuItem { Header = "Pop out", Command = member.PopOutCommand };
-            System.Windows.Automation.AutomationProperties.SetAutomationId(popOut, "PopOut");
-            var closeWindow = new MenuItem { Header = "Close window", Command = member.CloseWindowCommand };
-            System.Windows.Automation.AutomationProperties.SetAutomationId(closeWindow, "CloseWindow");
-            menu.Items.Add(popOut);
-            menu.Items.Add(closeWindow);
-            _trackedTabContextMenus.Add(menu);
-            menu.Closed += TabContextMenu_Closed;
+            menu = CreateSplitCompositeContextMenu(member);
         }
         else
         {
@@ -1369,6 +1397,8 @@ public partial class ContainerWindow : Window
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input,
             new Action(() =>
             {
+                if (!IsLoaded || _containerHwnd == IntPtr.Zero || menu.IsOpen)
+                    return;
                 menu.PlacementTarget = placementTarget;
                 menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
                 // Track the open menu so the WM_ACTIVATE reassert guard can
@@ -1383,6 +1413,8 @@ public partial class ContainerWindow : Window
                 _log.Log("CHROME[tab-menu-open-request]");
                 BeginChromePopup();
                 menu.IsOpen = true;
+                if (!menu.IsOpen)
+                    EndChromePopup();
                 _log.Log($"CHROME[tab-menu-opened] isOpen={menu.IsOpen}");
             }));
     }
@@ -1800,10 +1832,14 @@ public partial class ContainerWindow : Window
 
     private void ColorChip_Click(object sender, RoutedEventArgs e)
     {
+        if (!IsLoaded || _containerHwnd == IntPtr.Zero || ColorContextMenu.IsOpen)
+            return;
         BeginChromePopup();
         ColorContextMenu.PlacementTarget = (UIElement)sender;
         ColorContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         ColorContextMenu.IsOpen = true;
+        if (!ColorContextMenu.IsOpen)
+            EndChromePopup();
     }
 
     private void ColorContextMenu_Closed(object? sender, RoutedEventArgs e) => EndChromePopup();
@@ -1841,7 +1877,9 @@ public partial class ContainerWindow : Window
         deleteGroup.Click += DeleteGroupMenuItem_Click;
         GroupContextMenu.Items.Add(deleteGroup);
 
-        BeginChromePopup();
+        if (!IsLoaded || _containerHwnd == IntPtr.Zero || GroupContextMenu.IsOpen)
+            return;
+
         GroupContextMenu.PlacementTarget = (UIElement)sender;
         GroupContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         // Open on a dispatcher callback (matching the tab context-menu pattern)
@@ -1851,7 +1889,12 @@ public partial class ContainerWindow : Window
         // reassert from stealing foreground from the guest while the menu is open.
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
+            if (!IsLoaded || _containerHwnd == IntPtr.Zero || GroupContextMenu.IsOpen)
+                return;
+            BeginChromePopup();
             GroupContextMenu.IsOpen = true;
+            if (!GroupContextMenu.IsOpen)
+                EndChromePopup();
         }));
     }
 
@@ -2209,30 +2252,82 @@ public partial class ContainerWindow : Window
         CloseCapturePanel();
         if (failures.Count > 0)
         {
-            MessageBox.Show(this, CaptureFailureReport.Build(failures), "Capture results", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowElevatedContainerMessageBox(
+                CaptureFailureReport.Build(failures),
+                "Capture results",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
+    }
+
+    private void ContainerWindow_LocationChanged(object? sender, EventArgs e) => RequestRelayout();
+
+    private void ContainerWindow_SizeChanged(object sender, SizeChangedEventArgs e) => RequestRelayout();
+
+    private ContextMenu CreateSplitCompositeContextMenu(TabViewModel member)
+    {
+        var menu = new ContextMenu();
+        var popOut = new MenuItem { Header = "Pop out", Command = member.PopOutCommand };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(popOut, "PopOut");
+        var closeWindow = new MenuItem { Header = "Close window", Command = member.CloseWindowCommand };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(closeWindow, "CloseWindow");
+        menu.Items.Add(popOut);
+        menu.Items.Add(closeWindow);
+        _trackedTabContextMenus.Add(menu);
+        menu.Closed += TabContextMenu_Closed;
+        return menu;
     }
 
     private void TabsListBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        bool isF10 = e.Key == Key.F10 || (e.Key == Key.System && e.SystemKey == Key.F10);
         bool contextMenuKey = e.Key == Key.Apps
-            || (e.Key == Key.F10 && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
-        if (!contextMenuKey || TabsListBox.SelectedItem is not TabViewModel tab)
+            || (isF10 && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
+        if (!contextMenuKey || !IsLoaded || _containerHwnd == IntPtr.Zero)
             return;
 
-        if (TabsListBox.ItemContainerGenerator.ContainerFromItem(tab) is not ListBoxItem item
-            || FindTabContextMenuOwner(item) is not FrameworkElement owner
-            || owner.ContextMenu is not ContextMenu menu)
+        object? selectedItem = TabsListBox.SelectedItem;
+        if (TabsListBox.ItemContainerGenerator.ContainerFromItem(selectedItem) is not ListBoxItem item)
             return;
+
+        TabViewModel? tab;
+        UIElement placementTarget;
+        ContextMenu menu;
+        if (selectedItem is SplitCompositeViewModel composite)
+        {
+            tab = ReferenceEquals(_splitController.Foreground, composite.Right.Model)
+                ? composite.Right
+                : composite.Left;
+            placementTarget = item;
+            menu = CreateSplitCompositeContextMenu(tab);
+        }
+        else if (selectedItem is TabViewModel ordinaryTab)
+        {
+            if (FindTabContextMenuOwner(item) is not FrameworkElement owner
+                || owner.ContextMenu is not ContextMenu existing
+                || existing.IsOpen)
+                return;
+            tab = ordinaryTab;
+            placementTarget = owner;
+            menu = existing;
+            if (_trackedTabContextMenus.Add(menu))
+                menu.Closed += TabContextMenu_Closed;
+        }
+        else
+        {
+            return;
+        }
 
         ConfigureSplitMenuItems(menu, tab);
         _openTabContextMenu = menu;
         menu.Opened -= ChromeContextMenu_Opened;
         menu.Opened += ChromeContextMenu_Opened;
         BeginChromePopup();
-        menu.PlacementTarget = owner;
+        menu.PlacementTarget = placementTarget;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         menu.IsOpen = true;
+        if (!menu.IsOpen)
+            EndChromePopup();
         e.Handled = true;
     }
 

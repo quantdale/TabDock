@@ -102,6 +102,8 @@ internal sealed class ReplaceableDispatcherTimer
             {
                 _slot.ConsumeIfCurrent(timer);
                 timer.Stop();
+                if (ReferenceEquals(_timer, timer))
+                    _timer = null;
             }
             onTick();
         };

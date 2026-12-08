@@ -68,10 +68,10 @@ public sealed class SplitPresentationController
 
     public SplitPresentationState ToState()
         => new(
-            _left?.Hwnd.ToString("X"),
-            _right?.Hwnd.ToString("X"),
+            _left == null ? null : Id(_left),
+            _right == null ? null : Id(_right),
             IsPresented,
-            _foreground?.Hwnd.ToString("X") ?? _left?.Hwnd.ToString("X"),
+            _foreground != null ? Id(_foreground) : (_left == null ? null : Id(_left)),
             _generation);
 
     /// <summary>
@@ -129,9 +129,12 @@ public sealed class SplitPresentationController
             return SplitTransitionResult.Rejected();
 
         // Pure authority first: compute the desired logical state.
+        string leftId = Id(left);
+        string rightId = Id(right);
+        string focusedId = Id(focusedMember ?? left);
         SplitPresentationState desired = IsRelationshipDefined
-            ? SplitPresentationPolicy.Reconfigure(ToState(), Id(left), Id(right))
-            : SplitPresentationPolicy.DefinePair(Id(left), Id(right), Id(focusedMember ?? left), _generation);
+            ? SplitPresentationPolicy.Reconfigure(ToState(), leftId, rightId, focusedId)
+            : SplitPresentationPolicy.DefinePair(leftId, rightId, focusedId, _generation);
 
         // Guarded native work: hide members departing from the current pair.
         if (IsRelationshipDefined)
@@ -278,7 +281,7 @@ public sealed class SplitPresentationController
     /// </summary>
     public void FocusMember(CapturedWindow member)
     {
-        if (!IsMember(member)) return;
+        if (!IsPresented || !IsMember(member)) return;
         CommitDesired(
             SplitPresentationPolicy.FocusMember(ToState(), Id(member)),
             _left,
@@ -331,5 +334,19 @@ public sealed class SplitPresentationController
         DisarmSettle();
     }
 
-    private static string Id(CapturedWindow window) => window.Hwnd.ToString("X");
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CapturedWindow, string> s_instanceIds = new();
+    private static long s_nextInstanceId;
+
+    internal static string IdOf(CapturedWindow window) => Id(window);
+
+    private static string Id(CapturedWindow window)
+    {
+        if (window.WindowIdentityToken != 0)
+            return $"tok:{window.WindowIdentityToken:X}";
+        return s_instanceIds.GetValue(window, static w =>
+        {
+            long id = System.Threading.Interlocked.Increment(ref s_nextInstanceId);
+            return $"inst:{id:X}:{w.Hwnd.ToString("X")}";
+        });
+    }
 }

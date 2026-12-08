@@ -47,7 +47,7 @@ public sealed class PersistenceService
 
     // A read/access failure or unsupported future file is not evidence that the
     // user's state is empty. Block later saves in that process.
-    private bool _stateLoadFailed;
+    private volatile bool _stateLoadFailed;
 
     // Single-writer gate. Every state.json disk mutation (backup copy, temp
     // write, atomic rename) happens only inside this lock, so the synchronous
@@ -259,7 +259,6 @@ public sealed class PersistenceService
         PathKind currentPath = ClassifyPath(_statePath, out string currentReason);
         if (currentPath == PathKind.Directory || currentPath == PathKind.Unreadable)
         {
-            _stateLoadFailed = true;
             _log.Log($"PersistenceService.Save skipped because the primary state path is not safely writable ({currentReason}).");
             return null;
         }
@@ -292,6 +291,8 @@ public sealed class PersistenceService
             if (string.Equals(json, _lastSavedJson, StringComparison.Ordinal) && File.Exists(_statePath))
                 return;
 
+            string backupCandidatePath = BackupPath + ".tmp";
+            string tempPath = _statePath + ".tmp";
             try
             {
                 // The state directory can disappear externally between the
@@ -313,12 +314,10 @@ public sealed class PersistenceService
                 if (File.Exists(_statePath))
                 {
                     byte[] primaryBytes = _readAllBytes(_statePath);
-                    string backupCandidatePath = BackupPath + ".tmp";
                     _writeDurableBytes(backupCandidatePath, primaryBytes);
                     _atomicMove(backupCandidatePath, BackupPath);
                 }
 
-                string tempPath = _statePath + ".tmp";
                 _writeDurableText(tempPath, json);
                 _atomicMove(tempPath, _statePath);
                 _lastSavedJson = json;
@@ -326,6 +325,8 @@ public sealed class PersistenceService
             }
             catch (Exception ex)
             {
+                TryDeleteTempFile(backupCandidatePath);
+                TryDeleteTempFile(tempPath);
                 _log.LogException("PersistenceService.Save", ex);
             }
         }
@@ -580,6 +581,7 @@ public sealed class PersistenceService
                     state = null;
                     return StateReadKind.Corrupt;
                 }
+                QuarantinePartialSalvageSource(path, json);
                 _log.Log($"PersistenceService.Load salvaged valid records; skipped {skippedGroups} group record(s) and {skippedTabs} nested tab record(s).");
             }
 
@@ -861,9 +863,11 @@ public sealed class PersistenceService
         }
     }
 
-    private string GetUniqueCorruptPath()
+    private string GetUniqueCorruptPath() => GetUniqueTaggedPath(_statePath, "corrupt");
+
+    private string GetUniqueTaggedPath(string sourcePath, string tag)
     {
-        string basePath = $"{_statePath}.corrupt.{DateTime.Now:yyyyMMddHHmmssfff}";
+        string basePath = $"{sourcePath}.{tag}.{DateTime.Now:yyyyMMddHHmmssfff}";
         if (!File.Exists(basePath))
             return basePath;
         for (int i = 1; i < 1000; i++)
@@ -873,5 +877,35 @@ public sealed class PersistenceService
                 return candidate;
         }
         return $"{basePath}.{Guid.NewGuid():N}";
+    }
+
+    private void QuarantinePartialSalvageSource(string sourcePath, string rawJson)
+    {
+        try
+        {
+            string salvagePath = GetUniqueTaggedPath(sourcePath, "salvaged");
+            if (File.Exists(sourcePath))
+                File.Copy(sourcePath, salvagePath, overwrite: false);
+            else
+                WriteDurableText(salvagePath, rawJson);
+            _log.Log($"Quarantined partial-salvage state source to {DiagnosticEnvironmentService.RedactPath(salvagePath)}");
+        }
+        catch (Exception ex)
+        {
+            _log.LogException("PersistenceService.Load partial-salvage quarantine", ex);
+        }
+    }
+
+    private static void TryDeleteTempFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // Best-effort cleanup of abandoned staging files.
+        }
     }
 }

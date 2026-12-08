@@ -315,13 +315,25 @@ public sealed class WinEventMonitor : IDisposable
             return;
         }
 
-        if (WinEventRoutingPolicy.Decide(new WinEventRoutingInput(
-                eventType, hwnd, idObject, idChild, _getDesktopWindow(), Captured: false))
-            == WinEventRoutingDecision.Ignore
-            && (idObject != 0 || idChild != 0))
+        if (eventType != NativeMethods.EVENT_OBJECT_REORDER && (idObject != 0 || idChild != 0))
         {
             Interlocked.Increment(ref _irrelevantRejected);
             return;
+        }
+
+        IntPtr desktopHwnd = eventType == NativeMethods.EVENT_OBJECT_REORDER
+            ? _getDesktopWindow()
+            : IntPtr.Zero;
+
+        if (idObject != 0 || idChild != 0)
+        {
+            if (WinEventRoutingPolicy.Decide(new WinEventRoutingInput(
+                    eventType, hwnd, idObject, idChild, desktopHwnd, Captured: false))
+                == WinEventRoutingDecision.Ignore)
+            {
+                Interlocked.Increment(ref _irrelevantRejected);
+                return;
+            }
         }
 
         // Every consumer of these events reacts only to captured member windows,
@@ -338,7 +350,7 @@ public sealed class WinEventMonitor : IDisposable
         // callback; a separate ContainsKey pre-filter probed the same index a
         // second time for every system-wide event).
         WinEventRoutingDecision directDecision = WinEventRoutingPolicy.Decide(new WinEventRoutingInput(
-            eventType, hwnd, idObject, idChild, _getDesktopWindow(), capturedMember != null));
+            eventType, hwnd, idObject, idChild, desktopHwnd, capturedMember != null));
         if (directDecision != WinEventRoutingDecision.DirectCaptured)
         {
             Interlocked.Increment(ref _irrelevantRejected);

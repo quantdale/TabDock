@@ -255,18 +255,27 @@ public partial class ContainerWindow
             return;
         }
 
-        if (_splitController.SettlePending)
+        // Tracked field prevents duplicate CompositionTarget.Rendering subscriptions
+        // and guarantees unsubscribe even if _splitController already cleared SettlePending.
+        if (_settleRenderingSubscribed)
             return;
 
         _splitController.ArmSettle();
         CompositionTarget.Rendering += SplitPresentationSettle_Rendering;
+        _settleRenderingSubscribed = true;
     }
+
+    private bool _settleRenderingSubscribed;
 
     private void SplitPresentationSettle_Rendering(object? sender, EventArgs e)
     {
         if (!_splitController.SettlePending)
         {
-            CompositionTarget.Rendering -= SplitPresentationSettle_Rendering;
+            if (_settleRenderingSubscribed)
+            {
+                CompositionTarget.Rendering -= SplitPresentationSettle_Rendering;
+                _settleRenderingSubscribed = false;
+            }
             return;
         }
         // Validate the stale-callback guards BEFORE any native work (Q5/Q6/Q7):
@@ -365,12 +374,15 @@ public partial class ContainerWindow
 
     private void DisarmSplitPresentationSettle()
     {
-        // Idempotent: callers may race (suspend, exit, mode change, Closed).
-        // Removing the handler when not pending is a no-op; each arm adds
-        // exactly one subscription, each disarm removes exactly one.
-        if (!_splitController.SettlePending)
-            return;
-        _splitController.DisarmSettle();
-        CompositionTarget.Rendering -= SplitPresentationSettle_Rendering;
+        // Always unsubscribe when the view registered CompositionTarget.Rendering,
+        // even if _splitController already cleared SettlePending internally (e.g.
+        // during SuspendForGuest, HandleMemberRemoved, CommitExplicitExit, Clear).
+        if (_splitController.SettlePending)
+            _splitController.DisarmSettle();
+        if (_settleRenderingSubscribed)
+        {
+            CompositionTarget.Rendering -= SplitPresentationSettle_Rendering;
+            _settleRenderingSubscribed = false;
+        }
     }
 }

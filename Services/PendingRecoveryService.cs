@@ -1211,6 +1211,12 @@ internal static class PendingRecoveryService
             output.WriteLine($"Entry {SanitizeConsoleDisplayValue(entry.SessionId)} still has a live target HWND; abandonment was refused. Use the normal supervised recovery flow.");
             return 2;
         }
+        if (entry.TransactionNeedsRebind
+            && !PersistTransaction(entry, entry.Transaction, out string rebindError))
+        {
+            output.WriteLine($"The interrupted transaction could not be rebound before abandonment: {SanitizeConsoleDisplayValue(rebindError)}. Evidence was retained.");
+            return 2;
+        }
         if (!MarkResolved(entry, out string markerError, resultOverride: "abandoned-target-gone"))
         {
             output.WriteLine($"The interrupted transaction could not be durably marked abandoned: {SanitizeConsoleDisplayValue(markerError)}. Evidence was retained.");
@@ -1921,7 +1927,10 @@ internal static class PendingRecoveryService
                 if (persisted == null)
                     ledger.Transactions.Add(entry.Transaction);
                 else
+                {
                     persisted.Phase = RecoveryPhase.Retired;
+                    persisted.UpdatedUtc = entry.Transaction.UpdatedUtc;
+                }
             }
             CompactUnreachableResolutions(ledger, entry.FileName, entry.SourceInstanceId, entry.SourceFileSha256);
             CompactRetiredTransactions(ledger);
@@ -2068,11 +2077,13 @@ internal static class PendingRecoveryService
         return false;
     }
 
+    private static readonly JsonSerializerOptions s_indentedJsonOptions = new() { WriteIndented = true };
+
     private static void WriteDurableJson(string path, object value)
     {
         string json = value is JsonObject node
-            ? node.ToJsonString(new JsonSerializerOptions { WriteIndented = true })
-            : JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });
+            ? node.ToJsonString(s_indentedJsonOptions)
+            : JsonSerializer.Serialize(value, s_indentedJsonOptions);
         string tempPath = path + ".tmp";
         using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
         {

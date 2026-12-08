@@ -46,6 +46,13 @@ public class MonitorDpiSeamTests
     }
 
     [Fact]
+    public void MonitorDpiService_Probe_ReturnsCachedSingletonInstance()
+    {
+        Assert.NotNull(MonitorDpiService.Probe);
+        Assert.Same(MonitorDpiService.Probe, MonitorDpiService.Probe);
+    }
+
+    [Fact]
     public void TryGetCenter_PreservesNegativeMultiMonitorCoordinates()
     {
         var negativeMonitor = new NativeMethods.RECT { left = -3840, top = -120, right = 0, bottom = 2040 };

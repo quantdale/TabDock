@@ -194,6 +194,16 @@ closed). A PASS smoke is recorded there as:
   "artifactSha256": "<exact FINAL artifact SHA-256>",
   "candidateWorkflowRunId": "<Stage A prepare-release-candidate run ID>",
   "candidateArtifactName": "tabdock-candidate-<sha>-<run-id>",
+  "qualificationBundle": {
+    "relativePath": "qualification/qualification-bundle.json",
+    "sha256": "<64-hex SHA-256 of qualification-bundle.json>",
+    "sourceCommitSha": "<exact 40-char candidate SHA>",
+    "candidateSha256": "<exact FINAL artifact SHA-256>",
+    "syntheticTopology": false,
+    "replayOnly": false,
+    "primaryRunManifestSha256": "<64-hex SHA-256 of primary run-manifest.json>",
+    "automatedOutcome": "PASS"
+  },
   "finalWindowsHumanSmoke": {
     "status": "PASS",
     "completedAt": "<ISO-8601 timestamp>",
@@ -204,6 +214,30 @@ closed). A PASS smoke is recorded there as:
     "status": "<PASS only after docs/release/mixed-dpi-qualification.md>",
     "completedAt": "...",
     "operator": "...",
+    "qualificationBundleSha256": "<matches qualificationBundle.sha256>",
+    "candidateSha256": "<exact FINAL artifact SHA-256>",
+    "runManifestSha256": "<matches qualificationBundle.primaryRunManifestSha256>",
+    "observedTopology": {
+      "syntheticTopology": false,
+      "replayOnly": false,
+      "physicalGateEligible": true,
+      "monitorCount": 2,
+      "mixedDpi": true,
+      "dpiValues": [96, 144]
+    },
+    "machineReport": {
+      "relativePath": "qualification/mixed-dpi/machine-report.json",
+      "reportSha256": "<64-hex SHA-256 of machine report>",
+      "sourceCommitSha": "<exact 40-char candidate SHA>",
+      "candidateSha256": "<exact FINAL artifact SHA-256>",
+      "osFamily": "Windows 11",
+      "architecture": "X64",
+      "nativeAbiResult": "PASS",
+      "verificationStatus": "PASS",
+      "qualificationBundleRelativePath": "qualification/mixed-dpi/qualification-bundle.json",
+      "qualificationBundleSha256": "<64-hex SHA-256 of mixed-dpi qualification-bundle.json>",
+      "runManifestSha256": "<64-hex SHA-256 of mixed-dpi run-manifest.json>"
+    },
     "evidence": "..."
   },
   "windowsCompatibility": {
@@ -213,6 +247,19 @@ closed). A PASS smoke is recorded there as:
       "build": "<Windows 10 x64 build, e.g. 10.0.19045.x>",
       "operator": "...",
       "completedAt": "...",
+      "machineReport": {
+        "relativePath": "qualification/win10/machine-report.json",
+        "reportSha256": "<64-hex SHA-256 of win10 machine report>",
+        "sourceCommitSha": "<exact 40-char candidate SHA>",
+        "candidateSha256": "<exact FINAL artifact SHA-256>",
+        "osFamily": "Windows 10",
+        "architecture": "X64",
+        "nativeAbiResult": "PASS",
+        "verificationStatus": "PASS",
+        "qualificationBundleRelativePath": "qualification/win10/qualification-bundle.json",
+        "qualificationBundleSha256": "<64-hex SHA-256 of win10 qualification-bundle.json>",
+        "runManifestSha256": "<64-hex SHA-256 of win10 run-manifest.json>"
+      },
       "nativeAbiEvidence": "<--selftest-native-abi PASS ... environment report>",
       "evidence": "..."
     },
@@ -221,6 +268,19 @@ closed). A PASS smoke is recorded there as:
       "build": "<Windows 11 build, e.g. 10.0.26200>",
       "operator": "...",
       "completedAt": "...",
+      "machineReport": {
+        "relativePath": "qualification/win11/machine-report.json",
+        "reportSha256": "<64-hex SHA-256 of win11 machine report>",
+        "sourceCommitSha": "<exact 40-char candidate SHA>",
+        "candidateSha256": "<exact FINAL artifact SHA-256>",
+        "osFamily": "Windows 11",
+        "architecture": "X64",
+        "nativeAbiResult": "PASS",
+        "verificationStatus": "PASS",
+        "qualificationBundleRelativePath": "qualification/win11/qualification-bundle.json",
+        "qualificationBundleSha256": "<64-hex SHA-256 of win11 qualification-bundle.json>",
+        "runManifestSha256": "<64-hex SHA-256 of win11 run-manifest.json>"
+      },
       "nativeAbiEvidence": "<--selftest-native-abi PASS ... environment report>",
       "evidence": "..."
     }

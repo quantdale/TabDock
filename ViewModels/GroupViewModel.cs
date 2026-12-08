@@ -24,7 +24,20 @@ public sealed class GroupViewModel : ViewModelBase
     private bool _detached;
     private readonly Dispatcher? _iconDispatcher = Dispatcher.FromThread(Thread.CurrentThread);
     private readonly Dictionary<TabViewModel, CancellationTokenSource> _iconRequests = new();
-    internal Task IconResolutionCompletion { get; private set; } = Task.CompletedTask;
+    private readonly List<Task> _pendingIconTasks = new();
+
+    internal Task IconResolutionCompletion
+    {
+        get
+        {
+            _pendingIconTasks.RemoveAll(static t => t.IsCompleted);
+            return _pendingIconTasks.Count == 0
+                ? Task.CompletedTask
+                : _pendingIconTasks.Count == 1
+                    ? _pendingIconTasks[0]
+                    : Task.WhenAll(_pendingIconTasks.ToArray());
+        }
+    }
 
     public Group Model => _group;
 
@@ -288,7 +301,8 @@ public sealed class GroupViewModel : ViewModelBase
             _icons.GetFileIconAsync(exePath, cancellation.Token),
             new WeakReference<GroupViewModel>(this), new WeakReference<TabViewModel>(tab),
             _iconDispatcher, cancellation.Token);
-        IconResolutionCompletion = Task.WhenAll(IconResolutionCompletion, delivery);
+        _pendingIconTasks.RemoveAll(static t => t.IsCompleted);
+        _pendingIconTasks.Add(delivery);
     }
 
     private static async Task DeliverIconAsync(Task<ImageSource?> pending,

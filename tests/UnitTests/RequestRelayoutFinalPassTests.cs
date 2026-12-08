@@ -68,6 +68,26 @@ public class RequestRelayoutFinalPassTests
         Assert.Equal(1, executes);
     }
 
+    [Fact]
+    public void CallbackThrows_ClearsPendingAndAllowsSubsequentRelayout()
+    {
+        var coordinator = CreateCoordinator();
+        int executes = 0;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            coordinator.RequestRelayout(
+                cb => cb(),
+                () =>
+                {
+                    executes++;
+                    throw new InvalidOperationException("boom");
+                }));
+
+        coordinator.RequestRelayout(cb => cb(), () => executes++);
+
+        Assert.Equal(2, executes);
+    }
+
     // The former UnchangedLayoutUpdated_ProducesNoRelayout fact here was a
     // tautology: byte-identical to Idle_EnsureFinalPass_True above and never
     // touching the dirty-check it claimed to cover. The real LayoutUpdated

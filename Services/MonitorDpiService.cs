@@ -209,6 +209,9 @@ internal static class MonitorDpiService
 {
     private static readonly CachedMonitorDpiProbe CachedProbe = new(NativeMonitorDpiProbe.Instance);
 
+    /// <summary>Shared cached DPI probe for production callers.</summary>
+    internal static IMonitorDpiProbe Probe => CachedProbe;
+
     public static uint GetEffectiveDpi(IntPtr monitor)
         => CachedProbe.GetEffectiveDpi(monitor);
 

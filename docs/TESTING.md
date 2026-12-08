@@ -896,7 +896,7 @@ registration. To add one:
    (`Scenarios.cs:59-75`).
 2. **Register the name** in the runner switch (`Scenarios.cs:226-290`) so
    `RunScenario` can dispatch it.
-3. **Add it to the right registration array(s)** (`Scenarios.cs:153-219`):
+3. **Add it to the right registration array(s)** (`ScenarioCatalog.cs` / `Scenarios.cs`):
    - `AllOrder` (153-165) — pig-only, hermetic scenarios that should join `all`
      (fresh TabDock per scenario, no `--guest` needed; none of `all` reads
      `opt.Guest`).
