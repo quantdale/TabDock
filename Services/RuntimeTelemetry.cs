@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace TabDock.Services;
 
@@ -99,10 +100,12 @@ public sealed class RuntimeTelemetry
     /// writes without affecting unit tests or CLI processes.
     /// </summary>
     internal bool AutoPersistEnabled { get; set; }
+    internal TimeSpan PersistThrottleInterval { get; set; } = s_persistThrottleInterval;
 
     private readonly object _persistGate = new();
     private long _lastPersistTimestamp;
     private int _persistQueued;
+    private int _trailingFlushScheduled;
 
     public enum TransitionStage
     {
@@ -508,10 +511,18 @@ public sealed class RuntimeTelemetry
             return;
         long now = Stopwatch.GetTimestamp();
         long last = Volatile.Read(ref _lastPersistTimestamp);
-        if (last != 0 && Stopwatch.GetElapsedTime(last, now) < s_persistThrottleInterval)
+        TimeSpan throttle = PersistThrottleInterval;
+        TimeSpan elapsed = last != 0 ? Stopwatch.GetElapsedTime(last, now) : throttle;
+        if (last != 0 && elapsed < throttle)
+        {
+            ScheduleTrailingPersist(throttle - elapsed);
             return;
+        }
         if (Interlocked.CompareExchange(ref _persistQueued, 1, 0) != 0)
+        {
+            ScheduleTrailingPersist(throttle);
             return;
+        }
         Volatile.Write(ref _lastPersistTimestamp, now);
         ThreadPool.QueueUserWorkItem(static state =>
         {
@@ -525,6 +536,25 @@ public sealed class RuntimeTelemetry
                 Volatile.Write(ref self._persistQueued, 0);
             }
         }, this);
+    }
+
+    private void ScheduleTrailingPersist(TimeSpan remaining)
+    {
+        if (!AutoPersistEnabled || !Enabled)
+            return;
+        if (Interlocked.CompareExchange(ref _trailingFlushScheduled, 1, 0) != 0)
+            return;
+
+        int delayMs = Math.Max(1, (int)Math.Ceiling(remaining.TotalMilliseconds));
+        _ = Task.Delay(delayMs).ContinueWith(static (_, state) =>
+        {
+            var self = (RuntimeTelemetry)state!;
+            Volatile.Write(ref self._trailingFlushScheduled, 0);
+            if (!self.AutoPersistEnabled || !RuntimeTelemetry.Enabled)
+                return;
+            Volatile.Write(ref self._lastPersistTimestamp, Stopwatch.GetTimestamp());
+            self.PersistSnapshot();
+        }, this, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     public static string FormatMetricLine(string name, LatencySummary summary)
@@ -571,6 +601,7 @@ public sealed class RuntimeTelemetry
         _journalCommit = _stateJsonCommit = _requestRelayout = _relayoutGuests = 0;
         Volatile.Write(ref _lastPersistTimestamp, 0);
         Volatile.Write(ref _persistQueued, 0);
+        Volatile.Write(ref _trailingFlushScheduled, 0);
     }
 }
 

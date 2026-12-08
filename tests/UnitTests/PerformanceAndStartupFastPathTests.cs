@@ -322,4 +322,63 @@ public sealed class PerformanceAndStartupFastPathTests
         Assert.Equal(recordedFirstPaint, telemetry.GetSnapshot().FirstPaintMs);
         Assert.Single(logs);
     }
+
+    [Fact]
+    public void RuntimeTelemetry_ThrottledBurst_SchedulesTrailingFlushExportingFinalSamples()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "TabDock-trailing-telemetry-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        ProductStorage redirectedStorage = ProductStorage.Resolve(null, null, string.Empty, tempRoot);
+        bool previousEnabled = RuntimeTelemetry.Enabled;
+        try
+        {
+            using IDisposable storageScope = ProductStorage.OverrideForTests(redirectedStorage);
+            RuntimeTelemetry.Enabled = true;
+            var telemetry = new RuntimeTelemetry
+            {
+                AutoPersistEnabled = true,
+                PersistThrottleInterval = TimeSpan.FromMilliseconds(40),
+            };
+
+            telemetry.RecordTabSwitch(1.5);
+            telemetry.RecordTabSwitch(2.5);
+            telemetry.RecordTabSwitch(3.5);
+
+            RuntimeTelemetrySnapshot? persisted = null;
+            var deadline = Stopwatch.StartNew();
+            while (deadline.ElapsedMilliseconds < 2000)
+            {
+                persisted = RuntimeTelemetry.TryReadPersistedSnapshot();
+                if (persisted?.TabSwitch.Count == 3)
+                    break;
+                Thread.Sleep(25);
+            }
+
+            Assert.NotNull(persisted);
+            Assert.Equal(3, persisted!.TabSwitch.Count);
+            Assert.Equal(2.5, persisted.TabSwitch.MedianMs, 2);
+        }
+        finally
+        {
+            RuntimeTelemetry.Enabled = previousEnabled;
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+            catch { }
+        }
+    }
+
+    [Fact]
+    public void AppExit_GuardsFinalTelemetryPersistWithSingleInstanceLeaseOwnership()
+    {
+        string dir = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(dir, "TabDock.sln")))
+            dir = Directory.GetParent(dir)!.FullName;
+
+        string appSource = File.ReadAllText(Path.Combine(dir, "App.xaml.cs"));
+        Assert.Contains("bool ownsLease = _singleInstanceLease != null;", appSource, StringComparison.Ordinal);
+        Assert.Contains("if (ownsLease)\n                RuntimeTelemetry.Instance.PersistSnapshot();", appSource.Replace("\r\n", "\n"), StringComparison.Ordinal);
+    }
 }

@@ -489,8 +489,10 @@ _shepherd.HideProvenance = hideProvenance;
             _hotkey?.Dispose();
             _theme?.Dispose();
             _startupFirstPaintTracker?.DetachAll();
+            bool ownsLease = _singleInstanceLease != null;
             RuntimeTelemetry.Instance.AutoPersistEnabled = false;
-            RuntimeTelemetry.Instance.PersistSnapshot();
+            if (ownsLease)
+                RuntimeTelemetry.Instance.PersistSnapshot();
             _singleInstanceLease?.Dispose();
             DiagnosticRuntime.LogicalSnapshotProvider = null;
             _log?.Dispose();
