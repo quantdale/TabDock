@@ -123,6 +123,7 @@ internal static class ResourceSoakRunner
                     WarmupSamples = 3,
                     MinimumSettledSamples = 5,
                     TailSampleCount = Math.Min(8, Math.Max(5, snapshots.Count / 3)),
+                    EnforceAbsoluteCeilings = !options.ResourceHeadless,
                 });
         }
         catch (OperationCanceledException)
@@ -262,22 +263,40 @@ internal static class ResourceSoakRunner
         if (main == IntPtr.Zero)
             throw new InvalidOperationException("resource target main window did not appear within 20 seconds");
 
-        int sampleCount = options.ResourceDurationSeconds > 0
-            ? Math.Max(8, options.ResourceDurationSeconds * 10)
-            : Math.Max(8, cycles);
+        // Wait for startup rendering, deferred initialization, and JIT work to
+        // settle before capturing the idle measurement window so startup CPU
+        // spikes are never misclassified as steady-state idle CPU violations.
+        const int startupSettleMs = 5_000;
+        const int settleStepMs = 250;
+        for (int waited = 0; waited < startupSettleMs; waited += settleStepMs)
+        {
+            Util.ThrowIfCancelled();
+            Thread.Sleep(settleStepMs);
+        }
+
+        const int sampleIntervalMs = 500;
+        const int warmupSampleCount = 3;
+        int settledDurationSeconds = options.ResourceDurationSeconds > 0
+            ? options.ResourceDurationSeconds
+            : 30;
+        int settledSampleCount = Math.Max(10, (settledDurationSeconds * 1_000) / sampleIntervalMs);
+        int sampleCount = warmupSampleCount + settledSampleCount;
         var snapshots = new List<ResourceSnapshot>(sampleCount);
+        ResourceSnapshot? previous = null;
         for (int i = 0; i < sampleCount; i++)
         {
             Util.ThrowIfCancelled();
             ResourceSnapshotProbe.TryCapture(
                 pid,
                 i + 1,
-                i < 3 ? "warmup" : "settled",
+                i < warmupSampleCount ? "warmup" : "settled",
                 out ResourceSnapshot snapshot,
-                out _);
+                out _,
+                previous);
             snapshots.Add(snapshot);
+            previous = snapshot;
             if (i + 1 < sampleCount)
-                Thread.Sleep(100);
+                Thread.Sleep(sampleIntervalMs);
         }
         return snapshots;
     }
@@ -317,7 +336,11 @@ internal static class ResourceSoakRunner
                 100L * 1024 * 1024 + warmup * 1024,
                 50L * 1024 * 1024 + warmup * 1024,
                 8,
-                1));
+                1,
+                PrivateWorkingSetBytes: 45L * 1024 * 1024 + warmup * 1024,
+                ProcessCpuTimeTicks: 100_000L + i * 5_000L,
+                CpuPercentMachine: 0.01,
+                CpuPercentSingleCore: 0.05));
         }
         return snapshots;
     }

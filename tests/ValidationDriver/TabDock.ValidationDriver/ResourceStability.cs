@@ -65,7 +65,11 @@ public sealed record ResourceSnapshot(
     long? WorkingSet,
     long? ThreadCount,
     long? TopLevelWindowCount,
-    string? MeasurementError = null)
+    string? MeasurementError = null,
+    long? PrivateWorkingSetBytes = null,
+    long? ProcessCpuTimeTicks = null,
+    double? CpuPercentMachine = null,
+    double? CpuPercentSingleCore = null)
 {
     public long? Value(ResourceMetric metric) => metric switch
     {
@@ -93,9 +97,16 @@ public readonly record struct ResourceMetricBudget(
 
 public sealed class ResourceStabilityOptions
 {
+    public const double DefaultMaxIdleCpuPercent = 1.0;
+    public const long DefaultMaxIdlePrivateWorkingSetBytes = 150L * 1024 * 1024;
+
     public int WarmupSamples { get; init; } = 3;
     public int MinimumSettledSamples { get; init; } = 5;
     public int TailSampleCount { get; init; } = 5;
+    public bool EnforceAbsoluteCeilings { get; init; }
+    public double MaxIdleCpuPercent { get; init; } = DefaultMaxIdleCpuPercent;
+    public long MaxIdlePrivateWorkingSetBytes { get; init; } = DefaultMaxIdlePrivateWorkingSetBytes;
+    public int LogicalProcessorCount { get; init; } = Environment.ProcessorCount;
 
     public IReadOnlyDictionary<ResourceMetric, ResourceMetricBudget> Budgets { get; init; }
         = CreateDefaultBudgets();
@@ -138,9 +149,46 @@ public sealed record ResourceSeriesAnalysis(
     int WarmupSamples,
     int SettledSamples,
     IReadOnlyList<ResourceMetricAnalysis> Metrics,
-    string? FailureReason)
+    string? FailureReason,
+    double? CpuPercentMachine = null,
+    double? CpuPercentSingleCore = null,
+    long? PrivateWorkingSetBytes = null,
+    long? PeakPrivateWorkingSetBytes = null)
 {
     public bool Passed => Outcome == ResourceStabilityOutcome.Pass;
+}
+
+/// <summary>
+/// Pure math for converting GetProcessTimes 100-ns FILETIME deltas into
+/// normalized machine-total and single-core CPU percentages.
+/// </summary>
+public static class ResourceCpuMath
+{
+    public const double TicksPerSecond = 10_000_000.0;
+
+    public static bool TryComputeCpuPercent(
+        long deltaCpuTicks,
+        double elapsedWallSeconds,
+        int logicalProcessorCount,
+        out double machineTotalPercent,
+        out double singleCorePercent)
+    {
+        machineTotalPercent = 0;
+        singleCorePercent = 0;
+        if (deltaCpuTicks < 0
+            || double.IsNaN(elapsedWallSeconds)
+            || double.IsInfinity(elapsedWallSeconds)
+            || elapsedWallSeconds <= 0
+            || logicalProcessorCount <= 0)
+        {
+            return false;
+        }
+
+        double cpuSeconds = deltaCpuTicks / TicksPerSecond;
+        singleCorePercent = (cpuSeconds / elapsedWallSeconds) * 100.0;
+        machineTotalPercent = singleCorePercent / logicalProcessorCount;
+        return !double.IsNaN(machineTotalPercent) && !double.IsInfinity(machineTotalPercent);
+    }
 }
 
 /// <summary>
@@ -183,6 +231,14 @@ public static class ResourceSeriesAnalyzer
         foreach ((ResourceMetric metric, ResourceMetricBudget budget) in options.Budgets)
             metrics.Add(AnalyzeMetric(metric, budget, settled, options.TailSampleCount));
 
+        ComputeSettledCpuAndPrivateWorkingSet(
+            settled,
+            options.LogicalProcessorCount,
+            out double? settledCpuMachine,
+            out double? settledCpuSingleCore,
+            out long? settledPrivateWs,
+            out long? peakPrivateWs);
+
         ResourceMetricAnalysis? firstBlocked = metrics.FirstOrDefault(metric => !metric.Available);
         ResourceMetricAnalysis? firstFailed = metrics.FirstOrDefault(metric => metric.Available && !metric.Passed);
         if (firstBlocked != null)
@@ -193,7 +249,11 @@ public static class ResourceSeriesAnalyzer
                 options.WarmupSamples,
                 settled.Count,
                 metrics,
-                $"{firstBlocked.Metric}: {firstBlocked.Reason ?? "measurement unavailable"}");
+                $"{firstBlocked.Metric}: {firstBlocked.Reason ?? "measurement unavailable"}",
+                settledCpuMachine,
+                settledCpuSingleCore,
+                settledPrivateWs,
+                peakPrivateWs);
         }
 
         if (firstFailed != null)
@@ -204,7 +264,77 @@ public static class ResourceSeriesAnalyzer
                 options.WarmupSamples,
                 settled.Count,
                 metrics,
-                $"{firstFailed.Metric}: {firstFailed.Reason ?? "resource growth exceeded budget"}");
+                $"{firstFailed.Metric}: {firstFailed.Reason ?? "resource growth exceeded budget"}",
+                settledCpuMachine,
+                settledCpuSingleCore,
+                settledPrivateWs,
+                peakPrivateWs);
+        }
+
+        if (options.EnforceAbsoluteCeilings)
+        {
+            if (!settledPrivateWs.HasValue || !peakPrivateWs.HasValue || settled.Any(s => !s.PrivateWorkingSetBytes.HasValue || s.PrivateWorkingSetBytes.Value < 0))
+            {
+                return new ResourceSeriesAnalysis(
+                    safeProfile,
+                    ResourceStabilityOutcome.Blocked,
+                    options.WarmupSamples,
+                    settled.Count,
+                    metrics,
+                    "PrivateWorkingSetBytes: measurement unavailable",
+                    settledCpuMachine,
+                    settledCpuSingleCore,
+                    settledPrivateWs,
+                    peakPrivateWs);
+            }
+
+            if (!settledCpuMachine.HasValue || !settledCpuSingleCore.HasValue)
+            {
+                return new ResourceSeriesAnalysis(
+                    safeProfile,
+                    ResourceStabilityOutcome.Blocked,
+                    options.WarmupSamples,
+                    settled.Count,
+                    metrics,
+                    "CpuPercent: GetProcessTimes measurement unavailable",
+                    settledCpuMachine,
+                    settledCpuSingleCore,
+                    settledPrivateWs,
+                    peakPrivateWs);
+            }
+
+            if (settledCpuMachine.Value > options.MaxIdleCpuPercent
+                || settledCpuSingleCore.Value > options.MaxIdleCpuPercent)
+            {
+                return new ResourceSeriesAnalysis(
+                    safeProfile,
+                    ResourceStabilityOutcome.Fail,
+                    options.WarmupSamples,
+                    settled.Count,
+                    metrics,
+                    $"IdleCpuPercent exceeded ceiling {options.MaxIdleCpuPercent:0.##}% (machine={settledCpuMachine.Value:0.###}%, singleCore={settledCpuSingleCore.Value:0.###}%)",
+                    settledCpuMachine,
+                    settledCpuSingleCore,
+                    settledPrivateWs,
+                    peakPrivateWs);
+            }
+
+            if (settledPrivateWs.Value > options.MaxIdlePrivateWorkingSetBytes)
+            {
+                double actualMb = settledPrivateWs.Value / (1024.0 * 1024.0);
+                double limitMb = options.MaxIdlePrivateWorkingSetBytes / (1024.0 * 1024.0);
+                return new ResourceSeriesAnalysis(
+                    safeProfile,
+                    ResourceStabilityOutcome.Fail,
+                    options.WarmupSamples,
+                    settled.Count,
+                    metrics,
+                    $"IdlePrivateWorkingSet exceeded ceiling {limitMb:0.#} MB (settled={actualMb:0.##} MB)",
+                    settledCpuMachine,
+                    settledCpuSingleCore,
+                    settledPrivateWs,
+                    peakPrivateWs);
+            }
         }
 
         return new ResourceSeriesAnalysis(
@@ -213,7 +343,71 @@ public static class ResourceSeriesAnalyzer
             options.WarmupSamples,
             settled.Count,
             metrics,
-            null);
+            null,
+            settledCpuMachine,
+            settledCpuSingleCore,
+            settledPrivateWs,
+            peakPrivateWs);
+    }
+
+    private static void ComputeSettledCpuAndPrivateWorkingSet(
+        IReadOnlyList<ResourceSnapshot> settled,
+        int logicalProcessorCount,
+        out double? cpuMachine,
+        out double? cpuSingleCore,
+        out long? finalPrivateWs,
+        out long? peakPrivateWs)
+    {
+        cpuMachine = null;
+        cpuSingleCore = null;
+        finalPrivateWs = null;
+        peakPrivateWs = null;
+
+        if (settled.Count == 0)
+            return;
+
+        long[] pwsValues = settled
+            .Where(s => s.PrivateWorkingSetBytes.HasValue && s.PrivateWorkingSetBytes.Value >= 0)
+            .Select(s => s.PrivateWorkingSetBytes!.Value)
+            .ToArray();
+        if (pwsValues.Length == settled.Count)
+        {
+            finalPrivateWs = pwsValues[^1];
+            peakPrivateWs = pwsValues.Max();
+        }
+
+        ResourceSnapshot first = settled[0];
+        ResourceSnapshot last = settled[^1];
+        if (first.ProcessCpuTimeTicks.HasValue && last.ProcessCpuTimeTicks.HasValue)
+        {
+            double elapsedSeconds = (last.TimestampUtc - first.TimestampUtc).TotalSeconds;
+            long deltaTicks = last.ProcessCpuTimeTicks.Value - first.ProcessCpuTimeTicks.Value;
+            if (ResourceCpuMath.TryComputeCpuPercent(
+                deltaTicks,
+                elapsedSeconds,
+                logicalProcessorCount,
+                out double machinePct,
+                out double singleCorePct))
+            {
+                cpuMachine = machinePct;
+                cpuSingleCore = singleCorePct;
+                return;
+            }
+        }
+
+        double[] directMachine = settled
+            .Where(s => s.CpuPercentMachine.HasValue && s.CpuPercentMachine.Value >= 0)
+            .Select(s => s.CpuPercentMachine!.Value)
+            .ToArray();
+        double[] directSingle = settled
+            .Where(s => s.CpuPercentSingleCore.HasValue && s.CpuPercentSingleCore.Value >= 0)
+            .Select(s => s.CpuPercentSingleCore!.Value)
+            .ToArray();
+        if (directMachine.Length > 0 && directSingle.Length > 0)
+        {
+            cpuMachine = directMachine.Average();
+            cpuSingleCore = directSingle.Average();
+        }
     }
 
     private static ResourceMetricAnalysis AnalyzeMetric(

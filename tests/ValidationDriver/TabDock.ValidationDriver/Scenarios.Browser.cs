@@ -10,42 +10,92 @@ namespace TabDock.ValidationDriver;
 
 internal static partial class Scenarios
 {
-    private static GuestInfo SpawnBrowserGuest(Ctx ctx, string kind, string probeRole)
+    internal readonly record struct IsolatedBrowserLaunchSpec(
+        string ExePath,
+        string ProfilePrefix,
+        string Arguments,
+        string WindowClass,
+        string TabMatchKey,
+        bool IsFirefox);
+
+    internal static IsolatedBrowserLaunchSpec BuildIsolatedBrowserLaunchSpec(
+        string kind,
+        string profileDir,
+        string pageUrl)
     {
-        string exe;
-        string profilePrefix;
-        string tabKey;
         switch (kind)
         {
             case "chrome-normal":
-                exe = ChromeExe;
-                profilePrefix = "TabDockChromeProfileNormal";
-                tabKey = "Google Chrome";
-                break;
+                return new IsolatedBrowserLaunchSpec(
+                    ChromeExe,
+                    "TabDockChromeProfileNormal",
+                    $"--user-data-dir=\"{profileDir}\" --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeFirstRunExperience \"{pageUrl}\"",
+                    "Chrome_WidgetWin_1",
+                    "Google Chrome",
+                    IsFirefox: false);
             case "edge-normal":
-                exe = EdgeExe;
-                profilePrefix = "TabDockEdgeProfileNormal";
-                tabKey = "Microsoft";
-                break;
+                return new IsolatedBrowserLaunchSpec(
+                    EdgeExe,
+                    "TabDockEdgeProfileNormal",
+                    $"--user-data-dir=\"{profileDir}\" --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeFirstRunExperience \"{pageUrl}\"",
+                    "Chrome_WidgetWin_1",
+                    "Microsoft",
+                    IsFirefox: false);
             case "brave-normal":
-                exe = BraveExe;
-                profilePrefix = "TabDockBraveProfileNormal";
-                tabKey = "Brave";
-                break;
+                return new IsolatedBrowserLaunchSpec(
+                    BraveExe,
+                    "TabDockBraveProfileNormal",
+                    $"--user-data-dir=\"{profileDir}\" --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeFirstRunExperience \"{pageUrl}\"",
+                    "Chrome_WidgetWin_1",
+                    "Brave",
+                    IsFirefox: false);
+            case "firefox-normal":
+                return new IsolatedBrowserLaunchSpec(
+                    FirefoxExe,
+                    "TabDockFirefoxProfileNormal",
+                    $"-no-remote -new-instance -profile \"{profileDir}\" \"{pageUrl}\"",
+                    "MozillaWindowClass",
+                    "Mozilla Firefox",
+                    IsFirefox: true);
             default:
                 throw new ArgumentException($"Unsupported isolated browser kind '{kind}'.", nameof(kind));
         }
+    }
 
+    private static GuestInfo SpawnBrowserGuest(Ctx ctx, string kind, string probeRole)
+    {
+        string profilePrefix = kind switch
+        {
+            "chrome-normal" => "TabDockChromeProfileNormal",
+            "edge-normal" => "TabDockEdgeProfileNormal",
+            "brave-normal" => "TabDockBraveProfileNormal",
+            "firefox-normal" => "TabDockFirefoxProfileNormal",
+            _ => throw new ArgumentException($"Unsupported isolated browser kind '{kind}'.", nameof(kind)),
+        };
+
+        string profileDir = FreshProfileDir(profilePrefix);
         string page = new Uri(CreateBrowserResizeTestPage(probeRole)).AbsoluteUri;
-        // The profile dir is fresh and test-owned, but a Chromium guest can still
-        // implicit-sign-in to the OS Microsoft account (msImplicitSignin) and surface
-        // a sync first-run prompt (email + "passwords, history, credentials" text) in
-        // captured TEST_OWNED imagery. Disable sync and the implicit sign-in/first-run
-        // features so the isolated profile stays free of personal account content.
-        GuestInfo guest = SpawnClassGuest(ctx, exe,
-            $"--user-data-dir=\"{FreshProfileDir(profilePrefix)}\" --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-sync --disable-features=msImplicitSignin,msEdgeFirstRunExperience \"{page}\"",
-            "Chrome_WidgetWin_1", useShellExecute: true);
-        return WithStableTabMatchKey(guest, tabKey);
+        IsolatedBrowserLaunchSpec spec = BuildIsolatedBrowserLaunchSpec(kind, profileDir, page);
+        if (spec.IsFirefox)
+        {
+            Directory.CreateDirectory(profileDir);
+            File.WriteAllText(
+                Path.Combine(profileDir, "user.js"),
+                """
+                user_pref("browser.shell.checkDefaultBrowser", false);
+                user_pref("browser.aboutwelcome.enabled", false);
+                user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+                user_pref("browser.sessionstore.resume_from_crash", false);
+                user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+                user_pref("datareporting.policy.firstRunURL", "");
+                """);
+        }
+
+        // The profile dir is fresh and test-owned; Chromium flags and Firefox user.js
+        // suppress first-run/default-browser/sign-in prompts so captured TEST_OWNED
+        // imagery stays free of personal account content.
+        GuestInfo guest = SpawnClassGuest(ctx, spec.ExePath, spec.Arguments, spec.WindowClass, useShellExecute: true);
+        return WithStableTabMatchKey(guest, spec.TabMatchKey);
     }
 
     // -------------------------------------------------------------------------
@@ -396,6 +446,7 @@ internal static partial class Scenarios
             (Kind: "chrome-normal", Token: "CHR"),
             (Kind: "edge-normal", Token: "EDG"),
             (Kind: "brave-normal", Token: "BRV"),
+            (Kind: "firefox-normal", Token: "FFX"),
         };
         string? requestedScope = Environment.GetEnvironmentVariable("TABDOCK_QA_BROWSER_SCOPE");
         string? scopedKind = string.IsNullOrWhiteSpace(requestedScope)
@@ -405,6 +456,7 @@ internal static partial class Scenarios
                 "edge" => "edge-normal",
                 "brave" => "brave-normal",
                 "chrome" => "chrome-normal",
+                "firefox" => "firefox-normal",
                 _ => throw new InvalidOperationException($"Unknown browser qualification scope '{requestedScope}'."),
             };
         var available = requested
@@ -414,6 +466,7 @@ internal static partial class Scenarios
                 "chrome-normal" => ChromeExe,
                 "edge-normal" => EdgeExe,
                 "brave-normal" => BraveExe,
+                "firefox-normal" => FirefoxExe,
                 _ => string.Empty,
             }))
             .ToArray();

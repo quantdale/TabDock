@@ -38,6 +38,8 @@ public partial class App : Application
     private GuestLifecycleService _guestLifecycle = null!;
     private HotkeyService _hotkey = null!;
     private ProductMutationLease? _singleInstanceLease;
+    private StartupFirstPaintTracker? _startupFirstPaintTracker;
+    private bool _isStartupRestoringContainers;
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
     private SettingsWindow? _settingsWindow;
@@ -63,6 +65,7 @@ public partial class App : Application
 
     public App()
     {
+        Program.WpfAppConstructed = true;
         // Create the logger and attach the AppDomain fatal handler before anything
         // else runs (including Application.InitializeComponent / XAML wiring) so an
         // exception during the very earliest startup is still recorded.
@@ -147,11 +150,12 @@ public partial class App : Application
                 Shutdown(0);
                 return;
             }
+            RuntimeTelemetry.Instance.AutoPersistEnabled = true;
 
-            // Remove orphaned atomic-write temp files left behind by a prior run that
-            // died before File.Move completed. This is purely disk-litter cleanup;
-            // the real state.json / hidden-windows.json are never torn.
-            CleanupStaleTempFiles();
+            // Remove orphaned atomic-write temp files on post-paint background
+            // priority below rather than blocking first paint; safety-critical
+            // single-instance lease, orphan rescue, and state restore remain
+            // synchronous before MainWindow.Show().
 
             _icons = new IconService(_log);
             _shepherd = new WindowShepherdService(_log);
@@ -199,17 +203,7 @@ _shepherd.HideProvenance = hideProvenance;
             WindowShepherdService.RescueOrphanedWindows(_log);
             _groups.RestoreState();
 
-            // Bounded environment fingerprint (goal §16): one startup block —
-            // OS/.NET/bitness + full monitor layout — so customer/friend-machine
-            // reports are diagnosable even when the machine is not reachable.
-            _log.Log($"ENV[startup] {EnvironmentFingerprint.Platform} | {EnvironmentFingerprint.DescribeMonitors()}");
-
             _mainViewModel = new MainViewModel(_groups, _templates);
-            // Launcher visibility is a read-only projection. It deliberately
-            // skips PendingRecoveryService's temporary-fragment sweep and
-            // never acquires the supervised recovery lease or performs native
-            // recovery work.
-            RefreshLauncherRecoveryAttention();
             _mainViewModel.NewGroupRequested += OnNewGroupRequested;
             _mainViewModel.CaptureRequested += OnCaptureRequested;
             _mainViewModel.ExitRequested += OnExitRequested;
@@ -231,11 +225,11 @@ _shepherd.HideProvenance = hideProvenance;
                 _mainWindow = null;
             };
             _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
-            _hotkey.Register();
-            // Do not advertise the shortcut when another process owns it: the
-            // launcher's Capture button drops the "(Ctrl+Alt+G)" hint while
-            // remaining the always-available fallback path.
-            _mainViewModel.UpdateHotkeyBindings(_hotkey.BindingResults);
+            _startupFirstPaintTracker = new StartupFirstPaintTracker(
+                RuntimeTelemetry.Instance,
+                message => _log.Log(message),
+                () => RuntimeTelemetry.Instance.PersistSnapshotInBackground());
+            _startupFirstPaintTracker.ObserveWindow(_mainWindow);
             _hotkey.HotkeyPressed += (_, _) => OnCaptureRequested(this, EventArgs.Empty);
             _hotkey.DiagnosticHotkeyPressed += (_, _) => ExportDiagnosticsFromHotkey();
             _hotkey.TabNavigationHotkeyPressed += OnTabNavigationHotkeyPressed;
@@ -244,41 +238,95 @@ _shepherd.HideProvenance = hideProvenance;
 
             ShowStorageCapabilityWarningIfNeeded();
 
-            // Startup DPI (goal §16): the startup fingerprint runs before the
-            // launcher exists, so the system DPI for the session is captured
-            // once the launcher is on screen. Bounded — one line at startup.
-            try
-            {
-                IntPtr launcherHwnd = new System.Windows.Interop.WindowInteropHelper(_mainWindow).Handle;
-                if (launcherHwnd != IntPtr.Zero)
-                    _log.Log($"ENV[launcher] {EnvironmentFingerprint.DescribeWindowMonitor(launcherHwnd)}");
-            }
-            catch (Exception ex)
-            {
-                _log.LogException("ENV[launcher]", ex);
-            }
-
             // Open containers for groups restored from persistence. Live HWNDs are not
             // restored across reboots, so these groups start empty; the container is kept
             // open so the user can re-populate it.
-            foreach (var group in _groups.Groups.ToList())
+            _isStartupRestoringContainers = true;
+            try
             {
-                try
+                foreach (var group in _groups.Groups.ToList())
                 {
-                    OpenContainer(group);
+                    try
+                    {
+                        OpenContainer(group);
+                    }
+                    catch (Exception ex)
+                    {
+                        // A container that fails to open must not abort startup: the group
+                        // is re-saved on exit, so an unguarded throw here locks the app into
+                        // crashing at every launch until state.json is deleted by hand.
+                        _log.LogException($"OpenContainer for restored group {group.Id}", ex);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    // A container that fails to open must not abort startup: the group
-                    // is re-saved on exit, so an unguarded throw here locks the app into
-                    // crashing at every launch until state.json is deleted by hand.
-                    _log.LogException($"OpenContainer for restored group {group.Id}", ex);
-                }
+            }
+            finally
+            {
+                _isStartupRestoringContainers = false;
             }
 
             ReconcileRestoredContainerZOrder();
             SyncWinEventMonitor();
+            _startupFirstPaintTracker.MarkStartupComplete();
             _log.Log("TabDock startup complete.");
+
+            // Defer non-critical post-paint startup tasks so first paint and
+            // launcher responsiveness are never blocked on disk cleanup, monitor
+            // enumeration, read-only recovery banner refresh, or hotkey registration.
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+            {
+                if (ContainerWindow.IsAppShuttingDown || Dispatcher.HasShutdownStarted)
+                    return;
+                try
+                {
+                    CleanupStaleTempFiles();
+                }
+                catch (Exception ex)
+                {
+                    _log.LogException("Deferred CleanupStaleTempFiles", ex);
+                }
+
+                try
+                {
+                    _log.Log($"ENV[startup] {EnvironmentFingerprint.Platform} | {EnvironmentFingerprint.DescribeMonitors()}");
+                }
+                catch (Exception ex)
+                {
+                    _log.LogException("ENV[startup]", ex);
+                }
+
+                try
+                {
+                    if (_mainWindow != null)
+                    {
+                        IntPtr launcherHwnd = new System.Windows.Interop.WindowInteropHelper(_mainWindow).Handle;
+                        if (launcherHwnd != IntPtr.Zero)
+                            _log.Log($"ENV[launcher] {EnvironmentFingerprint.DescribeWindowMonitor(launcherHwnd)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log.LogException("ENV[launcher]", ex);
+                }
+
+                try
+                {
+                    RefreshLauncherRecoveryAttention();
+                }
+                catch (Exception ex)
+                {
+                    _log.LogException("Deferred RefreshLauncherRecoveryAttention", ex);
+                }
+
+                try
+                {
+                    _hotkey.Register();
+                    _mainViewModel?.UpdateHotkeyBindings(_hotkey.BindingResults);
+                }
+                catch (Exception ex)
+                {
+                    _log.LogException("Deferred HotkeyService.Register", ex);
+                }
+            }));
         }
         catch (Exception ex)
         {
@@ -440,6 +488,11 @@ _shepherd.HideProvenance = hideProvenance;
             _winEventMonitorDisposed = true;
             _hotkey?.Dispose();
             _theme?.Dispose();
+            _startupFirstPaintTracker?.DetachAll();
+            bool ownsLease = _singleInstanceLease != null;
+            RuntimeTelemetry.Instance.AutoPersistEnabled = false;
+            if (ownsLease)
+                RuntimeTelemetry.Instance.PersistSnapshot();
             _singleInstanceLease?.Dispose();
             DiagnosticRuntime.LogicalSnapshotProvider = null;
             _log?.Dispose();
@@ -1101,12 +1154,6 @@ _shepherd.HideProvenance = hideProvenance;
 
     private void OnContainerGroupSelectedRequested(object? sender, ContainerWindow.GroupSelectionEventArgs e)
     {
-        if (_containers.TryGetValue(e.Group.Id, out ContainerWindow? window))
-        {
-            window.Activate();
-            return;
-        }
-
         try
         {
             OpenContainer(e.Group).Activate();
@@ -1653,9 +1700,13 @@ _shepherd.HideProvenance = hideProvenance;
 
     private ContainerWindow OpenContainer(Group group)
     {
+        long workspaceSwitchStart = RuntimeTelemetry.Enabled
+            ? System.Diagnostics.Stopwatch.GetTimestamp()
+            : 0;
         if (_containers.TryGetValue(group.Id, out var existing))
         {
             existing.Activate();
+            RuntimeTelemetry.Instance.RecordWorkspaceSwitchFrom(workspaceSwitchStart);
             return existing;
         }
 
@@ -1682,8 +1733,18 @@ _shepherd.HideProvenance = hideProvenance;
             // the same instance in the registry, or a just-closed window can
             // be inserted into _containers after its callback has already run.
             _containers[group.Id] = window;
+            if (_isStartupRestoringContainers)
+                _startupFirstPaintTracker?.ObserveWindow(window);
             window.Show();
-            _mainWindow?.Hide();
+            if (_mainWindow != null)
+            {
+                // Detach the launcher's startup first-paint observer if it is
+                // hidden before rendering so showing the dashboard much later
+                // cannot record a bogus late firstPaintMs.
+                _startupFirstPaintTracker?.UnobserveWindow(_mainWindow);
+                _mainWindow.Hide();
+            }
+            RuntimeTelemetry.Instance.RecordWorkspaceSwitchFrom(workspaceSwitchStart);
         }
         catch (Exception ex)
         {

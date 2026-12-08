@@ -100,3 +100,32 @@ Windows 10 environment exists — the gate stays `BLOCKED_EXTERNAL` until a real
 run. Dropping Windows 10 from the supported OS is a product decision that must
 be made explicitly (README, release notes, manifest/support metadata, this
 matrix) — never silently to pass the gate.
+
+## Risk-Based Real-App Compatibility Matrix
+
+In addition to the `WINDOWPLACEMENT` OS ABI matrix above, TabDock tracks
+supervised real-app guest compatibility across high-risk Windows windowing
+classes. Headless unit tests and synthetic `--resource-headless` runs NEVER
+satisfy these cells; every physical cell requires a supervised desktop run
+against the exact release artifact and reports `BLOCKED_SUPERVISED`,
+`BLOCKED_ENVIRONMENT`, or `BLOCKED_EXTERNAL` when supervision, physical
+hardware, or installed target apps are absent.
+
+| Guest Class | Representative Apps | Key Risks Qualified | Driver / Script Entrypoint | Unsupervised / Missing-Prereq Status |
+|-------------|---------------------|---------------------|----------------------------|--------------------------------------|
+| Chromium multi-process | Microsoft Edge, Google Chrome, Brave | Custom DWM frame, GPU swap-chain / occlusion, F11 borderless fullscreen, omnibox keyboard focus, tab-drag detach | `scripts/qa-split.ps1 -Tier browser -Browser Edge\|Chrome\|Brave` | `BLOCKED_SUPERVISED` / `SKIP_BROWSER_NOT_INSTALLED` |
+| Gecko / Firefox | Mozilla Firefox | Custom non-client chrome, independent process/window lifecycle, split persistence & resize settle | `scripts/qa-split.ps1 -Tier browser -Browser Firefox` | `BLOCKED_SUPERVISED` / `SKIP_BROWSER_NOT_INSTALLED` |
+| Electron / WebView | VS Code, Electron desktop apps | Frameless titlebar, DWM invisible border insets, multi-window focus/popup ownership, GPU backing store | Supervised `ValidationDriver` real-app capture & split playbook | `BLOCKED_SUPERVISED` |
+| Modern Terminal / WinUI 3 | Windows Terminal | DirectComposition / XAML Islands, tab strip hit-testing, resize reflow under split panes | `ValidationDriver --guest wt` (supervised) | `BLOCKED_SUPERVISED` |
+| Shell / WinUI / UWP | File Explorer (`CabinetWClass`) | Shell-owned explorer process reuse, UWP/WinUI cloaking, DWM extended frame bounds | Supervised desktop capture/release & journal-rescue playbook | `BLOCKED_SUPERVISED` |
+| Classic Win32 / WPF | `TabDock.GuineaPig`, Notepad, classic Win32 tools | `WINDOWPLACEMENT` 44-byte restore, `WS_THICKFRAME` / min-track clamp, DPI scale transitions | `scripts/qa-split.ps1 -Tier controlled\|interactive\|stress` | `BLOCKED_SUPERVISED` (deterministic subset in CI) |
+
+### External Qualification Boundaries (Never Loosened)
+
+The following release gates remain strictly fail-closed and cannot be
+satisfied by synthetic or single-machine developer runs:
+
+1. **Physical Mixed-DPI Multi-Monitor Qualification (`BLOCKED_ENVIRONMENT` / `BLOCKED_SUPERVISED`):** Requires physical multi-monitor hardware with distinct scale factors (e.g., 100% + 150%) and supervised desktop execution.
+2. **Independent Windows 10 x64 & Windows 11 x64 Machine Qualification (`BLOCKED_EXTERNAL`):** Requires executing the exact Stage A candidate artifact (`TabDock.exe --selftest-native-abi` and `run-qualification-package.ps1`) on independent physical Windows 10 and Windows 11 machines and importing schema-3 evidence via `import-qualification-report.ps1`.
+3. **Long Physical Resource Soak (`BLOCKED_SUPERVISED`):** Requires supervised `--resource-soak` on a run-owned TabDock process (measuring `GetProcessTimes` CPU% and `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize` with `Idle CPU <= 1.0%` and `Idle Private WS <= 150 MB` ceilings); `--resource-headless` remains labeled `SYNTHETIC` and never satisfies physical soak gates.
+4. **DigiCert HSM Code Signing (`BLOCKED_EXTERNAL`):** Requires the production DigiCert HSM signing workflow in Stage A; unsigned or local builds never satisfy Stage B publication gates.

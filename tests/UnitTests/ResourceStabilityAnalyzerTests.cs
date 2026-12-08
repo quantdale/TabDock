@@ -242,6 +242,112 @@ public sealed class ResourceStabilityAnalyzerTests
         Assert.DoesNotContain("path", snapshot.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void CpuPercentMathNormalizesMachineTotalAndSingleCore()
+    {
+        // 0.05 s of CPU over 10 s wall clock on 8 logical cores => 0.5% single-core, 0.0625% machine-total.
+        bool ok = ResourceCpuMath.TryComputeCpuPercent(
+            deltaCpuTicks: 500_000,
+            elapsedWallSeconds: 10.0,
+            logicalProcessorCount: 8,
+            out double machinePct,
+            out double singleCorePct);
+
+        Assert.True(ok);
+        Assert.InRange(singleCorePct, 0.499, 0.501);
+        Assert.InRange(machinePct, 0.0624, 0.0626);
+
+        Assert.False(ResourceCpuMath.TryComputeCpuPercent(-1, 10.0, 8, out _, out _));
+        Assert.False(ResourceCpuMath.TryComputeCpuPercent(100, 0.0, 8, out _, out _));
+        Assert.False(ResourceCpuMath.TryComputeCpuPercent(100, 10.0, 0, out _, out _));
+    }
+
+    [Fact]
+    public void AbsoluteCeilingsPassWhenIdleCpuAndPrivateWorkingSetWithinBudget()
+    {
+        List<ResourceSnapshot> snapshots = CreateSeriesWithCpuAndPws(
+            pwsBytes: 72L * 1024 * 1024,
+            cpuTicksPerSecond: 10_000); // 0.1% single-core
+
+        ResourceSeriesAnalysis result = ResourceSeriesAnalyzer.Analyze(
+            "ceilings-pass",
+            snapshots,
+            new ResourceStabilityOptions
+            {
+                EnforceAbsoluteCeilings = true,
+                LogicalProcessorCount = 8,
+            });
+
+        Assert.Equal(ResourceStabilityOutcome.Pass, result.Outcome);
+        Assert.NotNull(result.CpuPercentMachine);
+        Assert.NotNull(result.CpuPercentSingleCore);
+        Assert.Equal(72L * 1024 * 1024, result.PrivateWorkingSetBytes);
+    }
+
+    [Fact]
+    public void AbsoluteCeilingsFailWhenIdleCpuOrPrivateWorkingSetExceedsHardLimit()
+    {
+        // 1.5% single-core CPU (> 1.0% ceiling)
+        List<ResourceSnapshot> hotCpu = CreateSeriesWithCpuAndPws(
+            pwsBytes: 60L * 1024 * 1024,
+            cpuTicksPerSecond: 150_000);
+        ResourceSeriesAnalysis cpuFail = ResourceSeriesAnalyzer.Analyze(
+            "cpu-ceiling-fail",
+            hotCpu,
+            new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+        Assert.Equal(ResourceStabilityOutcome.Fail, cpuFail.Outcome);
+        Assert.Contains("IdleCpuPercent", cpuFail.FailureReason!, StringComparison.Ordinal);
+
+        // 160 MB Private Working Set (> 150 MB ceiling)
+        List<ResourceSnapshot> highPws = CreateSeriesWithCpuAndPws(
+            pwsBytes: 160L * 1024 * 1024,
+            cpuTicksPerSecond: 10_000);
+        ResourceSeriesAnalysis pwsFail = ResourceSeriesAnalyzer.Analyze(
+            "pws-ceiling-fail",
+            highPws,
+            new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+        Assert.Equal(ResourceStabilityOutcome.Fail, pwsFail.Outcome);
+        Assert.Contains("IdlePrivateWorkingSet", pwsFail.FailureReason!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AbsoluteCeilingsBlockWhenPrivateWorkingSetOrCpuIsUnavailable()
+    {
+        List<ResourceSnapshot> missingPws = CreateSeriesWithCpuAndPws(
+            pwsBytes: null,
+            cpuTicksPerSecond: 10_000);
+        ResourceSeriesAnalysis pwsBlocked = ResourceSeriesAnalyzer.Analyze(
+            "pws-missing",
+            missingPws,
+            new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+        Assert.Equal(ResourceStabilityOutcome.Blocked, pwsBlocked.Outcome);
+
+        List<ResourceSnapshot> missingCpu = CreateSeriesWithCpuAndPws(
+            pwsBytes: 70L * 1024 * 1024,
+            cpuTicksPerSecond: null);
+        ResourceSeriesAnalysis cpuBlocked = ResourceSeriesAnalyzer.Analyze(
+            "cpu-missing",
+            missingCpu,
+            new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+        Assert.Equal(ResourceStabilityOutcome.Blocked, cpuBlocked.Outcome);
+    }
+
+    private static List<ResourceSnapshot> CreateSeriesWithCpuAndPws(long? pwsBytes, long? cpuTicksPerSecond)
+    {
+        IReadOnlyList<ResourceSnapshot> baseSeries = CreateSeries(Enumerable.Repeat(100L, 10).ToArray());
+        var result = new List<ResourceSnapshot>(baseSeries.Count);
+        for (int i = 0; i < baseSeries.Count; i++)
+        {
+            long? cpuTicks = cpuTicksPerSecond.HasValue ? 1_000_000L + i * cpuTicksPerSecond.Value : null;
+            result.Add(baseSeries[i] with
+            {
+                PrivateWorkingSetBytes = pwsBytes,
+                ProcessCpuTimeTicks = cpuTicks,
+            });
+        }
+        return result;
+    }
+
     private static ResourceSeriesAnalysis Analyze(long[] values, ResourceMetric focus = ResourceMetric.HandleCount)
     {
         IReadOnlyList<ResourceSnapshot> snapshots = CreateSeries(values, focus);

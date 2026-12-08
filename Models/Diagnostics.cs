@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using TabDock.Services;
 
 namespace TabDock.Models;
 
@@ -255,6 +256,7 @@ public sealed class DiagnosticReport
     public List<LogicalPresentationSnapshot> LogicalPresentations { get; set; } = new();
     public string LogicalSnapshotStatus { get; set; } = "unavailable";
     public List<DiagnosticEventRecord> Trace { get; set; } = new();
+    public RuntimeTelemetrySnapshot Telemetry { get; set; } = new();
     public string RecentLog { get; set; } = "unavailable";
     public List<string> Issues { get; set; } = new();
 }

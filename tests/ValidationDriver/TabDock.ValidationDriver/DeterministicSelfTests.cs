@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -2747,10 +2748,87 @@ internal static class DeterministicSelfTests
                 == ResourceStabilityOutcome.Blocked;
         });
 
+        yield return ("R15-process-memory-counters-ex2-abi-and-live-probe", () =>
+        {
+            int expectedSize = IntPtr.Size == 8 ? 96 : 56;
+            if (Marshal.SizeOf<NativeMethods.PROCESS_MEMORY_COUNTERS_EX2>() != expectedSize)
+                return false;
+            bool ok = ResourceSnapshotProbe.TryCapture(
+                (uint)Environment.ProcessId,
+                1,
+                "selftest",
+                out ResourceSnapshot snap,
+                out _);
+            return ok
+                && snap.PrivateWorkingSetBytes is > 0
+                && snap.ProcessCpuTimeTicks is >= 0;
+        });
+
+        yield return ("R16-cpu-math-and-absolute-ceilings-enforced", () =>
+        {
+            if (!ResourceCpuMath.TryComputeCpuPercent(500_000, 10.0, 8, out double machine, out double single))
+                return false;
+            if (Math.Abs(single - 0.5) > 0.01 || Math.Abs(machine - 0.0625) > 0.001)
+                return false;
+
+            List<ResourceSnapshot> passing = ResourceSnapshots(Enumerable.Repeat(100L, 10).ToArray())
+                .Select((s, i) => s with
+                {
+                    PrivateWorkingSetBytes = 64L * 1024 * 1024,
+                    ProcessCpuTimeTicks = 1_000_000L + i * 10_000L,
+                })
+                .ToList();
+            ResourceSeriesAnalysis passResult = ResourceSeriesAnalyzer.Analyze(
+                "ceiling-pass",
+                passing,
+                new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+
+            List<ResourceSnapshot> failingPws = passing
+                .Select(s => s with { PrivateWorkingSetBytes = 180L * 1024 * 1024 })
+                .ToList();
+            ResourceSeriesAnalysis failResult = ResourceSeriesAnalyzer.Analyze(
+                "ceiling-fail",
+                failingPws,
+                new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+
+            List<ResourceSnapshot> missingPws = passing
+                .Select(s => s with { PrivateWorkingSetBytes = null })
+                .ToList();
+            ResourceSeriesAnalysis blockedResult = ResourceSeriesAnalyzer.Analyze(
+                "ceiling-blocked",
+                missingPws,
+                new ResourceStabilityOptions { EnforceAbsoluteCeilings = true, LogicalProcessorCount = 8 });
+
+            return passResult.Outcome == ResourceStabilityOutcome.Pass
+                && failResult.Outcome == ResourceStabilityOutcome.Fail
+                && blockedResult.Outcome == ResourceStabilityOutcome.Blocked;
+        });
+
         yield return ("R14-all-snapshot-metrics-are-explicit", () =>
         {
             ResourceSnapshot snapshot = ResourceSnapshots(new long[] { 1, 1, 1, 1, 1, 1, 1, 1 })[0];
             return Enum.GetValues<ResourceMetric>().All(metric => snapshot.Value(metric) is not null);
+        });
+
+        yield return ("R17-firefox-isolated-browser-launch-spec-supported", () =>
+        {
+            Scenarios.IsolatedBrowserLaunchSpec ff = Scenarios.BuildIsolatedBrowserLaunchSpec(
+                "firefox-normal",
+                @"C:\Temp\ff-profile",
+                "file:///C:/Temp/probe.html");
+            Scenarios.IsolatedBrowserLaunchSpec chr = Scenarios.BuildIsolatedBrowserLaunchSpec(
+                "chrome-normal",
+                @"C:\Temp\chr-profile",
+                "file:///C:/Temp/probe.html");
+
+            return ff.IsFirefox
+                && string.Equals(ff.WindowClass, "MozillaWindowClass", StringComparison.Ordinal)
+                && ff.Arguments.Contains("-no-remote", StringComparison.Ordinal)
+                && ff.Arguments.Contains("-new-instance", StringComparison.Ordinal)
+                && ff.Arguments.Contains("-profile \"C:\\Temp\\ff-profile\"", StringComparison.Ordinal)
+                && ff.Arguments.Contains("file:///C:/Temp/probe.html", StringComparison.Ordinal)
+                && !chr.IsFirefox
+                && string.Equals(chr.WindowClass, "Chrome_WidgetWin_1", StringComparison.Ordinal);
         });
     }
 

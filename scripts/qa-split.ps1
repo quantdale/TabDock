@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     One orchestrator for deterministic, controlled, guarded interactive, browser,
     stress, and comparative split qualification.
@@ -14,7 +14,7 @@ param(
     [string]$Tier = 'deterministic',
     [int]$Cycles = 20,
     [int]$Seed = 20260815,
-    [ValidateSet('Edge', 'Brave', 'Chrome', 'All')]
+    [ValidateSet('Edge', 'Brave', 'Chrome', 'Firefox', 'All')]
     [string]$Browser = 'All',
     [switch]$KeepArtifacts,
     [string]$JsonOutput,
@@ -93,6 +93,11 @@ function Get-InstalledBrowser {
             (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
             (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
         ) }
+        'Firefox' { @(
+            (Join-Path $env:ProgramFiles 'Mozilla Firefox\firefox.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Mozilla Firefox\firefox.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Mozilla Firefox\firefox.exe')
+        ) }
     }
     foreach ($path in $paths) {
         if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -103,7 +108,7 @@ function Get-InstalledBrowser {
 }
 
 function Invoke-BrowserTier {
-    $roles = if ($Browser -eq 'All') { @('Edge', 'Brave', 'Chrome') } else { @($Browser) }
+    $roles = if ($Browser -eq 'All') { @('Edge', 'Brave', 'Chrome', 'Firefox') } else { @($Browser) }
     foreach ($role in $roles) {
         $exe = Get-InstalledBrowser $role
         if ($null -eq $exe) {
