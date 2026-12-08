@@ -89,6 +89,14 @@ jobs:
         shell: pwsh
         run: .\scripts\release-tooling-tests.ps1
 
+      - name: Run validation-storage safety suite
+        shell: pwsh
+        run: .\scripts\tests\ValidationStorageSafety.Tests.ps1
+
+      - name: Verify agent-config synchronization drift
+        shell: pwsh
+        run: .\scripts\sync-agent-configs.ps1 -Check
+
       # Retain the deterministic ValidationDriver hierarchy as a CI artifact.
       # This is native-free evidence only: the topology report is explicitly
       # synthetic and never satisfies a physical mixed-DPI publication gate.

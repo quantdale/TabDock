@@ -101,11 +101,13 @@ public sealed class HotkeyService : IDisposable
             PreviousTabHotkeyId,
             NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT,
             NativeMethods.VK_PRIOR);
+        string? previousError = _previousTabNavigationRegistered ? null : NativeMethods.FormatLastError();
         _nextTabNavigationRegistered = NativeMethods.RegisterHotKey(
             _source.Handle,
             NextTabHotkeyId,
             NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT,
             NativeMethods.VK_NEXT);
+        string? nextError = _nextTabNavigationRegistered ? null : NativeMethods.FormatLastError();
         if (TabNavigationHotkeysRegistered)
         {
             _log.Log("Global tab navigation hotkeys Ctrl+Alt+PageUp/PageDown registered.");
@@ -118,7 +120,8 @@ public sealed class HotkeyService : IDisposable
                 NativeMethods.UnregisterHotKey(_source.Handle, NextTabHotkeyId);
             _previousTabNavigationRegistered = false;
             _nextTabNavigationRegistered = false;
-            _log.Log($"Global tab navigation hotkey registration unavailable: {NativeMethods.FormatLastError()}");
+            string errorDetail = previousError ?? nextError ?? "unknown error";
+            _log.Log($"Global tab navigation hotkey registration unavailable: {errorDetail}");
         }
 
         _diagnosticRegistered = NativeMethods.RegisterHotKey(_source.Handle, DiagnosticHotkeyId,

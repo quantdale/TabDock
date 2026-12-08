@@ -16,21 +16,35 @@ internal static class NativePresentationRestorePolicy
         NativeMethods.RECT assigned,
         uint style,
         bool isIconic,
-        bool isZoomed)
+        bool isZoomed,
+        NativeMethods.RECT? monitorBounds = null)
         => isIconic
             || isZoomed
-            || IsBorderlessGeometryMismatch(observed, assigned, style);
+            || IsBorderlessGeometryMismatch(observed, assigned, style, monitorBounds);
 
     public static bool IsBorderlessGeometryMismatch(
         NativeMethods.RECT observed,
         NativeMethods.RECT assigned,
-        uint style)
+        uint style,
+        NativeMethods.RECT? monitorBounds = null)
     {
         if (PaneContainmentPolicy.MatchesWithinEpsilon(observed, assigned))
             return false;
 
         bool hasCaption = (style & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION;
         bool hasThickFrame = (style & NativeMethods.WS_THICKFRAME) != 0;
-        return !hasCaption && !hasThickFrame;
+        if (hasCaption || hasThickFrame)
+            return false;
+
+        // When monitor bounds are known, require the borderless window to match
+        // the monitor's fullscreen rectangle before treating it as F11 fullscreen;
+        // ordinary frameless PWA / --app windows occupy arbitrary smaller rects.
+        if (monitorBounds.HasValue
+            && !PaneContainmentPolicy.MatchesWithinEpsilon(observed, monitorBounds.Value))
+        {
+            return false;
+        }
+
+        return true;
     }
 }

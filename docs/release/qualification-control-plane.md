@@ -257,7 +257,7 @@ re-verifies the staged hashes and bundle references using the trusted policy.
 ## Virtual topology laboratory
 
 The native-free laboratory generation is
-`virtual-topology-lab-2026-08-24-v1` with fixed seed `20260824`. The fixed
+`virtual-topology-lab-2026-08-24-v2` with fixed seed `20260824`. The fixed
 matrix covers single 96-DPI, dual horizontal and vertical, left-negative and
 above-origin monitors, asymmetric work areas, mixed 96/120/144/192 effective
 DPI, odd widths, narrow work areas, large coordinates, and monitor removal or

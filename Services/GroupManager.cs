@@ -295,7 +295,14 @@ public sealed class GroupManager
     private void OnMembersChanged(Group group, NotifyCollectionChangedEventArgs e)
     {
         if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems?.Count > 0)
+        {
             group.HasEmergencyLayoutSnapshot = false;
+            if (group.PersistedTabs.Count > 0)
+            {
+                group.PersistedTabs.Clear();
+                group.PersistedActiveIndex = 0;
+            }
+        }
         if (e.Action == NotifyCollectionChangedAction.Reset)
         {
             RebuildIndex();
@@ -494,7 +501,7 @@ public sealed class GroupManager
         bool allReleased = true;
         for (int index = group.Members.Count - 1; index >= 0; index--)
         {
-            WindowReleaseOutcome outcome = ReleaseTab(group, index, show: true);
+            WindowReleaseOutcome outcome = ReleaseTab(group, index, show: true, requestSave: false);
             if (outcome == WindowReleaseOutcome.RecoveryPending)
             {
                 allReleased = false;

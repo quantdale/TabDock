@@ -70,15 +70,20 @@ public static partial class NativeMethods
             return false;
         }
 
-        bool result;
+        bool result = false;
         bool restored;
+        int capturedError = 0;
         try
         {
             result = GetWindowRectNative(hWnd, out lpRect);
+            if (!result)
+                capturedError = Marshal.GetLastWin32Error();
         }
         finally
         {
             restored = SetThreadDpiAwarenessContext(previousContext) != IntPtr.Zero;
+            if (!result && capturedError != 0)
+                Marshal.SetLastPInvokeError(capturedError);
         }
 
         return result && restored;
@@ -934,7 +939,7 @@ public static partial class NativeMethods
         return copied > 0 ? sb.ToString() : string.Empty;
     }
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetWindowTextLength(IntPtr hWnd);
 
     public static string? GetClassNameString(IntPtr hWnd)

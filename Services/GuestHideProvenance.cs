@@ -8,13 +8,14 @@ namespace TabDock.Services;
 /// Single authority for "this hide was issued by TabDock" provenance.
 ///
 /// Every intentional guest hide (tab switch, split suspension, split
-/// replacement, container minimize) funnels through
-/// <see cref="WindowShepherdService.Hide"/>, which registers an expected-hide
-/// operation here immediately after the native SW_HIDE is issued. When the
-/// matching EVENT_OBJECT_HIDE is later dispatched to the UI thread,
-/// <see cref="TryConsumeExpectedHide"/> proves the event belongs to that
-/// TabDock operation and consumes it one-shot. Only a hide with no matching
-/// expectation may be classified as guest-initiated.
+/// replacement, container minimize, release-hide) funnels through
+/// <see cref="WindowShepherdService"/>, which registers an expected-hide
+/// operation here immediately after a visible-to-hidden native SW_HIDE is
+/// issued. When the matching EVENT_OBJECT_HIDE is later dispatched to the UI
+/// thread, <see cref="TryConsumeExpectedHide"/> proves the event belongs to
+/// that TabDock operation and consumes it one-shot from a bounded per-HWND
+/// FIFO queue. Only a hide with no matching expectation may be classified as
+/// guest-initiated.
 ///
 /// Expectations bind to the capture generation (the per-capture identity
 /// token), never to the raw HWND alone: a recycled HWND resolves to a new
@@ -32,12 +33,14 @@ public sealed class GuestHideProvenance
     /// Delivery tolerance for a posted hide event relative to its
     /// registration. Generous by design — a coalesced dispatcher under load
     /// can delay delivery — but bounded so an expectation whose event was
-    /// lost (for example SW_HIDE on an already-hidden window produces no
-    /// EVENT_OBJECT_HIDE) cannot suppress a much later genuine self-hide.
+    /// lost cannot suppress a much later genuine self-hide.
     /// </summary>
     public const int DefaultToleranceMilliseconds = 15_000;
 
-    private readonly Dictionary<IntPtr, ExpectedHide> _expectedHides = new();
+    /// <summary>Bounded per-HWND FIFO capacity to prevent unbounded growth.</summary>
+    public const int MaxQueuedPerHwnd = 16;
+
+    private readonly Dictionary<IntPtr, Queue<ExpectedHide>> _expectedHides = new();
     private readonly int _toleranceMilliseconds;
 
     public GuestHideProvenance(int toleranceMilliseconds = DefaultToleranceMilliseconds)
@@ -50,9 +53,10 @@ public sealed class GuestHideProvenance
     private readonly record struct ExpectedHide(long CaptureToken, uint RegisteredAtEventTime, string Operation);
 
     /// <summary>
-    /// Records that TabDock is about to hide (or has just natively hidden)
-    /// this exact captured instance. A newer registration for the same HWND
-    /// supersedes an older one.
+    /// Records that TabDock has just natively hidden this exact captured
+    /// instance. Rapid sequential hides enqueue FIFO per HWND (bounded by
+    /// <see cref="MaxQueuedPerHwnd"/>) while purging stale capture tokens and
+    /// expired entries.
     /// </summary>
     public void RegisterExpectedHide(CapturedWindow window, string operation, uint eventTime)
     {
@@ -61,39 +65,60 @@ public sealed class GuestHideProvenance
             return; // Nothing to bind the expectation to; fail closed at consumption.
         if (string.IsNullOrEmpty(operation))
             operation = "presentation-operation";
-        _expectedHides[window.Hwnd] = new ExpectedHide(window.WindowIdentityToken, eventTime, operation);
+
+        if (!_expectedHides.TryGetValue(window.Hwnd, out Queue<ExpectedHide>? queue))
+        {
+            queue = new Queue<ExpectedHide>(4);
+            _expectedHides[window.Hwnd] = queue;
+        }
+        else
+        {
+            PruneQueueForRegister(queue, window.WindowIdentityToken, eventTime);
+        }
+
+        while (queue.Count >= MaxQueuedPerHwnd)
+            queue.Dequeue();
+
+        queue.Enqueue(new ExpectedHide(window.WindowIdentityToken, eventTime, operation));
     }
 
     /// <summary>
-    /// Consumes the expected hide for <paramref name="hwnd"/> when it provably
-    /// belongs to <paramref name="member"/>'s capture generation and arrived
-    /// within the delivery tolerance. One-shot: a consumed expectation can
-    /// never authorize a second hide classification.
+    /// Consumes the oldest valid expected hide for <paramref name="hwnd"/> when
+    /// it provably belongs to <paramref name="member"/>'s capture generation
+    /// and arrived within the delivery tolerance. One-shot: each consumed
+    /// expectation authorizes at most one hide classification.
     /// </summary>
     public bool TryConsumeExpectedHide(IntPtr hwnd, CapturedWindow member, uint eventTime, out string operation)
     {
         ArgumentNullException.ThrowIfNull(member);
         operation = string.Empty;
-        if (!_expectedHides.TryGetValue(hwnd, out ExpectedHide expected))
+        if (!_expectedHides.TryGetValue(hwnd, out Queue<ExpectedHide>? queue))
             return false;
 
-        if (member.WindowIdentityToken == 0 || expected.CaptureToken != member.WindowIdentityToken)
+        if (member.WindowIdentityToken == 0)
         {
-            // The HWND now belongs to a different capture generation. The
-            // stale expectation is evidence about a dead instance only.
             _expectedHides.Remove(hwnd);
             return false;
         }
 
-        if (!IsWithinTolerance(expected.RegisteredAtEventTime, eventTime))
+        while (queue.Count > 0)
         {
-            _expectedHides.Remove(hwnd);
-            return false;
+            ExpectedHide expected = queue.Dequeue();
+            if (expected.CaptureToken != member.WindowIdentityToken)
+                continue;
+
+            if (!IsWithinTolerance(expected.RegisteredAtEventTime, eventTime))
+                continue;
+
+            if (queue.Count == 0)
+                _expectedHides.Remove(hwnd);
+
+            operation = expected.Operation;
+            return true;
         }
 
         _expectedHides.Remove(hwnd);
-        operation = expected.Operation;
-        return true;
+        return false;
     }
 
     /// <summary>
@@ -105,20 +130,45 @@ public sealed class GuestHideProvenance
     public bool MatchesExpectedHide(IntPtr hwnd, CapturedWindow member, uint eventTime)
     {
         ArgumentNullException.ThrowIfNull(member);
-        return _expectedHides.TryGetValue(hwnd, out ExpectedHide expected)
-            && member.WindowIdentityToken != 0
-            && expected.CaptureToken == member.WindowIdentityToken
-            && IsWithinTolerance(expected.RegisteredAtEventTime, eventTime);
+        if (member.WindowIdentityToken == 0 || !_expectedHides.TryGetValue(hwnd, out Queue<ExpectedHide>? queue))
+            return false;
+
+        foreach (ExpectedHide expected in queue)
+        {
+            if (expected.CaptureToken == member.WindowIdentityToken
+                && IsWithinTolerance(expected.RegisteredAtEventTime, eventTime))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    /// <summary>True while an unconsumed expectation exists for this HWND.</summary>
-    public bool HasExpectedHide(IntPtr hwnd) => _expectedHides.ContainsKey(hwnd);
+    /// <summary>True while at least one unconsumed expectation exists for this HWND.</summary>
+    public bool HasExpectedHide(IntPtr hwnd)
+        => _expectedHides.TryGetValue(hwnd, out Queue<ExpectedHide>? queue) && queue.Count > 0;
 
     /// <summary>Drops any expectation for this HWND (release/destroy hygiene).</summary>
     public void ForgetWindow(IntPtr hwnd) => _expectedHides.Remove(hwnd);
 
     /// <summary>Drops all expectations (container teardown).</summary>
     public void Clear() => _expectedHides.Clear();
+
+    private void PruneQueueForRegister(Queue<ExpectedHide> queue, long currentToken, uint nowEventTime)
+    {
+        int count = queue.Count;
+        for (int i = 0; i < count; i++)
+        {
+            ExpectedHide entry = queue.Dequeue();
+            if (entry.CaptureToken != currentToken)
+                continue;
+            if (nowEventTime != 0 && entry.RegisteredAtEventTime != 0
+                && !IsWithinTolerance(entry.RegisteredAtEventTime, nowEventTime))
+                continue;
+            queue.Enqueue(entry);
+        }
+    }
 
     private bool IsWithinTolerance(uint registeredAtEventTime, uint eventTime)
     {

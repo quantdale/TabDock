@@ -193,8 +193,10 @@ public sealed class WindowShepherdService
     private readonly Dictionary<CapturedWindow, (int Width, int Height)> _minTrackCache = new();
     // A browser fullscreen exit is posted asynchronously. Suppress duplicate
     // F11 requests while its native LOCATIONCHANGE/style transition is still
-    // pending; otherwise two queued toggles could re-enter fullscreen.
-    private readonly HashSet<CapturedWindow> _pendingBrowserFullscreenExits = new();
+    // pending, bounded by a 750 ms deadline so an unresponsive or frameless
+    // window never wedges positioning permanently.
+    internal const long BrowserFullscreenExitTimeoutMilliseconds = 750;
+    private readonly Dictionary<CapturedWindow, long> _pendingBrowserFullscreenExits = new();
     private readonly IWindowIdentityNativeApi _identityApi;
     private readonly IWindowReleaseNativeApi _releaseApi;
     private readonly IWindowCaptureNativeApi _captureApi;
@@ -291,7 +293,7 @@ public sealed class WindowShepherdService
         _identityApi = identityApi ?? NativeWindowIdentityApi.Instance;
         _releaseApi = releaseApi ?? NativeWindowReleaseNativeApi.Instance;
         _captureApi = captureApi ?? NativeWindowCaptureNativeApi.Instance;
-        _monitorDpiProbe = monitorDpiProbe ?? NativeMonitorDpiProbe.Instance;
+        _monitorDpiProbe = monitorDpiProbe ?? MonitorDpiService.Probe;
         _testSequencingHook = testSequencingHook;
         _journalPath = string.IsNullOrWhiteSpace(journalPath)
             ? Path.Combine(ProductStorage.Current.EffectiveDirectory, "hidden-windows.json")
@@ -1064,10 +1066,23 @@ public sealed class WindowShepherdService
         uint style = unchecked((uint)NativeMethods.GetWindowLongPtr(
             window.Hwnd,
             NativeMethods.GWL_STYLE).ToInt64());
+        NativeMethods.RECT? monitorBounds = null;
+        IntPtr monitor = NativeMethods.MonitorFromWindow(window.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        if (monitor != IntPtr.Zero)
+        {
+            var monitorInfo = new NativeMethods.MONITORINFO
+            {
+                cbSize = (uint)Marshal.SizeOf<NativeMethods.MONITORINFO>()
+            };
+            if (NativeMethods.GetMonitorInfo(monitor, ref monitorInfo))
+                monitorBounds = monitorInfo.rcMonitor;
+        }
+
         bool borderlessMismatch = NativePresentationRestorePolicy.IsBorderlessGeometryMismatch(
             observed,
             assigned,
-            style);
+            style,
+            monitorBounds);
         bypassNativeMinimum = IsKnownFullscreenBrowser(window) && borderlessMismatch;
         return bypassNativeMinimum;
     }
@@ -1088,8 +1103,16 @@ public sealed class WindowShepherdService
         {
             return false;
         }
-        if (_pendingBrowserFullscreenExits.Contains(window))
-            return true;
+        long now = Environment.TickCount64;
+        if (_pendingBrowserFullscreenExits.TryGetValue(window, out long deadline))
+        {
+            if (now < deadline)
+                return true;
+            // Deadline elapsed without style restoration; fall through to
+            // ordinary positioning rather than wedging the guest forever.
+            _pendingBrowserFullscreenExits.Remove(window);
+            return false;
+        }
 
         const long keyDownLParam = 1L | (0x57L << 16);
         const long keyUpLParam = keyDownLParam | (1L << 30) | (1L << 31);
@@ -1108,7 +1131,7 @@ public sealed class WindowShepherdService
             LogPositioningFailureOnce(window.Hwnd, "PostMessage(F11 fullscreen exit)");
             return false;
         }
-        _pendingBrowserFullscreenExits.Add(window);
+        _pendingBrowserFullscreenExits[window] = now + BrowserFullscreenExitTimeoutMilliseconds;
 
         _log.Log($"SHEPHERD[presentation-restore-request] guest=0x{window.Hwnd.ToInt64():X} method=browser-f11");
         return true;
@@ -1129,7 +1152,7 @@ public sealed class WindowShepherdService
     /// </summary>
     internal void ObserveNativePresentation(CapturedWindow window)
     {
-        if (!_pendingBrowserFullscreenExits.Contains(window))
+        if (!_pendingBrowserFullscreenExits.ContainsKey(window))
             return;
         if (!NativeMethods.IsWindow(window.Hwnd))
         {
@@ -1334,8 +1357,7 @@ public sealed class WindowShepherdService
             mmi = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMethods.MINMAXINFO>(lParam);
             int rawMinW = Math.Max(0, mmi.ptMinTrackSize.x);
             int rawMinH = Math.Max(0, mmi.ptMinTrackSize.y);
-            int minW = ToPhysicalScaleForGuest(window.Hwnd, rawMinW, dpiTargetMonitor);
-            int minH = ToPhysicalScaleForGuest(window.Hwnd, rawMinH, dpiTargetMonitor);
+            (int minW, int minH) = ToPhysicalScaleForGuestPair(window.Hwnd, rawMinW, rawMinH, dpiTargetMonitor);
             _minTrackCache[window] = (minW, minH);
             _log.Log($"SHEPHERD[sizemin] guest=0x{window.Hwnd.ToInt64():X} raw={rawMinW}x{rawMinH} effective={minW}x{minH} targetMonitor=0x{(dpiTargetMonitor ?? IntPtr.Zero).ToInt64():X}");
             return (minW, minH, true);
@@ -1387,6 +1409,34 @@ public sealed class WindowShepherdService
     /// with the physical contract, and at 100% (any guest) the factor is 1, so
     /// this is a strict no-op except for an unaware guest on a scaled monitor.
     /// </summary>
+    private (int Width, int Height) ToPhysicalScaleForGuestPair(IntPtr guestHwnd, int width, int height, IntPtr? dpiTargetMonitor = null)
+    {
+        if (width <= 0 && height <= 0)
+            return (width, height);
+        try
+        {
+            IntPtr ctx = NativeMethods.GetWindowDpiAwarenessContext(guestHwnd);
+            if (ctx == IntPtr.Zero)
+                return (width, height);
+            int awareness = NativeMethods.GetAwarenessFromDpiAwarenessContext(ctx);
+            if (!DpiCapturePolicy.IsKnownAwareness(awareness)
+                || awareness != DpiCapturePolicy.DpiAwarenessUnaware)
+                return (width, height);
+            IntPtr monitor = dpiTargetMonitor
+                ?? NativeMethods.MonitorFromWindow(guestHwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            uint dpi = _monitorDpiProbe.GetEffectiveDpi(monitor);
+            if (!DpiCapturePolicy.ShouldScaleUnawareMinimum(awareness, dpi))
+                return (width, height);
+            return (
+                width > 0 ? SplitGeometry.ScaleUnawareLogicalToPhysical(width, dpi) : width,
+                height > 0 ? SplitGeometry.ScaleUnawareLogicalToPhysical(height, dpi) : height);
+        }
+        catch (Exception)
+        {
+            return (width, height);
+        }
+    }
+
     private int ToPhysicalScaleForGuest(IntPtr guestHwnd, int value, IntPtr? dpiTargetMonitor = null)
     {
         if (value <= 0)
@@ -1484,7 +1534,8 @@ public sealed class WindowShepherdService
         using GuestDpiPositionScope dpiScope = GuestDpiPositionScope.EnterForWindows(top.Hwnd, bottom.Hwnd);
         if (!dpiScope.IsAvailable)
         {
-            LogPositioningFailureOnce(top.Hwnd, "DeferWindowPos(batch:dpi-context)");
+            if (!dpiScope.IsMixedAwarenessFallback)
+                LogPositioningFailureOnce(top.Hwnd, "DeferWindowPos(batch:dpi-context)");
             FallbackPosition(top, topRect, bottom, bottomRect, containerHwnd);
             return;
         }
@@ -1983,11 +2034,11 @@ public sealed class WindowShepherdService
         }
 
         bool previouslyVisible = _releaseApi.ShowWindow(window.Hwnd, NativeMethods.SW_HIDE);
-        // The native hide was issued, so an EVENT_OBJECT_HIDE will be posted
-        // for this capture generation no matter how the verification below
-        // resolves. Register the expectation immediately so the lifecycle
-        // service can prove the event's provenance.
-        HideProvenance?.RegisterExpectedHide(window, "shepherd-hide", CurrentNativeEventTime());
+        // Only register expected-hide provenance when SW_HIDE actually
+        // transitioned a visible window to hidden; hiding an already-hidden
+        // window emits no EVENT_OBJECT_HIDE and must not bank a phantom credit.
+        if (previouslyVisible)
+            HideProvenance?.RegisterExpectedHide(window, "shepherd-hide", CurrentNativeEventTime());
         RuntimeTelemetry.Instance.RecordShowWindow();
         WindowIdentityResult postHideIdentity = EvaluateCurrentCapturedWindow(
             window,
@@ -2509,6 +2560,8 @@ public sealed class WindowShepherdService
     private bool ShowWindowVerified(CapturedWindow window, int command, bool expectedVisible, string operation)
     {
         bool previouslyVisible = _releaseApi.ShowWindow(window.Hwnd, command);
+        if (command == NativeMethods.SW_HIDE && previouslyVisible)
+            HideProvenance?.RegisterExpectedHide(window, "release-hide", CurrentNativeEventTime());
         bool visible = _releaseApi.IsWindowVisible(window.Hwnd);
         bool succeeded = ShowWindowSemantics.VisibilitySucceeded(previouslyVisible, visible, expectedVisible);
         if (!succeeded)
@@ -2794,7 +2847,7 @@ public sealed class WindowShepherdService
             // thread/token generation proof. They remain explicitly legacy;
             // startup rescue classifies them as pending manual recovery rather
             // than pretending they are equivalent to v3.
-            if (sourceVersion < HiddenWindowJournalFile.CurrentVersion)
+            if (sourceVersion == 1)
             {
                 foreach (HiddenWindowEntry entry in file.Entries)
                 {

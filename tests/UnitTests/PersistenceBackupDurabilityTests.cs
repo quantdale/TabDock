@@ -210,10 +210,12 @@ public sealed class PersistenceBackupDurabilityTests : IDisposable
         persistence.Save(new[] { MakeGroup("v2") });
 
         Assert.True(ContainsName(_statePath, "v1"), "atomic install failure keeps the previous primary authoritative");
-        Assert.True(File.Exists(_statePath + ".tmp"), "the interrupted attempt leaves its temp artifact behind");
+        Assert.False(File.Exists(_statePath + ".tmp"), "failed install cleans up its staging temp artifact");
         Assert.True(ContainsName(_statePath + ".bak", "v1"));
 
-        // The stale temp fragment must not become authoritative on load.
+        // Even if an abrupt crash leaves a stale temp fragment behind, it must
+        // not become authoritative on load.
+        File.WriteAllText(_statePath + ".tmp", "{\"Groups\":[],\"Version\":2}");
         var reader = new PersistenceService(_log, _statePath);
         List<Group> loaded = reader.Load();
         Assert.Single(loaded);

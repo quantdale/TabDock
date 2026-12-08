@@ -120,7 +120,8 @@ public sealed class TabIconNonblockingTests
         finally { release.Set(); }
         await Task.WhenAll(queue.Concat(new[] { first, second })).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(peak <= 2);
-        Assert.Same(await first, await icons.GetFileIconAsync("FIRST.exe"));
+        Assert.NotNull(await first);
+        Assert.Same(await queue[^1], await icons.GetFileIconAsync("QUEUED-" + (IconService.MaximumQueuedPaths - 1)));
         Assert.NotNull(await icons.GetFileIconAsync("rejected.exe"));
     }
 

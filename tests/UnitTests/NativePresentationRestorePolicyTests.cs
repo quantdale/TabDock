@@ -58,4 +58,24 @@ public class NativePresentationRestorePolicyTests
             isIconic,
             isZoomed));
     }
+
+    [Fact]
+    public void BorderlessWindowSmallerThanMonitor_WithMonitorBounds_DoesNotRequireRestore()
+    {
+        Assert.False(NativePresentationRestorePolicy.IsBorderlessGeometryMismatch(
+            observed: Rect(120, 140, 1120, 840),
+            assigned: Rect(96, 196, 1321, 896),
+            style: 0,
+            monitorBounds: Rect(0, 0, 1920, 1200)));
+    }
+
+    [Fact]
+    public void BorderlessWindowMatchingMonitor_WithMonitorBounds_RequiresRestore()
+    {
+        Assert.True(NativePresentationRestorePolicy.IsBorderlessGeometryMismatch(
+            observed: Rect(0, 0, 1920, 1200),
+            assigned: Rect(96, 196, 1321, 896),
+            style: 0,
+            monitorBounds: Rect(0, 0, 1920, 1200)));
+    }
 }

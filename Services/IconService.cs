@@ -18,26 +18,42 @@ public sealed class IconService
     private readonly LoggingService _log;
     private readonly object _cacheGate = new();
     private readonly Func<string, ImageSource?>? _testExtractor;
+    private readonly Func<long> _clockMs;
+
+    internal const int MaximumCachedIcons = 256;
+    internal static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromSeconds(60);
+
+    private sealed class CacheEntry
+    {
+        public ImageSource? Icon { get; set; }
+        public long CachedAtMs { get; set; }
+        public LinkedListNode<string> Node { get; }
+
+        public CacheEntry(ImageSource? icon, long cachedAtMs, LinkedListNode<string> node)
+        {
+            Icon = icon;
+            CachedAtMs = cachedAtMs;
+            Node = node;
+        }
+    }
 
     public IconService(LoggingService log)
-        : this(log, testExtractor: null)
+        : this(log, testExtractor: null, clockMs: null)
     {
     }
 
-    internal IconService(LoggingService log, Func<string, ImageSource?>? testExtractor)
+    internal IconService(LoggingService log, Func<string, ImageSource?>? testExtractor, Func<long>? clockMs = null)
     {
         _log = log;
         _testExtractor = testExtractor;
+        _clockMs = clockMs ?? (() => Environment.TickCount64);
     }
 
-    // Keyed by exe path so repeat windows of the same executable (the common
-    // case: multiple browser/terminal/IDE windows) don't re-run ExtractIconEx.
-    // A cached null means extraction failed for that path; it is not retried
-    // for the lifetime of this instance (AUDIT25-02). The comparer is
-    // case-insensitive because Windows paths are: QueryFullProcessImageName can
-    // report the same executable with different casing for different processes,
-    // which used to miss the cache and re-extract the icon (PERF25-05).
-    private readonly Dictionary<string, ImageSource?> _iconCache = new(StringComparer.OrdinalIgnoreCase);
+    // Bounded case-insensitive LRU cache keyed by exe path. Positive entries
+    // stay cached up to MaximumCachedIcons; negative (null) extraction failures
+    // expire after NegativeCacheTtl so transient file locks can recover.
+    private readonly Dictionary<string, CacheEntry> _iconCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> _lruOrder = new();
     private readonly Dictionary<string, TaskCompletionSource<ImageSource?>> _inFlight = new(StringComparer.OrdinalIgnoreCase);
 
     public string? GetProcessImagePath(uint pid)
@@ -66,7 +82,7 @@ public sealed class IconService
         Task<ImageSource?> task;
         lock (_cacheGate)
         {
-            if (_iconCache.TryGetValue(exePath, out ImageSource? cached))
+            if (TryGetCacheEntryLocked(exePath, out ImageSource? cached))
                 return Task.FromResult(cached);
             if (!_inFlight.TryGetValue(exePath, out TaskCompletionSource<ImageSource?>? completion))
             {
@@ -118,7 +134,7 @@ public sealed class IconService
             }
             lock (_cacheGate)
             {
-                _iconCache[work.Path] = result;
+                PutCacheEntryLocked(work.Path, result);
                 _inFlight.Remove(work.Path);
             }
             work.Completion.TrySetResult(result);
@@ -139,7 +155,60 @@ public sealed class IconService
         }
 
         lock (_cacheGate)
-            return _iconCache.TryGetValue(exePath, out icon);
+            return TryGetCacheEntryLocked(exePath, out icon);
+    }
+
+    private bool TryGetCacheEntryLocked(string exePath, out ImageSource? icon)
+    {
+        if (!_iconCache.TryGetValue(exePath, out CacheEntry? entry))
+        {
+            icon = null;
+            return false;
+        }
+
+        if (entry.Icon == null && (_clockMs() - entry.CachedAtMs) >= (long)NegativeCacheTtl.TotalMilliseconds)
+        {
+            _lruOrder.Remove(entry.Node);
+            _iconCache.Remove(exePath);
+            icon = null;
+            return false;
+        }
+
+        if (!ReferenceEquals(_lruOrder.First, entry.Node))
+        {
+            _lruOrder.Remove(entry.Node);
+            _lruOrder.AddFirst(entry.Node);
+        }
+
+        icon = entry.Icon;
+        return true;
+    }
+
+    private void PutCacheEntryLocked(string exePath, ImageSource? icon)
+    {
+        long now = _clockMs();
+        if (_iconCache.TryGetValue(exePath, out CacheEntry? existing))
+        {
+            existing.Icon = icon;
+            existing.CachedAtMs = now;
+            if (!ReferenceEquals(_lruOrder.First, existing.Node))
+            {
+                _lruOrder.Remove(existing.Node);
+                _lruOrder.AddFirst(existing.Node);
+            }
+            return;
+        }
+
+        var node = new LinkedListNode<string>(exePath);
+        _lruOrder.AddFirst(node);
+        _iconCache[exePath] = new CacheEntry(icon, now, node);
+
+        while (_iconCache.Count > MaximumCachedIcons && _lruOrder.Last != null)
+        {
+            LinkedListNode<string> evicted = _lruOrder.Last;
+            _lruOrder.RemoveLast();
+            _iconCache.Remove(evicted.Value);
+        }
     }
 
     private ImageSource? ExtractFileIcon(string exePath)
@@ -154,7 +223,7 @@ public sealed class IconService
             // opposed to 0 (no icons in file) — distinguishable only because
             // the import now declares SetLastError.
             if (count == 0xFFFFFFFF)
-                _log.Log($"ExtractIconEx failed for '{exePath}': {NativeMethods.FormatLastError()}");
+                _log.Log($"ExtractIconEx failed for '{DiagnosticEnvironmentService.RedactPath(exePath)}': {NativeMethods.FormatLastError()}");
             IntPtr hIcon = hSmall != IntPtr.Zero ? hSmall : hLarge;
             if (hIcon == IntPtr.Zero)
                 return null;

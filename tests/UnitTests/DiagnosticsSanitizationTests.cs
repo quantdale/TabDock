@@ -37,12 +37,50 @@ public class DiagnosticsSanitizationTests
     }
 
     [Fact]
-    public void SanitizeText_UrlCredentials_AreRedactedButHostSurvives()
+    public void SanitizeText_UrlCredentials_AreRedactedButNonHttpHostSurvives()
     {
-        string sanitized = DiagnosticEnvironmentService.SanitizeText("feed=https://alice:s3cret-pw@example.com/updates");
+        string sanitized = DiagnosticEnvironmentService.SanitizeText("feed=ftp://alice:s3cret-pw@example.com/updates");
         Assert.DoesNotContain("alice", sanitized, StringComparison.Ordinal);
         Assert.DoesNotContain("s3cret-pw", sanitized, StringComparison.Ordinal);
         Assert.Contains("example.com", sanitized, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("visit https://alice:s3cret-pw@example.com/private?token=abc done")]
+    [InlineData("visit https://intranet.corp.local/docs/payroll done")]
+    [InlineData("visit http://10.0.0.5:8080/admin done")]
+    public void SanitizeText_BareHttpUrls_AreRedactedToPlaceholder(string line)
+    {
+        string sanitized = DiagnosticEnvironmentService.SanitizeText(line);
+        Assert.Contains("<url>", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("http://", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("https://", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("done", sanitized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SanitizeText_MachineName_IsRedactedAsWholeToken()
+    {
+        string machine = Environment.MachineName;
+        if (string.IsNullOrWhiteSpace(machine) || machine.Length < 2)
+            return;
+
+        string sanitized = DiagnosticEnvironmentService.SanitizeText($"host={machine} status=ok");
+        Assert.DoesNotContain(machine, sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<machine>", sanitized, StringComparison.Ordinal);
+        Assert.Contains("status=ok", sanitized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SanitizeText_AbsolutePathRedaction_PreservesTrailingDiagnosticTokens()
+    {
+        string sanitized = DiagnosticEnvironmentService.SanitizeText(
+            @"failed at C:\Program Files\Demo App\guest.exe reason=timeout, next=retry");
+        Assert.DoesNotContain("Demo App", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("guest.exe", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<path>", sanitized, StringComparison.Ordinal);
+        Assert.Contains("reason=timeout", sanitized, StringComparison.Ordinal);
+        Assert.Contains("next=retry", sanitized, StringComparison.Ordinal);
     }
 
     [Fact]

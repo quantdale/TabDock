@@ -204,6 +204,16 @@ closed). A PASS smoke is recorded there as:
     "status": "<PASS only after docs/release/mixed-dpi-qualification.md>",
     "completedAt": "...",
     "operator": "...",
+    "qualificationBundle": "qualification/qualification-bundle.json",
+    "runManifestSha256": "<64-hex SHA-256 of run-manifest.json>",
+    "observedTopology": {
+      "syntheticTopology": false,
+      "replayOnly": false,
+      "monitors": [
+        { "dpi": 96, "scalePercent": 100 },
+        { "dpi": 144, "scalePercent": 150 }
+      ]
+    },
     "evidence": "..."
   },
   "windowsCompatibility": {
@@ -213,6 +223,10 @@ closed). A PASS smoke is recorded there as:
       "build": "<Windows 10 x64 build, e.g. 10.0.19045.x>",
       "operator": "...",
       "completedAt": "...",
+      "qualificationBundle": "qualification/win10/qualification-bundle.json",
+      "runManifestSha256": "<64-hex SHA-256>",
+      "syntheticTopology": false,
+      "replayOnly": false,
       "nativeAbiEvidence": "<--selftest-native-abi PASS ... environment report>",
       "evidence": "..."
     },
@@ -221,6 +235,10 @@ closed). A PASS smoke is recorded there as:
       "build": "<Windows 11 build, e.g. 10.0.26200>",
       "operator": "...",
       "completedAt": "...",
+      "qualificationBundle": "qualification/win11/qualification-bundle.json",
+      "runManifestSha256": "<64-hex SHA-256>",
+      "syntheticTopology": false,
+      "replayOnly": false,
       "nativeAbiEvidence": "<--selftest-native-abi PASS ... environment report>",
       "evidence": "..."
     }

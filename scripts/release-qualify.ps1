@@ -361,8 +361,13 @@ try {
         }
     }
     elseif (-not $SkipOpenSpec) {
-        $openSpec = if (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf) { $OpenSpecLocal }
-                   else { (Get-Command openspec -ErrorAction SilentlyContinue)?.Source }
+        $openSpec = if (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf) {
+            $OpenSpecLocal
+        }
+        else {
+            $globalOpenSpec = Get-Command openspec -ErrorAction SilentlyContinue
+            if ($null -ne $globalOpenSpec) { $globalOpenSpec.Source } else { $null }
+        }
         if ($null -ne $openSpec) {
             Invoke-Step 'OpenSpec validation' {
                 & $openSpec validate --all --no-interactive

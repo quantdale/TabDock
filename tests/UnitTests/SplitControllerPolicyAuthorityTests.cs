@@ -54,6 +54,8 @@ public class SplitControllerPolicyAuthorityTests
         };
     }
 
+    private static string Id(string name) => SplitPresentationController.IdOf(W(name));
+
     private static (SplitPresentationController Controller, FakePresentationOps Ops) Create(
         Func<CapturedWindow, bool>? isCurrent = null)
     {
@@ -76,7 +78,7 @@ public class SplitControllerPolicyAuthorityTests
 
         Assert.True(controller.DefinePair(W("A"), W("B"), W("A")).Committed);
 
-        AssertState(controller, SplitPresentationPolicy.DefinePair("1", "2", "1", generation: 0));
+        AssertState(controller, SplitPresentationPolicy.DefinePair(Id("A"), Id("B"), Id("A"), generation: 0));
         Assert.Equal(1, controller.Generation);
     }
 
@@ -89,7 +91,7 @@ public class SplitControllerPolicyAuthorityTests
 
         Assert.True(controller.DefinePair(W("C"), W("D"), W("C")).Committed);
 
-        AssertState(controller, SplitPresentationPolicy.Reconfigure(before, "3", "4"));
+        AssertState(controller, SplitPresentationPolicy.Reconfigure(before, Id("C"), Id("D"), Id("C")));
         Assert.Equal(2, controller.Generation);
     }
 
@@ -102,7 +104,7 @@ public class SplitControllerPolicyAuthorityTests
 
         Assert.True(controller.SuspendForGuest(W("C")));
 
-        AssertState(controller, SplitPresentationPolicy.SelectNonMember(before, "3"));
+        AssertState(controller, SplitPresentationPolicy.SelectNonMember(before, Id("C")));
         Assert.Equal(2, controller.Generation);
     }
 
@@ -117,7 +119,7 @@ public class SplitControllerPolicyAuthorityTests
 
         Assert.True(controller.ResumeMember(b, c));
 
-        AssertState(controller, SplitPresentationPolicy.SelectMember(before, "2"));
+        AssertState(controller, SplitPresentationPolicy.SelectMember(before, Id("B")));
         Assert.Equal(3, controller.Generation);
     }
 
@@ -146,7 +148,7 @@ public class SplitControllerPolicyAuthorityTests
         // be decided by hand in the controller with the policy result discarded).
         controller.CommitExplicitExit(W("B"));
 
-        AssertState(controller, SplitPresentationPolicy.ExplicitExit(before, "2"));
+        AssertState(controller, SplitPresentationPolicy.ExplicitExit(before, Id("B")));
         Assert.Equal(2, controller.Generation);
     }
 
@@ -162,7 +164,7 @@ public class SplitControllerPolicyAuthorityTests
 
         controller.HandleMemberRemoved(removedName == "A" ? a : b);
 
-        AssertState(controller, SplitPresentationPolicy.RemoveMember(before, removedName == "A" ? "1" : "2"));
+        AssertState(controller, SplitPresentationPolicy.RemoveMember(before, removedName == "A" ? Id("A") : Id("B")));
     }
 
     [Fact]
@@ -178,7 +180,7 @@ public class SplitControllerPolicyAuthorityTests
 
         // The dormant non-member stays active; the surviving member does NOT
         // get promoted (policy authority, previously re-derived by hand here).
-        AssertState(controller, SplitPresentationPolicy.RemoveMember(before, "1"));
+        AssertState(controller, SplitPresentationPolicy.RemoveMember(before, Id("A")));
         Assert.Equal(3, controller.Generation);
     }
 
@@ -192,7 +194,7 @@ public class SplitControllerPolicyAuthorityTests
 
         controller.FocusMember(b);
 
-        AssertState(controller, SplitPresentationPolicy.FocusMember(before, "2"));
+        AssertState(controller, SplitPresentationPolicy.FocusMember(before, Id("B")));
         Assert.Equal(1, controller.Generation); // focus switch is not a world transition
     }
 
@@ -301,12 +303,12 @@ public class SplitControllerPolicyAuthorityTests
 
         // Cross-check every stage against the pure policy chain as a whole.
         AssertState(controller,
-            SplitPresentationPolicy.DefinePair("4", "5", "4",
+            SplitPresentationPolicy.DefinePair(Id("D"), Id("E"), Id("D"),
                 SplitPresentationPolicy.ExplicitExit(
                     SplitPresentationPolicy.SelectMember(
                         SplitPresentationPolicy.SelectNonMember(
-                            SplitPresentationPolicy.DefinePair("1", "2", "1", 0), "3"), "2"),
-                    "1").Generation));
+                            SplitPresentationPolicy.DefinePair(Id("A"), Id("B"), Id("A"), 0), Id("C")), Id("B")),
+                    Id("A")).Generation));
     }
 
     // ---- stale-settle suppression -------------------------------------------
@@ -347,11 +349,11 @@ public class SplitControllerPolicyAuthorityTests
         var (controller, _) = Create();
 
         controller.SelectGuest(a);
-        AssertState(controller, SplitPresentationPolicy.SelectGuest(SplitPresentationPolicy.NoPair(), "1"));
+        AssertState(controller, SplitPresentationPolicy.SelectGuest(SplitPresentationPolicy.NoPair(), Id("A")));
 
         SplitPresentationState before = controller.ToState();
         controller.SelectGuest(b); // ordinary standalone tab switch
-        AssertState(controller, SplitPresentationPolicy.SelectGuest(before, "2"));
+        AssertState(controller, SplitPresentationPolicy.SelectGuest(before, Id("B")));
     }
 
     [Fact]
@@ -365,7 +367,7 @@ public class SplitControllerPolicyAuthorityTests
 
         controller.SelectGuest(d);
 
-        AssertState(controller, SplitPresentationPolicy.SelectGuest(before, "4"));
+        AssertState(controller, SplitPresentationPolicy.SelectGuest(before, Id("D")));
         Assert.True(controller.IsRelationshipDefined); // relationship survives
         Assert.False(controller.IsPresented);
         Assert.Same(d, controller.Foreground);
@@ -408,5 +410,45 @@ public class SplitControllerPolicyAuthorityTests
         dormant.Clear();
         Assert.False(dormant.IsRelationshipDefined);
         Assert.Null(dormant.Foreground); // no ghost non-member survives teardown
+    }
+
+    [Fact]
+    public void RecycledHwnd_DistinctCaptureTokens_ProduceDistinctPolicyIds()
+    {
+        var first = new CapturedWindow { Hwnd = new IntPtr(0x100), WindowIdentityToken = 1001 };
+        var recycled = new CapturedWindow { Hwnd = new IntPtr(0x100), WindowIdentityToken = 2002 };
+
+        Assert.NotEqual(
+            SplitPresentationController.IdOf(first),
+            SplitPresentationController.IdOf(recycled));
+    }
+
+    [Fact]
+    public void FocusMember_WhenDormant_IsNoOp()
+    {
+        CapturedWindow a = W("A"), b = W("B"), c = W("C");
+        var (controller, _) = Create();
+        controller.DefinePair(a, b, a);
+        controller.SuspendForGuest(c);
+        SplitPresentationState before = controller.ToState();
+
+        controller.FocusMember(b);
+
+        AssertState(controller, before);
+        Assert.Same(c, controller.Foreground);
+    }
+
+    [Fact]
+    public void Reconfigure_WithExplicitRightFocus_PreservesRequestedFocus()
+    {
+        CapturedWindow a = W("A"), b = W("B"), c = W("C"), d = W("D");
+        var (controller, _) = Create();
+        controller.DefinePair(a, b, a);
+        SplitPresentationState before = controller.ToState();
+
+        Assert.True(controller.DefinePair(c, d, d).Committed);
+
+        AssertState(controller, SplitPresentationPolicy.Reconfigure(before, Id("C"), Id("D"), Id("D")));
+        Assert.Same(d, controller.Foreground);
     }
 }

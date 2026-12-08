@@ -145,12 +145,44 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
     "status": "PASS",
     "completedAt": "<ISO-8601 timestamp>",
     "operator": "<human identity>",
+    "qualificationBundle": "qualification/qualification-bundle.json",
+    "runManifestSha256": "<64-hex SHA-256 of run-manifest.json>",
+    "observedTopology": {
+      "syntheticTopology": false,
+      "replayOnly": false,
+      "monitors": [
+        { "dpi": 96, "scalePercent": 100 },
+        { "dpi": 144, "scalePercent": 150 }
+      ]
+    },
     "evidence": "16 scenarios PASS with per-scenario evidence JSON in <evidence-dir>; monitors 100% + 150%; machine OS build <build>"
   },
   "windowsCompatibility": {
     "status": "PASS",
-    "windows10": { "status": "PASS", "build": "<Windows 10 x64 build>", "operator": "...", "completedAt": "...", "nativeAbiEvidence": "...", "evidence": "..." },
-    "windows11": { "status": "PASS", "build": "<Windows 11 build>", "operator": "...", "completedAt": "...", "nativeAbiEvidence": "...", "evidence": "..." }
+    "windows10": {
+      "status": "PASS",
+      "build": "<Windows 10 x64 build>",
+      "operator": "...",
+      "completedAt": "...",
+      "qualificationBundle": "qualification/win10/qualification-bundle.json",
+      "runManifestSha256": "<64-hex SHA-256>",
+      "syntheticTopology": false,
+      "replayOnly": false,
+      "nativeAbiEvidence": "...",
+      "evidence": "..."
+    },
+    "windows11": {
+      "status": "PASS",
+      "build": "<Windows 11 build>",
+      "operator": "...",
+      "completedAt": "...",
+      "qualificationBundle": "qualification/win11/qualification-bundle.json",
+      "runManifestSha256": "<64-hex SHA-256>",
+      "syntheticTopology": false,
+      "replayOnly": false,
+      "nativeAbiEvidence": "...",
+      "evidence": "..."
+    }
   }
 }
 ```

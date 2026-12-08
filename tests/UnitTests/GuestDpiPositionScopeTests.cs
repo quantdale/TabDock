@@ -173,6 +173,24 @@ public class GuestDpiPositionScopeTests : IDisposable
 
         var scope = GuestDpiPositionScope.EnterForWindows(new IntPtr(0x1111), new IntPtr(0x2222));
         Assert.False(scope.IsAvailable);
+        Assert.True(scope.IsMixedAwarenessFallback);
+        Assert.Equal(0, setCalls);
+    }
+
+    [Fact]
+    public void SystemAndPerMonitorPair_IsAvailable_WithZeroContextSwitches()
+    {
+        GuestDpiPositionScope.GetWindowDpiAwarenessContextImpl = hwnd =>
+            hwnd == new IntPtr(0x1111) ? new IntPtr(0xA1) : new IntPtr(0xA2);
+        GuestDpiPositionScope.GetAwarenessFromDpiAwarenessContextImpl = ctx =>
+            ctx == new IntPtr(0xA1) ? DpiCapturePolicy.DpiAwarenessSystem : DpiCapturePolicy.DpiAwarenessPerMonitor;
+
+        int setCalls = 0;
+        GuestDpiPositionScope.SetThreadDpiAwarenessContextImpl = _ => { setCalls++; return new IntPtr(1); };
+
+        using var scope = GuestDpiPositionScope.EnterForWindows(new IntPtr(0x1111), new IntPtr(0x2222));
+        Assert.True(scope.IsAvailable);
+        Assert.False(scope.IsMixedAwarenessFallback);
         Assert.Equal(0, setCalls);
     }
 

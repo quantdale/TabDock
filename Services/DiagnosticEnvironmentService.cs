@@ -19,8 +19,12 @@ namespace TabDock.Services;
 public static class DiagnosticEnvironmentService
 {
     private static readonly Regex s_absolutePath = new(
-        @"(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\r\n""'<>|]+",
+        @"(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\\\\)[^\r\n""'<>|,;)\]}]+?(?=\s+[A-Za-z_][A-Za-z0-9_.-]*[=:]|[\r\n""'<>|,;)\]}]|$)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex s_bareUrl = new(
+        @"\bhttps?://[^\s""'<>|)\]},;]+",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly JsonSerializerOptions s_indentedJsonOptions = new() { WriteIndented = true };
     private static readonly Regex s_bearerValue = new(
         @"\bBearer\s+[^,\s}\]]+",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -318,10 +322,6 @@ public static class DiagnosticEnvironmentService
         if (!string.IsNullOrWhiteSpace(localAppData))
             result = ReplacePathVariants(result, localAppData, "%LOCALAPPDATA%");
 
-        string userName = Environment.UserName;
-        if (!string.IsNullOrWhiteSpace(userName))
-            result = UsernameTokenRegex(userName).Replace(result, "<user>");
-
         string domainUser = Environment.UserDomainName + "\\" + Environment.UserName;
         if (!string.IsNullOrWhiteSpace(Environment.UserDomainName)
             && !string.IsNullOrWhiteSpace(Environment.UserName))
@@ -329,7 +329,25 @@ public static class DiagnosticEnvironmentService
             result = ReplacePathVariants(result, domainUser, "<user>");
         }
 
+        string userName = Environment.UserName;
+        if (!string.IsNullOrWhiteSpace(userName))
+            result = UsernameTokenRegex(userName).Replace(result, "<user>");
+
+        string machineName = Environment.MachineName;
+        if (!string.IsNullOrWhiteSpace(machineName) && machineName.Length >= 2)
+            result = UsernameTokenRegex(machineName).Replace(result, "<machine>");
+
+        string userDomainName = Environment.UserDomainName;
+        if (!string.IsNullOrWhiteSpace(userDomainName)
+            && userDomainName.Length >= 2
+            && !string.Equals(userDomainName, machineName, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(userDomainName, userName, StringComparison.OrdinalIgnoreCase))
+        {
+            result = UsernameTokenRegex(userDomainName).Replace(result, "<domain>");
+        }
+
         result = s_absolutePath.Replace(result, "<path>");
+        result = s_bareUrl.Replace(result, "<url>");
         result = s_urlCredentials.Replace(result, "$1<redacted>@");
         // Bearer values are removed before the keyword pass so an
         // "Authorization: Bearer <token>" pair cannot leak the token as the
@@ -353,7 +371,7 @@ public static class DiagnosticEnvironmentService
             if (root == null)
                 return SanitizeText(json);
             root = SanitizeJsonNode(root)!;
-            return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            return root.ToJsonString(s_indentedJsonOptions);
         }
         catch (JsonException)
         {

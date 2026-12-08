@@ -305,6 +305,8 @@ internal sealed class ProductStorage
     /// qualification evidence must exclude personal paths, so only the
     /// transient marker inside the disposable tree carries them.
     /// </summary>
+    private static readonly JsonSerializerOptions s_indentedJsonOptions = new() { WriteIndented = true };
+
     internal static void WriteRunMarker(string root, string runId, string candidatePath)
     {
         var marker = new JsonObject
@@ -317,7 +319,7 @@ internal sealed class ProductStorage
         };
         File.WriteAllText(
             Path.Combine(root, MarkerFileName),
-            marker.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            marker.ToJsonString(s_indentedJsonOptions));
     }
 
     /// <summary>

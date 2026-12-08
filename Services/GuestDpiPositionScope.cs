@@ -22,15 +22,23 @@ internal readonly struct GuestDpiPositionScope : IDisposable
     private readonly IntPtr _previousContext;
     private readonly bool _restore;
 
-    private GuestDpiPositionScope(IntPtr previousContext, bool restore, bool available)
+    private GuestDpiPositionScope(IntPtr previousContext, bool restore, bool available, bool isMixedAwarenessFallback = false)
     {
         _previousContext = previousContext;
         _restore = restore;
         IsAvailable = available;
+        IsMixedAwarenessFallback = isMixedAwarenessFallback;
     }
 
     /// <summary>Whether the caller may safely issue the position operation.</summary>
     public bool IsAvailable { get; }
+
+    /// <summary>
+    /// True when an atomic multi-window scope intentionally deferred to per-guest
+    /// fallback because one participant requires the DPI-unaware thread context
+    /// while another requires an aware context (not a Win32 failure).
+    /// </summary>
+    public bool IsMixedAwarenessFallback { get; }
 
     /// <summary>
     /// Enters the target guest's coordinate context. A known aware guest needs
@@ -52,10 +60,16 @@ internal readonly struct GuestDpiPositionScope : IDisposable
     public static GuestDpiPositionScope EnterForWindows(IntPtr first, IntPtr second)
     {
         if (!TryGetAwareness(first, out int firstAwareness)
-            || !TryGetAwareness(second, out int secondAwareness)
-            || firstAwareness != secondAwareness)
+            || !TryGetAwareness(second, out int secondAwareness))
         {
             return Unavailable();
+        }
+
+        bool firstUnaware = firstAwareness == DpiCapturePolicy.DpiAwarenessUnaware;
+        bool secondUnaware = secondAwareness == DpiCapturePolicy.DpiAwarenessUnaware;
+        if (firstUnaware != secondUnaware)
+        {
+            return new GuestDpiPositionScope(IntPtr.Zero, restore: false, available: false, isMixedAwarenessFallback: true);
         }
 
         return EnterForAwareness(firstAwareness);

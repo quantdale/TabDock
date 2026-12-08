@@ -116,6 +116,41 @@ public class WinEventMonitorTests
     }
 
     [Fact]
+    public void NonReorderChildEvent_FastRejectsBeforeGetDesktopWindow()
+    {
+        string root = CreateRoot("TabDock-winevent-fastreject-test-");
+        SynchronizationContext? previous = SynchronizationContext.Current;
+        try
+        {
+            var context = new RecordingContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var api = new EventApi();
+            int desktopWindowCalls = 0;
+
+            using var log = new LoggingService(root);
+            using var monitor = new WinEventMonitor(
+                _ => null,
+                log,
+                api,
+                () => { desktopWindowCalls++; return new IntPtr(0xD); },
+                () => IntPtr.Zero);
+
+            Assert.True(monitor.Start());
+
+            api.Raise(new IntPtr(0x1234), NativeMethods.EVENT_OBJECT_NAMECHANGE, idObject: -4, idChild: 1);
+            api.Raise(new IntPtr(0x1234), NativeMethods.EVENT_OBJECT_LOCATIONCHANGE, idObject: 0, idChild: 2);
+
+            Assert.Equal(0, desktopWindowCalls);
+            Assert.Equal(0, context.PostCount);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+            DeleteRoot(root);
+        }
+    }
+
+    [Fact]
     public void RepresentativeStorm_MeasuresAdmissionAndDispatchRevalidationSeparately()
     {
         string root = CreateRoot("TabDock-winevent-metrics-test-");
