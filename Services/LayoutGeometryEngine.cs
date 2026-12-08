@@ -286,6 +286,42 @@ public static class LayoutGeometryEngine
         return Math.Clamp(result, 0.0, 1.0);
     }
 
+    /// <summary>
+    /// Computes the clamped dual-pane primary ratio directly from a physical
+    /// screen cursor coordinate relative to the content area's physical rect.
+    /// Idempotent across repeated drag ticks at the same screen coordinate
+    /// (immune to Thumb/Popup offset compounding) and signed-origin safe for
+    /// negative secondary-monitor coordinates.
+    /// </summary>
+    public static double ComputeRatioFromPhysicalCursor(
+        NativeMethods.RECT content,
+        LayoutPresetKind preset,
+        int cursorScreenX,
+        int cursorScreenY,
+        int firstMinPx,
+        int secondMinPx,
+        int dividerPx = 0)
+    {
+        bool isRows = preset == LayoutPresetKind.DualRows;
+        int effDiv = Math.Max(0, dividerPx);
+        int axisLength = isRows ? content.Height : content.Width;
+        if (axisLength <= 0)
+            return DefaultRatio;
+
+        double available = Math.Max(1.0, axisLength - effDiv);
+        double offset = isRows
+            ? (cursorScreenY - content.top - (effDiv / 2.0))
+            : (cursorScreenX - content.left - (effDiv / 2.0));
+        double desiredRatio = offset / available;
+
+        return ClampRatioForMinima(
+            desiredRatio,
+            axisLength,
+            firstMinPx,
+            secondMinPx,
+            effDiv);
+    }
+
     private static int ComputeFirstLength(int available, double ratio)
     {
         if (available <= 0)

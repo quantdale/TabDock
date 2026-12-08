@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using TabDock.Models;
 using TabDock.Services;
@@ -418,26 +419,109 @@ public partial class ContainerWindow
             LayoutGeometryEngine.DefaultRatio,
             GetCurrentDividerPhysicalPx());
 
+    internal static bool ShouldShowSplitDividerPopup(
+        bool isSplitPresented,
+        int dividerThicknessDip,
+        int dividerWidthPx,
+        int dividerHeightPx,
+        bool isContainerVisible,
+        bool isContainerMinimized,
+        bool isChromeInteractionActive,
+        bool isModalOpen,
+        bool isForegroundWithinWorkspace)
+    {
+        return isSplitPresented
+            && dividerThicknessDip > 0
+            && dividerWidthPx > 0
+            && dividerHeightPx > 0
+            && isContainerVisible
+            && !isContainerMinimized
+            && !isChromeInteractionActive
+            && !isModalOpen
+            && isForegroundWithinWorkspace;
+    }
+
+    private IntPtr GetSplitDividerPopupHwnd()
+    {
+        if (SplitDividerPopup?.Child is not Visual child)
+            return IntPtr.Zero;
+        return PresentationSource.FromVisual(child) is HwndSource source ? source.Handle : IntPtr.Zero;
+    }
+
+    private bool IsSplitWorkspaceForeground()
+    {
+        if (_containerHwnd == IntPtr.Zero)
+            return false;
+
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        ReadOnlySpan<IntPtr> guests = stackalloc IntPtr[]
+        {
+            _splitController.Left?.Hwnd ?? IntPtr.Zero,
+            _splitController.Right?.Hwnd ?? IntPtr.Zero,
+        };
+        return WindowShepherdService.IsForegroundWithinWorkspace(
+            foreground,
+            _containerHwnd,
+            guests,
+            ownedPopupHwnd: GetSplitDividerPopupHwnd());
+    }
+
+    private void SplitDividerPopup_Opened(object? sender, EventArgs e)
+    {
+        EnforceSplitDividerPopupNonTopmost();
+    }
+
+    /// <summary>
+    /// WPF Popups default to WS_EX_TOPMOST and reassert HWND_TOPMOST whenever
+    /// opened or repositioned. Strip WS_EX_TOPMOST and keep WS_EX_NOACTIVATE
+    /// so the divider stays in the normal z-order band and can never float
+    /// above unrelated desktop applications or steal activation.
+    /// </summary>
+    private void EnforceSplitDividerPopupNonTopmost()
+    {
+        IntPtr popupHwnd = GetSplitDividerPopupHwnd();
+        if (popupHwnd == IntPtr.Zero || !NativeMethods.IsWindow(popupHwnd))
+            return;
+
+        nint exStyle = NativeMethods.GetWindowLongPtr(popupHwnd, NativeMethods.GWL_EXSTYLE);
+        nint desiredStyle = (exStyle | (nint)NativeMethods.WS_EX_NOACTIVATE) & ~(nint)NativeMethods.WS_EX_TOPMOST;
+        if (desiredStyle != exStyle)
+            NativeMethods.SetWindowLongPtr(popupHwnd, NativeMethods.GWL_EXSTYLE, desiredStyle);
+
+        NativeMethods.SetWindowPos(
+            popupHwnd,
+            NativeMethods.HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE
+                | NativeMethods.SWP_NOSIZE
+                | NativeMethods.SWP_NOACTIVATE
+                | NativeMethods.SWP_NOOWNERZORDER);
+    }
+
     private void SyncSplitDividerPopup(LayoutPartitionResult partition)
     {
-        if (!IsSplitPresented
-            || _splitController.DividerThicknessDip <= 0
-            || partition.Dividers.Length == 0
-            || WindowState == WindowState.Minimized
-            || _modalElevation.IsModalOpen
-            || !IsVisible)
+        int dividerWidthPx = partition.Dividers.Length > 0 ? partition.Dividers[0].Width : 0;
+        int dividerHeightPx = partition.Dividers.Length > 0 ? partition.Dividers[0].Height : 0;
+
+        if (!ShouldShowSplitDividerPopup(
+                isSplitPresented: IsSplitPresented,
+                dividerThicknessDip: _splitController.DividerThicknessDip,
+                dividerWidthPx: dividerWidthPx,
+                dividerHeightPx: dividerHeightPx,
+                isContainerVisible: IsVisible,
+                isContainerMinimized: WindowState == WindowState.Minimized,
+                isChromeInteractionActive: IsContainerChromeInteractionActive(),
+                isModalOpen: _modalElevation.IsModalOpen,
+                isForegroundWithinWorkspace: IsSplitWorkspaceForeground()))
         {
             HideSplitDividerPopup();
             return;
         }
 
         NativeMethods.RECT divider = partition.Dividers[0];
-        if (divider.Width <= 0 || divider.Height <= 0)
-        {
-            HideSplitDividerPopup();
-            return;
-        }
-
         PresentationSource? source = PresentationSource.FromVisual(this);
         Matrix fromDevice = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
         Point topLeftDip = fromDevice.Transform(new Point(divider.left, divider.top));
@@ -454,6 +538,7 @@ public partial class ContainerWindow
         SplitDividerPopup.VerticalOffset = topLeftDip.Y;
         if (!SplitDividerPopup.IsOpen)
             SplitDividerPopup.IsOpen = true;
+        EnforceSplitDividerPopupNonTopmost();
     }
 
     private void HideSplitDividerPopup()
@@ -468,19 +553,22 @@ public partial class ContainerWindow
             return;
         if (!TryGetContentAreaScreenRect(out NativeMethods.RECT content) || content.Width <= 0 || content.Height <= 0)
             return;
+        if (!NativeMethods.GetCursorPos(out NativeMethods.POINT cursorPt))
+            return;
 
         bool isRows = _splitController.Preset == LayoutPresetKind.DualRows;
-        PresentationSource? source = PresentationSource.FromVisual(this);
-        Matrix toDevice = source?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-        Vector deltaPx = toDevice.Transform(new Vector(e.HorizontalChange, e.VerticalChange));
+        int firstMin = isRows ? _constraintMinLeftH : _constraintMinLeftW;
+        int secondMin = isRows ? _constraintMinRightH : _constraintMinRightW;
+        double clampedRatio = LayoutGeometryEngine.ComputeRatioFromPhysicalCursor(
+            content,
+            _splitController.Preset,
+            cursorPt.x,
+            cursorPt.y,
+            firstMin,
+            secondMin,
+            GetCurrentDividerPhysicalPx());
 
-        int dividerPx = GetCurrentDividerPhysicalPx();
-        int axisLength = isRows ? content.Height : content.Width;
-        int available = Math.Max(1, axisLength - dividerPx);
-        double currentPx = available * _splitController.PrimaryRatio;
-        double desiredRatio = (currentPx + (isRows ? deltaPx.Y : deltaPx.X)) / available;
-
-        ApplySplitRatio(desiredRatio, persist: false);
+        ApplySplitRatio(clampedRatio, persist: false);
     }
 
     private void SplitDividerThumb_DragCompleted(object sender, DragCompletedEventArgs e)
@@ -589,23 +677,28 @@ public partial class ContainerWindow
         RequestRelayout(ensureFinalPass: true);
     }
 
+    internal static PersistedLayoutState BuildPersistedLayoutState(SplitPresentationController controller)
+    {
+        var memberIds = new List<Guid>(2);
+        if (controller.Left != null)
+            memberIds.Add(controller.Left.TabId);
+        if (controller.Right != null)
+            memberIds.Add(controller.Right.TabId);
+
+        return LayoutPersistenceMapper.ToPersistedLayout(
+            controller.Preset,
+            controller.PrimaryRatio,
+            controller.DividerThicknessDip,
+            memberIds,
+            controller.IsRelationshipDefined);
+    }
+
     private void SyncPersistedLayoutState()
     {
         if (_settings != null && !_settings.Current.Layout.PersistSplitLayouts)
             return;
 
-        var memberIds = new List<Guid>(2);
-        if (_splitController.Left != null)
-            memberIds.Add(_splitController.Left.TabId);
-        if (_splitController.Right != null)
-            memberIds.Add(_splitController.Right.TabId);
-
-        Group.PersistedLayout = LayoutPersistenceMapper.ToPersistedLayout(
-            _splitController.Preset,
-            _splitController.PrimaryRatio,
-            _splitController.DividerThicknessDip,
-            memberIds,
-            _splitController.IsRelationshipDefined);
+        Group.PersistedLayout = BuildPersistedLayoutState(_splitController);
         _manager.SaveState();
     }
 }
