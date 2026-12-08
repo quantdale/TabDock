@@ -1,5 +1,9 @@
 # TabDock agent state
 
+## 2026-12-08 product evolution Phase B — Gate A approved (`plan-rev-2026-12-08-phase-a-r2`), executing T1 (`PR-1`)
+
+Gate A approved `2026-12-08` on baseline `bbefa430a3e7f9f08dc64e4bdd1cdbd41b4ab91a` for all 7 OpenSpec changes (`plan-rev-2026-12-08-phase-a-r2`, see [MASTER_PLAN.md](plans/MASTER_PLAN.md)). Active campaign: **T1 (`t1-foundation-ci-and-native-hardening`, `PR-1`)** on branch `feat/t1-foundation-ci-and-native-hardening`, starting with P0 `F-001` (`tools/openspec` `cross-spawn@7.0.6` dev-toolchain CVEs). Session-cached `.NET 10.0.404` SDK (`_AgentArtifacts/TabDock/sessions/20261123-pi-successor/dotnet`, SHA-512 + Microsoft Authenticode `Valid`, thumbprint `BB793DB742624269BB5F4515BBE9A3DF418F588D`) used strictly via process-local `PATH`. External physical desktop, Windows 10/11 independent-machine, and DigiCert HSM signing/publication gates remain external.
+
 ## 2026-11-23 successor hardening — local work complete
 
 See the [campaign plan and evidence](plans/successor-hardening-2026-11-23.md). Migrated the self-contained artifact to .NET 10 LTS, fixed persistence salvage and inline search discoverability, and repaired portable qualification planning, tooling provenance and evidence privacy. Release/Debug passed 1,115 tests; native-free driver passed 211; release tooling passed 190; storage safety passed 24. Same-host unsigned candidate export/run/import passed with synthetic topology; the physical gate rejected that evidence. Resolve branch and SHA from Git. Qualified native desktop, an independent Windows matrix, real signing and publication remain external.
