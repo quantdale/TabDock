@@ -136,9 +136,14 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
   "candidateWorkflowRunId": "<Stage A prepare-release-candidate run ID>",
   "candidateArtifactName": "tabdock-candidate-<sha>-<run-id>",
   "qualificationBundle": {
-    "path": "qualification/qualification-bundle.json",
+    "relativePath": "qualification/qualification-bundle.json",
     "sha256": "<64-hex SHA-256 of qualification-bundle.json>",
-    "primaryRunManifestSha256": "<64-hex SHA-256 of primary run-manifest.json>"
+    "sourceCommitSha": "<exact 40-char candidate SHA>",
+    "candidateSha256": "<exact FINAL artifact SHA-256>",
+    "syntheticTopology": false,
+    "replayOnly": false,
+    "primaryRunManifestSha256": "<64-hex SHA-256 of primary run-manifest.json>",
+    "automatedOutcome": "PASS"
   },
   "finalWindowsHumanSmoke": {
     "status": "<PASS only after docs/release/final-smoke.md>",
@@ -162,10 +167,17 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
       "dpiValues": [96, 144]
     },
     "machineReport": {
-      "path": "qualification/mixed-dpi-machine-report.json",
-      "sha256": "<64-hex SHA-256 of machine report>",
+      "relativePath": "qualification/mixed-dpi/machine-report.json",
+      "reportSha256": "<64-hex SHA-256 of machine report>",
       "sourceCommitSha": "<exact 40-char candidate SHA>",
-      "artifactSha256": "<exact FINAL artifact SHA-256>"
+      "candidateSha256": "<exact FINAL artifact SHA-256>",
+      "osFamily": "Windows 11",
+      "architecture": "X64",
+      "nativeAbiResult": "PASS",
+      "verificationStatus": "PASS",
+      "qualificationBundleRelativePath": "qualification/mixed-dpi/qualification-bundle.json",
+      "qualificationBundleSha256": "<64-hex SHA-256 of mixed-dpi qualification-bundle.json>",
+      "runManifestSha256": "<64-hex SHA-256 of mixed-dpi run-manifest.json>"
     },
     "evidence": "16 scenarios PASS with per-scenario evidence JSON in <evidence-dir>; monitors 100% + 150%; machine OS build <build>"
   },
@@ -177,10 +189,17 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
       "operator": "...",
       "completedAt": "...",
       "machineReport": {
-        "path": "qualification/win10/machine-report.json",
-        "sha256": "<64-hex SHA-256>",
+        "relativePath": "qualification/win10/machine-report.json",
+        "reportSha256": "<64-hex SHA-256 of win10 machine report>",
         "sourceCommitSha": "<exact 40-char candidate SHA>",
-        "artifactSha256": "<exact FINAL artifact SHA-256>"
+        "candidateSha256": "<exact FINAL artifact SHA-256>",
+        "osFamily": "Windows 10",
+        "architecture": "X64",
+        "nativeAbiResult": "PASS",
+        "verificationStatus": "PASS",
+        "qualificationBundleRelativePath": "qualification/win10/qualification-bundle.json",
+        "qualificationBundleSha256": "<64-hex SHA-256 of win10 qualification-bundle.json>",
+        "runManifestSha256": "<64-hex SHA-256 of win10 run-manifest.json>"
       },
       "nativeAbiEvidence": "...",
       "evidence": "..."
@@ -191,10 +210,17 @@ proven above (any reuse with a different SHA/hash/run/artifact fails; any
       "operator": "...",
       "completedAt": "...",
       "machineReport": {
-        "path": "qualification/win11/machine-report.json",
-        "sha256": "<64-hex SHA-256>",
+        "relativePath": "qualification/win11/machine-report.json",
+        "reportSha256": "<64-hex SHA-256 of win11 machine report>",
         "sourceCommitSha": "<exact 40-char candidate SHA>",
-        "artifactSha256": "<exact FINAL artifact SHA-256>"
+        "candidateSha256": "<exact FINAL artifact SHA-256>",
+        "osFamily": "Windows 11",
+        "architecture": "X64",
+        "nativeAbiResult": "PASS",
+        "verificationStatus": "PASS",
+        "qualificationBundleRelativePath": "qualification/win11/qualification-bundle.json",
+        "qualificationBundleSha256": "<64-hex SHA-256 of win11 qualification-bundle.json>",
+        "runManifestSha256": "<64-hex SHA-256 of win11 run-manifest.json>"
       },
       "nativeAbiEvidence": "...",
       "evidence": "..."
