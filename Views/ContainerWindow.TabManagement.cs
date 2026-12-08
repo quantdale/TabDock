@@ -28,7 +28,7 @@ public partial class ContainerWindow
             ExitSplit(keepActive: survivor);
         }
 
-        return true;
+        return !IsSplitMember(member);
     }
 
     internal bool IsMemberVisibleInPresentation(CapturedWindow member)
@@ -256,8 +256,7 @@ public partial class ContainerWindow
             if (!tab.IsRenaming)
                 return;
 
-            DependencyObject? container = TabsListBox.ItemContainerGenerator.ContainerFromItem(tab);
-            TextBox? box = container == null ? null : FindVisualDescendant<TextBox>(container, "TabRenameBox");
+            TextBox? box = FindTabRenameBox(tab);
             if (box == null)
             {
                 tab.IsRenaming = false;
@@ -271,6 +270,25 @@ public partial class ContainerWindow
             Keyboard.Focus(box);
             box.SelectAll();
         }));
+    }
+
+    internal TextBox? FindTabRenameBox(TabViewModel tab)
+    {
+        DependencyObject? container = TabsListBox.ItemContainerGenerator.ContainerFromItem(tab);
+        if (container != null)
+            return FindVisualDescendant<TextBox>(container, "TabRenameBox");
+
+        SplitCompositeViewModel? composite = _viewModel.DisplayTabs
+            .OfType<SplitCompositeViewModel>()
+            .FirstOrDefault(c => ReferenceEquals(c.Left, tab) || ReferenceEquals(c.Right, tab));
+        if (composite == null)
+            return null;
+
+        DependencyObject? compositeContainer = TabsListBox.ItemContainerGenerator.ContainerFromItem(composite);
+        if (compositeContainer == null)
+            return null;
+
+        return FindVisualDescendant<TextBox>(compositeContainer, tb => ReferenceEquals(tb.DataContext, tab));
     }
 
     private void TabRenameBox_KeyDown(object sender, KeyEventArgs e)
@@ -324,9 +342,27 @@ public partial class ContainerWindow
     private void RestoreFocusToTabItem(TabViewModel tab)
     {
         if (TabsListBox.ItemContainerGenerator.ContainerFromItem(tab) is ListBoxItem item)
+        {
             item.Focus();
-        else
-            TabsListBox.Focus();
+            return;
+        }
+
+        SplitCompositeViewModel? composite = _viewModel.DisplayTabs
+            .OfType<SplitCompositeViewModel>()
+            .FirstOrDefault(c => ReferenceEquals(c.Left, tab) || ReferenceEquals(c.Right, tab));
+        if (composite != null
+            && TabsListBox.ItemContainerGenerator.ContainerFromItem(composite) is DependencyObject compositeContainer)
+        {
+            string sideTag = ReferenceEquals(composite.Left, tab) ? "LEFT" : "RIGHT";
+            Border? half = FindVisualDescendant<Border>(compositeContainer, b => b.Tag is string s && s == sideTag);
+            if (half != null)
+            {
+                half.Focus();
+                return;
+            }
+        }
+
+        TabsListBox.Focus();
     }
 
     private void TabsListBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -459,15 +495,35 @@ public partial class ContainerWindow
         QuickSwitcherControl.DataContext = vm;
 
         BeginChromePopup();
-        if (_containerHwnd != IntPtr.Zero)
-            _shepherd.RaiseContainerForChrome(_containerHwnd);
-
-        QuickSwitcherOverlay.IsOpen = true;
-        if (!QuickSwitcherOverlay.IsOpen)
+        bool containerRaised = false;
+        try
         {
-            EndChromePopup();
-            DetachQuickSwitcherViewModel();
+            if (_containerHwnd != IntPtr.Zero)
+            {
+                _shepherd.RaiseContainerForChrome(_containerHwnd);
+                containerRaised = true;
+            }
+
+            QuickSwitcherOverlay.IsOpen = true;
+            if (!QuickSwitcherOverlay.IsOpen)
+                CleanupFailedQuickSwitcherOpen(containerRaised);
         }
+        catch
+        {
+            if (!QuickSwitcherOverlay.IsOpen)
+                CleanupFailedQuickSwitcherOpen(containerRaised);
+            else
+                CloseQuickSwitcher(restoreFocus: false);
+            throw;
+        }
+    }
+
+    private void CleanupFailedQuickSwitcherOpen(bool containerRaised)
+    {
+        if (containerRaised && _containerHwnd != IntPtr.Zero)
+            _shepherd.RestoreContainerFromChrome(_containerHwnd);
+        EndChromePopup();
+        DetachQuickSwitcherViewModel();
     }
 
     private IReadOnlyList<QuickSwitcherCommand> BuildQuickSwitcherCommands()
@@ -602,13 +658,18 @@ public partial class ContainerWindow
 
     private static T? FindVisualDescendant<T>(DependencyObject root, string? name = null) where T : DependencyObject
     {
+        return FindVisualDescendant<T>(root, match => name == null || (match is FrameworkElement fe && fe.Name == name));
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject
+    {
         int count = VisualTreeHelper.GetChildrenCount(root);
         for (int i = 0; i < count; i++)
         {
             DependencyObject child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match && (name == null || (child is FrameworkElement fe && fe.Name == name)))
+            if (child is T match && predicate(match))
                 return match;
-            T? nested = FindVisualDescendant<T>(child, name);
+            T? nested = FindVisualDescendant(child, predicate);
             if (nested != null)
                 return nested;
         }

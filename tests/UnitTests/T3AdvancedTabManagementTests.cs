@@ -416,6 +416,166 @@ public sealed class T3AdvancedTabManagementTests
         Assert.Same(source, owner);
     }
 
+    [Fact]
+    public void TransferTab_PresentationFailure_KeepsViewModelsInSyncAndDoesNotRaiseEmptiedByPopOut()
+    {
+        using var fx = new WorkspaceFixture(2);
+        var source = new Group { Name = "SingleTabSource" };
+        var target = new Group { Name = "Target" };
+        CapturedWindow moving = fx.InitialMembers[0];
+        source.Members.Add(moving);
+        target.Members.Add(fx.InitialMembers[1]);
+        source.ActiveIndex = 0;
+        target.ActiveIndex = 0;
+        fx.Manager.Groups.Add(source);
+        fx.Manager.Groups.Add(target);
+
+        var sourceVm = new GroupViewModel(source, fx.Manager, fx.Icons, fx.Log);
+        var targetVm = new GroupViewModel(target, fx.Manager, fx.Icons, fx.Log);
+        bool emptiedRaised = false;
+        sourceVm.EmptiedByPopOut += (_, _) => emptiedRaised = true;
+
+        TabTransferOutcome outcome = fx.Manager.TransferTab(
+            source,
+            target,
+            moving,
+            isVisibleInSource: _ => false,
+            activateInTarget: (_, _) => throw new InvalidOperationException("Simulated target activation failure"));
+
+        Assert.Equal(TabTransferOutcome.RolledBackOnError, outcome);
+        Assert.False(emptiedRaised);
+        Assert.Contains(sourceVm.Tabs, t => ReferenceEquals(t.Model, moving));
+        Assert.DoesNotContain(targetVm.Tabs, t => ReferenceEquals(t.Model, moving));
+        Assert.Single(source.Members);
+        Assert.Same(moving, source.Members[0]);
+        Assert.Single(target.Members);
+        Assert.Same(fx.InitialMembers[1], target.Members[0]);
+
+        sourceVm.Detach();
+        targetVm.Detach();
+    }
+
+    [Fact]
+    public void PrepareMemberForTransfer_AbortedSplitExitOnRecoveryPending_FailsClosedAndAbortsTransfer()
+    {
+        StaDispatcherFixture.Run(_ =>
+        {
+            using var fx = new WorkspaceFixture(3);
+            var source = new Group { Name = "SplitSource" };
+            var target = new Group { Name = "Target" };
+            CapturedWindow left = fx.InitialMembers[0];
+            CapturedWindow right = fx.InitialMembers[1];
+            source.Members.Add(left);
+            source.Members.Add(right);
+            target.Members.Add(fx.InitialMembers[2]);
+            fx.Manager.Groups.Add(source);
+            fx.Manager.Groups.Add(target);
+
+            var sourceVm = new GroupViewModel(source, fx.Manager, fx.Icons, fx.Log);
+            ResourceDictionary appResources = LoadAppResources();
+            var windowResources = new ResourceDictionary();
+            windowResources.MergedDictionaries.Add(appResources);
+            var host = new ContainerWindow(sourceVm, fx.Manager, fx.Shepherd, fx.Log, fx.Icons, windowResources);
+
+            SplitTransitionResult entered = host.SplitController.DefinePair(left, right, focusedMember: left);
+            Assert.True(entered.Committed);
+            Assert.True(host.SplitController.IsPresented);
+
+            // Force ExitSplit's Hide(left) to fail closed with RecoveryPending.
+            fx.IdentityByHwnd[left.Hwnd].ThrowOnExecutableProbe = true;
+
+            Assert.False(host.PrepareMemberForTransfer(left));
+            Assert.True(host.SplitController.IsPresented);
+            Assert.True(host.SplitController.IsMember(left));
+
+            // End-to-end through TransferTab: transfer is aborted with source ownership intact.
+            // Reset ThrowOnExecutableProbe until PrepareMemberForTransfer runs so pre-flight identity passes.
+            fx.IdentityByHwnd[left.Hwnd].ThrowOnExecutableProbe = false;
+            TabTransferOutcome outcome = fx.Manager.TransferTab(
+                source,
+                target,
+                left,
+                prepareSourceSplitExit: member =>
+                {
+                    fx.IdentityByHwnd[member.Hwnd].ThrowOnExecutableProbe = true;
+                    return host.PrepareMemberForTransfer(member);
+                },
+                isVisibleInSource: _ => false);
+
+            Assert.Equal(TabTransferOutcome.RolledBackOnError, outcome);
+            Assert.Contains(left, source.Members);
+            Assert.DoesNotContain(left, target.Members);
+            Assert.True(host.SplitController.IsPresented);
+
+            sourceVm.Detach();
+        });
+    }
+
+    [Fact]
+    public void InlineTabRename_SplitCompositeMembers_ResolvesBoxAndCommitsCustomLabel()
+    {
+        StaDispatcherFixture.Run(_ =>
+        {
+            using var fx = new WorkspaceFixture(3);
+            var group = new Group { Name = "SplitRename" };
+            foreach (CapturedWindow cw in fx.InitialMembers)
+                group.Members.Add(cw);
+            fx.Manager.Groups.Add(group);
+
+            var vm = new GroupViewModel(group, fx.Manager, fx.Icons, fx.Log);
+            vm.SetSplitComposite(vm.Tabs[0], vm.Tabs[1]);
+
+            ResourceDictionary appResources = LoadAppResources();
+            var windowResources = new ResourceDictionary();
+            windowResources.MergedDictionaries.Add(appResources);
+            var host = new ContainerWindow(vm, fx.Manager, fx.Shepherd, fx.Log, fx.Icons, windowResources);
+            var root = (FrameworkElement)host.Content;
+            root.DataContext = vm;
+            root.Resources.MergedDictionaries.Add(appResources);
+            root.Measure(new Size(980, 640));
+            root.Arrange(new Rect(0, 0, 980, 640));
+            root.UpdateLayout();
+
+            // Rename right split member
+            TabViewModel rightTab = vm.Tabs[1];
+            host.BeginTabRename(rightTab);
+            host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+
+            Assert.True(rightTab.IsRenaming);
+            TextBox? rightBox = host.FindTabRenameBox(rightTab);
+            Assert.NotNull(rightBox);
+            Assert.Same(rightTab, rightBox!.DataContext);
+            Assert.Equal(Visibility.Visible, rightBox.Visibility);
+
+            rightBox.Text = "Right Split Renamed";
+            rightBox.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, rightBox));
+
+            Assert.False(rightTab.IsRenaming);
+            Assert.Equal("Right Split Renamed", rightTab.Title);
+            Assert.Equal("Right Split Renamed", fx.InitialMembers[1].CustomLabel);
+
+            // Rename left split member
+            TabViewModel leftTab = vm.Tabs[0];
+            host.BeginTabRename(leftTab);
+            host.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+
+            Assert.True(leftTab.IsRenaming);
+            TextBox? leftBox = host.FindTabRenameBox(leftTab);
+            Assert.NotNull(leftBox);
+            Assert.Same(leftTab, leftBox!.DataContext);
+            Assert.Equal(Visibility.Visible, leftBox.Visibility);
+
+            leftBox.Text = "Left Split Renamed";
+            leftBox.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, leftBox));
+
+            Assert.False(leftTab.IsRenaming);
+            Assert.Equal("Left Split Renamed", leftTab.Title);
+            Assert.Equal("Left Split Renamed", fx.InitialMembers[0].CustomLabel);
+
+            vm.Detach();
+        });
+    }
+
     // =========================================================================
     // Task 2.2: Bulk Detach Others skips pinned tabs
     // =========================================================================

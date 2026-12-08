@@ -863,7 +863,12 @@ _shepherd.HideProvenance = hideProvenance;
                 targetIndex: null,
                 prepareSourceSplitExit: sourceContainer != null ? sourceContainer.PrepareMemberForTransfer : null,
                 isVisibleInSource: sourceContainer != null ? sourceContainer.IsMemberVisibleInPresentation : null,
-                activateInTarget: (_, _) => targetContainer.Activate());
+                activateInTarget: (_, _) =>
+                {
+                    if (targetContainer.WindowState == WindowState.Minimized)
+                        targetContainer.WindowState = WindowState.Normal;
+                    targetContainer.Activate();
+                });
 
             if (outcome != TabTransferOutcome.Succeeded)
             {
@@ -1299,6 +1304,8 @@ _shepherd.HideProvenance = hideProvenance;
         {
             registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
             registered.NewGroupRequested -= OnContainerNewGroupRequested;
+            registered.TabTransferRequested -= OnContainerTabTransferRequested;
+            registered.TabActivationRequested -= OnContainerTabActivationRequested;
             _containers.Remove(groupId);
         }
         _log.Log($"Container closed for group {groupId}.");

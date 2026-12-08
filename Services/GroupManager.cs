@@ -676,8 +676,8 @@ public sealed class GroupManager
             insertedIntoTarget = true;
             target.ActiveIndex = insertIndex;
 
-            TabTransferred?.Invoke(this, new TabTransferredEventArgs(source, target, member, sourceIndex, insertIndex));
             activateInTarget?.Invoke(target, member);
+            TabTransferred?.Invoke(this, new TabTransferredEventArgs(source, target, member, sourceIndex, insertIndex));
         }
         catch (Exception ex)
         {

@@ -2180,12 +2180,12 @@ public partial class ContainerWindow : Window
     {
         if (e.Key is not (Key.Enter or Key.Space))
             return;
-        // The close button is nested inside the focusable half. Its own Click
-        // handler owns Enter/Space; do not let the bubbled key also focus the
-        // half and produce a second action.
+        // The close button and inline rename box are nested inside the focusable
+        // half. Their own handlers own Enter/Space; do not let the bubbled key
+        // also focus the half and produce a second action.
         for (DependencyObject? cur = e.OriginalSource as DependencyObject; cur != null; cur = VisualTreeHelper.GetParent(cur))
         {
-            if (cur is Button)
+            if (cur is Button or TextBox)
                 return;
         }
         if (sender is Border half && FocusSplitHalf(half))
@@ -2196,12 +2196,12 @@ public partial class ContainerWindow : Window
     {
         if (sender is not Border half)
             return;
-        // The half's own × button handles its click; ignore clicks that land on
-        // it (PreviewMouseLeftButtonDown tunnels root-first, so this half
-        // handler runs before the button's own handler).
+        // The half's own × button and inline rename box handle their clicks;
+        // ignore clicks that land on them (PreviewMouseLeftButtonDown tunnels
+        // root-first, so this half handler runs before the child's own handler).
         for (DependencyObject? cur = e.OriginalSource as DependencyObject; cur != null; cur = VisualTreeHelper.GetParent(cur))
         {
-            if (cur is Button)
+            if (cur is Button or TextBox)
                 return;
         }
         if (FocusSplitHalf(half))
