@@ -59,17 +59,34 @@ internal readonly struct GuestDpiPositionScope : IDisposable
     /// </summary>
     public static GuestDpiPositionScope EnterForWindows(IntPtr first, IntPtr second)
     {
-        if (!TryGetAwareness(first, out int firstAwareness)
-            || !TryGetAwareness(second, out int secondAwareness))
-        {
+        ReadOnlySpan<IntPtr> hwnds = stackalloc IntPtr[] { first, second };
+        return EnterForWindows(hwnds);
+    }
+
+    /// <summary>
+    /// Enters one shared coordinate context for an atomic N-pane batch (2..4
+    /// guests). Succeeds atomically whenever all panes share the same
+    /// thread-context requirement (Unaware vs System|PerMonitor). Mixed
+    /// awareness returns <see cref="IsMixedAwarenessFallback"/> so the caller
+    /// uses its generation-gated per-guest fallback.
+    /// </summary>
+    public static GuestDpiPositionScope EnterForWindows(ReadOnlySpan<IntPtr> hwnds)
+    {
+        if (hwnds.IsEmpty)
             return Unavailable();
-        }
+
+        if (!TryGetAwareness(hwnds[0], out int firstAwareness))
+            return Unavailable();
 
         bool firstUnaware = firstAwareness == DpiCapturePolicy.DpiAwarenessUnaware;
-        bool secondUnaware = secondAwareness == DpiCapturePolicy.DpiAwarenessUnaware;
-        if (firstUnaware != secondUnaware)
+        for (int i = 1; i < hwnds.Length; i++)
         {
-            return new GuestDpiPositionScope(IntPtr.Zero, restore: false, available: false, isMixedAwarenessFallback: true);
+            if (!TryGetAwareness(hwnds[i], out int awareness))
+                return Unavailable();
+
+            bool isUnaware = awareness == DpiCapturePolicy.DpiAwarenessUnaware;
+            if (isUnaware != firstUnaware)
+                return new GuestDpiPositionScope(IntPtr.Zero, restore: false, available: false, isMixedAwarenessFallback: true);
         }
 
         return EnterForAwareness(firstAwareness);

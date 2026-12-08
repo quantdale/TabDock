@@ -29,6 +29,13 @@ internal static class GuestPresentationDriftPolicy
 
     public readonly record struct DriftEvaluation(DriftKind Kind, bool NeedsReconciliation);
 
+    public readonly record struct GuestDriftInput(
+        NativeMethods.RECT AssignedRect,
+        NativeMethods.RECT ObservedRect,
+        bool IsZoomed,
+        bool IsIconic,
+        bool IsVisible);
+
     /// <summary>
     /// Evaluates a single guest against its assigned pane rect. The assigned rect
     /// is the current content-host client rect (single) or the pane's half (split).
@@ -85,5 +92,32 @@ internal static class GuestPresentationDriftPolicy
         var leftEval = EvaluateSingle(leftAssigned, leftObserved, leftZoomed, leftIconic, leftVisible, shouldBeVisible);
         var rightEval = EvaluateSingle(rightAssigned, rightObserved, rightZoomed, rightIconic, rightVisible, shouldBeVisible);
         return leftEval.NeedsReconciliation || rightEval.NeedsReconciliation;
+    }
+
+    /// <summary>
+    /// N-pane layout variant (1..4 panes): returns true if any presented pane
+    /// requires reconciliation via the atomic Shepherd batch path.
+    /// </summary>
+    public static bool EvaluateLayout(ReadOnlySpan<GuestDriftInput> panes, bool shouldBeVisible)
+    {
+        if (!shouldBeVisible || panes.IsEmpty)
+            return false;
+
+        for (int i = 0; i < panes.Length; i++)
+        {
+            GuestDriftInput pane = panes[i];
+            if (EvaluateSingle(
+                pane.AssignedRect,
+                pane.ObservedRect,
+                pane.IsZoomed,
+                pane.IsIconic,
+                pane.IsVisible,
+                shouldBeVisible).NeedsReconciliation)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

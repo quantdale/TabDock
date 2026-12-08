@@ -18,10 +18,12 @@
     <Compile Include="..\..\..\Services\WinEventRoutingPolicy.cs" Link="WinEventRoutingPolicy.cs" />
     <Compile Include="..\..\..\Services\NativeInteractionReplay.cs" Link="NativeInteractionReplay.cs" />
     <Compile Include="..\..\..\Services\SplitGeometry.cs" Link="SplitGeometry.cs" />
+    <Compile Include="..\..\..\Services\LayoutGeometryEngine.cs" Link="LayoutGeometryEngine.cs" />
     <Compile Include="..\..\..\Models\Group.cs" Link="Group.cs" />
     <Compile Include="..\..\..\Models\CapturedWindow.cs" Link="CapturedWindow.cs" />
     <Compile Include="..\..\..\Models\PersistedState.cs" Link="PersistedState.cs" />
     <Compile Include="..\..\..\Models\UserSettings.cs" Link="UserSettings.cs" />
+    <Compile Include="..\..\..\Models\LayoutComposite.cs" Link="LayoutComposite.cs" />
     <Compile Include="..\..\..\Models\SplitPresentationPolicy.cs" Link="SplitPresentationPolicy.cs" />
   </ItemGroup>
 

@@ -93,6 +93,27 @@ public sealed class GuestLifecycleService
         RemoveDeadMember(group, match, show: true);
     }
 
+    /// <summary>
+    /// Returns true when <paramref name="match"/> is currently presented as a
+    /// visible guest — either as any member of an active multi-pane layout
+    /// (2..4 panes) or as the active single tab of <paramref name="group"/>.
+    /// </summary>
+    internal static bool IsMemberPresented(
+        Group group,
+        CapturedWindow match,
+        Func<CapturedWindow, bool>? isInMultiPaneLayout)
+    {
+        if (match == null || group == null)
+            return false;
+        if (isInMultiPaneLayout != null && isInMultiPaneLayout(match))
+            return true;
+        return group.ActiveIndex >= 0
+            && group.ActiveIndex < group.Members.Count
+            && ReferenceEquals(group.Members[group.ActiveIndex], match);
+    }
+
+    private static bool IsMemberPresented(Group group, CapturedWindow match, ContainerWindow? container)
+        => IsMemberPresented(group, match, container != null ? container.IsInSplit : null);
     private void OnWindowHidden(IntPtr hwnd, bool? visibleAtCallback, uint eventTime)
     {
         StopMinimizeHideProbe(hwnd);
@@ -122,19 +143,9 @@ public sealed class GuestLifecycleService
         // In SPLIT mode both members are visible, so an unmatched hide of
         // EITHER split member is guest-initiated (a self-hide) — TabDock's own
         // split suspension/replacement hides are registered by Hide() above.
-        bool inSplit = false;
-        ContainerWindow? container = null;
-        if (_containers.TryGetValue(group.Id, out var c))
-        {
-            container = c;
-            inSplit = container.IsInSplit(match);
-        }
-        if (!inSplit)
-        {
-            if (group.ActiveIndex < 0 || group.ActiveIndex >= group.Members.Count
-                || group.Members[group.ActiveIndex] != match)
-                return;
-        }
+        ContainerWindow? container = _containers.TryGetValue(group.Id, out var c) ? c : null;
+        if (!IsMemberPresented(group, match, container))
+            return;
         if (!NativeMethods.IsWindow(hwnd))
             return; // EVENT_OBJECT_DESTROY owns this case.
         // A hide event is posted to the UI thread because the WinEvent callback
