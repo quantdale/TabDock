@@ -90,6 +90,7 @@ public sealed class FrontendInteractionRegressionTests
             var list = Descendants<ListBox>(root).Single(l => l.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.ParentBinding.Path.Path == "FilteredWindows");
             // Extract only the real picker list, retaining production attached behavior and template.
             ((Grid)list.Parent).Children.Remove(list);
+            list.Resources = root.Resources;
             list.Width = 450;
             list.Height = 180;
             host.Root.Children.Add(list);
@@ -415,6 +416,7 @@ public sealed class FrontendInteractionRegressionTests
             using var host = HiddenVisualHost.Create();
             using var motion = MotionProfile.OverrideReducedMotion(reducedMotion);
             ResourceDictionary palette = SharedTemplateLoader.Load();
+            host.Root.Resources = palette;
             var combo = new ComboBox { Style = (Style)palette["TdComboBox"] };
             var selected = new ComboBoxItem { Content = "Current workspace", Style = combo.ItemContainerStyle, IsSelected = true, Width = 260 };
             var other = new HighlightedComboBoxItem { Content = "Destination workspace", Style = combo.ItemContainerStyle, Width = 260 };
@@ -463,7 +465,7 @@ public sealed class FrontendInteractionRegressionTests
         StaDispatcherFixture.Run(_ =>
         {
             ResourceDictionary palette = SharedTemplateLoader.Load();
-            var check = new CheckBox { Style = (Style)palette["TdCheckBox"] };
+            var check = new CheckBox { Style = (Style)palette["TdCheckBox"], Resources = palette };
             check.ApplyTemplate();
             var border = (Border)check.Template.FindName("CheckBorder", check);
             Color edge = ((SolidColorBrush)border.BorderBrush).Color;
@@ -507,7 +509,7 @@ public sealed class FrontendInteractionRegressionTests
         }
     }
 
-    internal static FrameworkElement LoadLayout(string path)
+    internal static FrameworkElement LoadLayout(string path, string themeRelativePath = "Themes/Theme.Dark.xaml")
     {
         string repo = FindRepo();
         XDocument document = XDocument.Load(Path.Combine(repo, path));
@@ -527,7 +529,11 @@ public sealed class FrontendInteractionRegressionTests
         wrapper.SetAttributeValue(p + "TextElement.FontFamily", window.Attribute("FontFamily")?.Value.Replace("{StaticResource ", "{DynamicResource ", StringComparison.Ordinal));
         wrapper.SetAttributeValue(p + "TextElement.Foreground", window.Attribute("Foreground")?.Value.Replace("{StaticResource ", "{DynamicResource ", StringComparison.Ordinal));
         var resources = new XElement(p + "Grid.Resources");
-        resources.Add(app.Element(p + "Application.Resources")!.Elements());
+        XElement appResourcesRoot = app.Element(p + "Application.Resources")!;
+        XElement appDict = appResourcesRoot.Element(p + "ResourceDictionary") ?? appResourcesRoot;
+        XElement themeDoc = XDocument.Load(Path.Combine(repo, themeRelativePath.Replace('/', Path.DirectorySeparatorChar))).Root!;
+        resources.Add(themeDoc.Elements());
+        resources.Add(appDict.Elements().Where(e => e.Name.LocalName != "ResourceDictionary.MergedDictionaries"));
         XElement? localResources = window.Element(p + "Window.Resources");
         if (localResources != null) resources.Add(localResources.Elements());
         wrapper.Add(resources);
@@ -536,7 +542,10 @@ public sealed class FrontendInteractionRegressionTests
         foreach (XAttribute attribute in wrapper.Descendants().Attributes().Where(a => events.Contains(a.Name.LocalName)).ToArray()) attribute.Remove();
         // A WPF-only layout probe: do not construct a native content marker or open popups.
         foreach (XElement marker in wrapper.Descendants().Where(e => e.Name.LocalName == "NativeHwndHost").ToArray())
+        {
             marker.Name = p + "Border";
+            marker.Attribute("VoidBrush")?.Remove();
+        }
         string xaml = System.Text.RegularExpressions.Regex.Replace(wrapper.ToString(),
             @"clr-namespace:TabDock\.([^"";]+)""", "clr-namespace:TabDock.$1;assembly=TabDock\"");
         return (FrameworkElement)XamlReader.Parse(xaml);

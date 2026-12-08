@@ -3,12 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using TabDock.Infrastructure;
+using TabDock.Services;
 using TabDock.ViewModels;
 
 namespace TabDock.Views;
 
 /// <summary>
-/// Modal dialog that lets the user pick top-level windows to capture into a group.
+/// Modal dialog that lets the user pick top-level windows to capture into a workspace.
 /// </summary>
 public partial class CapturePickerWindow : Window
 {
@@ -17,13 +18,18 @@ public partial class CapturePickerWindow : Window
     public CapturePickerResult? Result { get; private set; }
 
     public CapturePickerWindow(CapturePickerViewModel viewModel)
+        : this(viewModel, null)
     {
+    }
+
+    internal CapturePickerWindow(CapturePickerViewModel viewModel, ResourceDictionary? resources)
+    {
+        if (resources != null)
+            Resources.MergedDictionaries.Add(resources);
         _viewModel = viewModel;
         InitializeComponent();
         DataContext = viewModel;
-        // The picker is a standard chrome window; keep its caption/border dark
-        // instead of inheriting the user's system theme and accent color.
-        SourceInitialized += (_, _) => WindowChromeTheme.ApplyDarkChrome(this);
+        SourceInitialized += (_, _) => WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme);
 
         viewModel.GroupingRequested += OnGroupingRequested;
         viewModel.Canceled += OnCanceled;

@@ -96,7 +96,7 @@ public sealed class ReleaseCandidateUiContractTests
 
         Assert.Contains("<Trigger Property=\"IsKeyboardFocused\" Value=\"True\">", app, StringComparison.Ordinal);
         Assert.Contains("<Trigger Property=\"IsKeyboardFocusWithin\" Value=\"True\">", app, StringComparison.Ordinal);
-        Assert.Contains("<Setter Property=\"Background\" Value=\"{StaticResource TdSurfaceRaisedBrush}\" />", app, StringComparison.Ordinal);
+        Assert.Contains("<Setter Property=\"Background\" Value=\"{DynamicResource TdSurfaceRaisedBrush}\" />", app, StringComparison.Ordinal);
         Assert.DoesNotContain("<Setter Property=\"Background\" Value=\"White\" />", Slice(app, "x:Key=\"TdComboBox\"", "x:Key=\"TdListItem\""), StringComparison.Ordinal);
 
         string captionStyle = Slice(container, "x:Key=\"CaptionButtonStyle\"", "x:Key=\"ChromePillButtonStyle\"");

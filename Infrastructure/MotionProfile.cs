@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using TabDock.Models;
 
 namespace TabDock.Infrastructure;
 
@@ -21,8 +22,11 @@ public static class MotionProfile
     public static readonly TimeSpan NavigationDuration = TimeSpan.FromMilliseconds(220);
 
     private static readonly CubicEase StandardEase = CreateEase();
-    private static readonly bool DetectedReducedMotion = DetectReducedMotion();
+    private static Func<bool> _clientAreaAnimationProvider = static () => SystemParameters.ClientAreaAnimation;
+    private static ReduceMotionMode _userReduceMotionMode = ReduceMotionMode.System;
     private static bool? _reducedMotionOverride;
+
+    internal static event EventHandler? ThemeChanged;
 
     private static readonly DependencyProperty AttachmentOwnerProperty =
         DependencyProperty.RegisterAttached(
@@ -31,21 +35,46 @@ public static class MotionProfile
             typeof(MotionProfile),
             new PropertyMetadata(null));
 
-    public static bool IsReducedMotion => _reducedMotionOverride ?? DetectedReducedMotion;
+    public static bool IsReducedMotion
+    {
+        get
+        {
+            if (_reducedMotionOverride is bool testOverride)
+                return testOverride;
+            if (_userReduceMotionMode == ReduceMotionMode.On)
+                return true;
+            return DetectReducedMotion();
+        }
+    }
 
     public static TimeSpan Feedback => IsReducedMotion ? TimeSpan.Zero : FeedbackDuration;
     public static TimeSpan State => IsReducedMotion ? TimeSpan.Zero : StateDuration;
     public static TimeSpan Navigation => IsReducedMotion ? TimeSpan.Zero : NavigationDuration;
 
+    public static void SetUserReduceMotionMode(ReduceMotionMode mode)
+        => _userReduceMotionMode = mode;
+
+    internal static void NotifyThemeChanged()
+        => ThemeChanged?.Invoke(null, EventArgs.Empty);
+
     /// <summary>
-    /// Test-only override. Production detection stays a one-time startup read;
-    /// this does not watch the live Windows preference.
+    /// Test-only override for deterministic reduced-motion tests.
     /// </summary>
     internal static IDisposable OverrideReducedMotion(bool enabled)
     {
         bool? previous = _reducedMotionOverride;
         _reducedMotionOverride = enabled;
         return new ReducedMotionScope(previous);
+    }
+
+    /// <summary>
+    /// Test-only seam to simulate live OS SystemParameters.ClientAreaAnimation changes.
+    /// </summary>
+    internal static IDisposable OverrideClientAreaAnimationProvider(Func<bool> provider)
+    {
+        Func<bool> previous = _clientAreaAnimationProvider;
+        _clientAreaAnimationProvider = provider ?? throw new ArgumentNullException(nameof(provider));
+        return new ClientAreaAnimationProviderScope(previous);
     }
 
     internal static int GetActiveObserverCount(DependencyObject element) =>
@@ -100,7 +129,7 @@ public static class MotionProfile
             !env.Equals("0", StringComparison.Ordinal) &&
             !env.Equals("false", StringComparison.OrdinalIgnoreCase))
             return true;
-        return !SystemParameters.ClientAreaAnimation;
+        return !_clientAreaAnimationProvider();
     }
 
     private static T? FindVisualChild<T>(DependencyObject parent, string name) where T : FrameworkElement
@@ -179,7 +208,7 @@ public static class MotionProfile
 
     public static readonly DependencyProperty EnableCheckmarkFeedbackProperty =
         DependencyProperty.RegisterAttached(
-            "EnableCheckmarkFeedback", typeof(bool), typeof(TextBlock),
+            "EnableCheckmarkFeedback", typeof(bool), typeof(MotionProfile),
             new PropertyMetadata(false, OnEnableCheckmarkFeedbackChanged));
 
     public static void SetEnableCheckmarkFeedback(DependencyObject element, bool value) =>
@@ -924,6 +953,35 @@ public static class MotionProfile
                 CaptureAuthoritativeBase(border);
                 Update();
             });
+            void RefreshThemeOnDispatcher()
+            {
+                if (_disposed || _wired == MotionBehavior.None)
+                    return;
+                CaptureAuthoritativeBase(border);
+                if (fillBrush is not null && _hasBaseBackground)
+                {
+                    fillBrush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                    fillBrush.Color = _baseBackground;
+                }
+                if (edgeBrush is not null && _hasBaseBorder)
+                {
+                    edgeBrush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                    edgeBrush.Color = _baseBorder;
+                }
+                Update();
+            }
+            EventHandler onThemeChanged = (_, _) =>
+            {
+                if (!border.Dispatcher.CheckAccess())
+                {
+                    if (!border.Dispatcher.HasShutdownStarted && !border.Dispatcher.HasShutdownFinished)
+                        border.Dispatcher.BeginInvoke(new Action(RefreshThemeOnDispatcher));
+                    return;
+                }
+                RefreshThemeOnDispatcher();
+            };
+            ThemeChanged += onThemeChanged;
+            AddRemoval(() => ThemeChanged -= onThemeChanged);
             Subscribe(border, IsMotionSelectedProperty, typeof(Border), (_, _) => Update());
             Subscribe(border, FrameworkElement.IsKeyboardFocusWithinProperty, typeof(FrameworkElement), (_, _) => Update());
             if (border.TemplatedParent is UIElement templatedParent)
@@ -1020,6 +1078,22 @@ public static class MotionProfile
                 return;
             _disposed = true;
             _reducedMotionOverride = _previous;
+        }
+    }
+
+    private sealed class ClientAreaAnimationProviderScope : IDisposable
+    {
+        private readonly Func<bool> _previous;
+        private bool _disposed;
+
+        public ClientAreaAnimationProviderScope(Func<bool> previous) => _previous = previous;
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _clientAreaAnimationProvider = _previous;
         }
     }
 }

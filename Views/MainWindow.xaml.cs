@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using TabDock.Infrastructure;
 using TabDock.Models;
+using TabDock.Services;
 using TabDock.ViewModels;
 
 namespace TabDock.Views;
@@ -29,13 +30,21 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         ViewModel = viewModel;
-        // Standard system chrome would otherwise render with the user's light
-        // theme/accent; keep the caption and border in the product palette.
-        SourceInitialized += (_, _) => WindowChromeTheme.ApplyDarkChrome(this);
+        SourceInitialized += (_, _) => WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme);
+        PreviewKeyDown += OnWindowPreviewKeyDown;
         GroupsListView.MouseDoubleClick += OnGroupsListDoubleClick;
         GroupsListView.PreviewKeyDown += OnGroupsListKeyDown;
         GroupsListView.MouseRightButtonUp += OnGroupsListRightClick;
         MotionProfile.PlayEntrance((FrameworkElement)Content);
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            ViewModel.OpenSettingsCommand.Execute(null);
+        }
     }
 
     private void OnGroupsListRightClick(object sender, MouseButtonEventArgs e)

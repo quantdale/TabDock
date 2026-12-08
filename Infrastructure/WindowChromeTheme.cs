@@ -1,32 +1,61 @@
 using System;
 using System.Windows;
 using System.Windows.Interop;
+using TabDock.Models;
 
 namespace TabDock.Infrastructure;
 
 /// <summary>
-/// Applies TabDock's dark window chrome (caption, caption text, and window
-/// border colors) to a standard WPF window through DWM. Every attribute is
-/// best-effort: unsupported attributes are rejected by the OS and the window
-/// keeps its system default rather than failing creation. The container uses a
-/// custom <see cref="System.Windows.Shell.WindowChrome"/> instead and does not
-/// need this.
+/// Applies TabDock's adaptive window chrome (immersive dark/light mode,
+/// caption, caption text, and border colors) to standard WPF windows through
+/// DWM. In High Contrast mode, custom color overrides are cleared so native OS
+/// High Contrast chrome renders cleanly. Every attribute is best-effort.
 /// </summary>
 public static class WindowChromeTheme
 {
-    public static void ApplyDarkChrome(Window window)
+    internal readonly record struct DwmChromePalette(
+        int ImmersiveDarkMode,
+        int CaptionColor,
+        int TextColor,
+        int BorderColor);
+
+    internal static DwmChromePalette GetPalette(ResolvedTheme theme) => theme switch
+    {
+        ResolvedTheme.Dark => new DwmChromePalette(
+            ImmersiveDarkMode: 1,
+            CaptionColor: ToColorRef(0x0C, 0x0F, 0x14), // TdChromeBrush #0C0F14
+            TextColor: ToColorRef(0xF7, 0xF8, 0xFA),    // TdTextBrush #F7F8FA
+            BorderColor: ToColorRef(0x27, 0x2D, 0x38)), // TdBorderBrush #272D38
+        ResolvedTheme.Light => new DwmChromePalette(
+            ImmersiveDarkMode: 0,
+            CaptionColor: ToColorRef(0xEC, 0xEE, 0xF4), // TdChromeBrush #ECEEF4
+            TextColor: ToColorRef(0x14, 0x16, 0x1F),    // TdTextBrush #14161F
+            BorderColor: ToColorRef(0xD2, 0xD6, 0xE2)), // TdBorderBrush #D2D6E2
+        ResolvedTheme.HighContrast => new DwmChromePalette(
+            ImmersiveDarkMode: 0,
+            CaptionColor: NativeMethods.DWMWA_COLOR_DEFAULT,
+            TextColor: NativeMethods.DWMWA_COLOR_DEFAULT,
+            BorderColor: NativeMethods.DWMWA_COLOR_DEFAULT),
+        _ => GetPalette(ResolvedTheme.Dark),
+    };
+
+    public static void ApplyDarkChrome(Window window) => ApplyTheme(window, ResolvedTheme.Dark);
+
+    public static void ApplyTheme(Window window, ResolvedTheme theme)
     {
         IntPtr hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero)
             return;
 
-        int dark = 1;
+        DwmChromePalette palette = GetPalette(theme);
+
+        int dark = palette.ImmersiveDarkMode;
         _ = NativeMethods.DwmSetWindowAttribute(
             hwnd, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
 
-        int caption = ToColorRef(0x0C, 0x0F, 0x14); // TdChromeBrush #0C0F14
-        int text = ToColorRef(0xF7, 0xF8, 0xFA);    // TdTextBrush #F7F8FA
-        int border = ToColorRef(0x27, 0x2D, 0x38);  // TdBorderBrush #272D38
+        int caption = palette.CaptionColor;
+        int text = palette.TextColor;
+        int border = palette.BorderColor;
         _ = NativeMethods.DwmSetWindowAttribute(
             hwnd, NativeMethods.DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
         _ = NativeMethods.DwmSetWindowAttribute(
@@ -36,5 +65,5 @@ public static class WindowChromeTheme
     }
 
     /// <summary>Packs an RGB triple into the COLORREF layout (0x00BBGGRR) DWM expects.</summary>
-    private static int ToColorRef(byte r, byte g, byte b) => r | (g << 8) | (b << 16);
+    internal static int ToColorRef(byte r, byte g, byte b) => r | (g << 8) | (b << 16);
 }

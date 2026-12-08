@@ -129,6 +129,7 @@ public sealed class MotionBrushAuthorityTests
             using (HiddenVisualHost host = HiddenVisualHost.Create())
             {
                 ResourceDictionary resources = SharedTemplateLoader.Load();
+                host.Root.Resources = resources;
                 var box = new TextBox
                 {
                     Style = (Style)resources["TdTextBox"],

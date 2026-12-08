@@ -444,25 +444,41 @@ public sealed class MotionFeedbackLifecycleTests
 
 internal static class SharedTemplateLoader
 {
-    public static ResourceDictionary Load()
+    public static ResourceDictionary Load(string themeRelativePath = "Themes/Theme.Dark.xaml")
     {
-        string path = Path.Combine(FindRepoRoot(), "App.xaml");
-        string xaml = File.ReadAllText(path);
-        const string startToken = "<Application.Resources>";
-        const string endToken = "</Application.Resources>";
-        int start = xaml.IndexOf(startToken, StringComparison.Ordinal);
-        int end = xaml.IndexOf(endToken, StringComparison.Ordinal);
-        if (start < 0 || end < 0 || end <= start)
-            throw new InvalidOperationException("App.xaml resources were not found.");
-        string inner = xaml.Substring(start + startToken.Length, end - start - startToken.Length);
-        string wrapped =
-            "<ResourceDictionary xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
-            "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" " +
-            "xmlns:converters=\"clr-namespace:TabDock.Converters;assembly=TabDock\" " +
-            "xmlns:infrastructure=\"clr-namespace:TabDock.Infrastructure;assembly=TabDock\">" +
-            inner +
-            "</ResourceDictionary>";
-        return (ResourceDictionary)XamlReader.Parse(wrapped);
+        string root = FindRepoRoot();
+        string themeXaml = File.ReadAllText(Path.Combine(root, themeRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+        var themeDict = (ResourceDictionary)XamlReader.Parse(themeXaml);
+
+        string path = Path.Combine(root, "App.xaml");
+        var doc = System.Xml.Linq.XDocument.Load(path);
+        System.Xml.Linq.XNamespace p = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        System.Xml.Linq.XElement app = doc.Root!;
+        System.Xml.Linq.XElement appResources = app.Element(p + "Application.Resources")!;
+        System.Xml.Linq.XElement sourceDict = appResources.Element(p + "ResourceDictionary") ?? appResources;
+
+        var dict = new System.Xml.Linq.XElement(p + "ResourceDictionary");
+        foreach (System.Xml.Linq.XAttribute attr in app.Attributes().Where(a => a.IsNamespaceDeclaration))
+        {
+            dict.Add(new System.Xml.Linq.XAttribute(
+                attr.Name,
+                attr.Value + (attr.Value.StartsWith("clr-namespace:TabDock.", StringComparison.Ordinal) ? ";assembly=TabDock" : "")));
+        }
+
+        foreach (System.Xml.Linq.XElement child in sourceDict.Elements())
+        {
+            if (child.Name.LocalName == "ResourceDictionary.MergedDictionaries")
+                continue;
+            dict.Add(new System.Xml.Linq.XElement(child));
+        }
+
+        string wrapped = System.Text.RegularExpressions.Regex.Replace(
+            dict.ToString(),
+            @"clr-namespace:TabDock\.([^"";]+)""",
+            "clr-namespace:TabDock.$1;assembly=TabDock\"");
+        var parsed = (ResourceDictionary)XamlReader.Parse(wrapped);
+        parsed.MergedDictionaries.Insert(0, themeDict);
+        return parsed;
     }
 
     private static string FindRepoRoot()

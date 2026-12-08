@@ -28,6 +28,7 @@ public sealed class CaptureSelectionHighlightTests
             using (HiddenVisualHost host = HiddenVisualHost.Create())
             {
                 ResourceDictionary resources = PickerTemplateLoader.Load(templatePath);
+                host.Root.Resources = resources;
                 var selected = new SolidColorBrush(((SolidColorBrush)resources["TdAccentSoftBrush"]).Color);
                 var list = new ListBox
                 {
@@ -162,8 +163,14 @@ internal static class PickerTemplateLoader
     public static ResourceDictionary Load(string relativePath)
     {
         string root = FindRepoRoot();
+        string themeXaml = File.ReadAllText(Path.Combine(root, "Themes", "Theme.Dark.xaml"));
+        var themeDoc = System.Xml.Linq.XDocument.Parse(themeXaml);
         string app = File.ReadAllText(Path.Combine(root, "App.xaml"));
-        string resources = Between(app, "<Application.Resources>", "</Application.Resources>");
+        var appDoc = System.Xml.Linq.XDocument.Parse(app);
+        System.Xml.Linq.XNamespace p = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        System.Xml.Linq.XElement appRes = appDoc.Root!.Element(p + "Application.Resources")!;
+        System.Xml.Linq.XElement appDict = appRes.Element(p + "ResourceDictionary") ?? appRes;
+
         string view = File.ReadAllText(Path.Combine(root, relativePath));
         int marker = view.IndexOf("MotionProfile.IsMotionSelected", StringComparison.Ordinal);
         if (marker < 0)
@@ -172,25 +179,24 @@ internal static class PickerTemplateLoader
         int end = view.IndexOf("</DataTemplate>", marker, StringComparison.Ordinal);
         string template = view.Substring(start, end + "</DataTemplate>".Length - start)
             .Replace("<DataTemplate>", "<DataTemplate x:Key=\"PickerRow\">", StringComparison.Ordinal);
+
+        string innerResources = string.Concat(themeDoc.Root!.Elements().Select(e => e.ToString()))
+            + string.Concat(appDict.Elements().Where(e => e.Name.LocalName != "ResourceDictionary.MergedDictionaries").Select(e => e.ToString()));
+
         string wrapped =
             "<ResourceDictionary xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
             "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" " +
             "xmlns:converters=\"clr-namespace:TabDock.Converters;assembly=TabDock\" " +
             "xmlns:infrastructure=\"clr-namespace:TabDock.Infrastructure;assembly=TabDock\" " +
             "xmlns:infra=\"clr-namespace:TabDock.Infrastructure;assembly=TabDock\">" +
-            resources +
+            innerResources +
             template +
             "</ResourceDictionary>";
+        wrapped = System.Text.RegularExpressions.Regex.Replace(
+            wrapped,
+            @"clr-namespace:TabDock\.([^"";]+)""",
+            "clr-namespace:TabDock.$1;assembly=TabDock\"");
         return (ResourceDictionary)XamlReader.Parse(wrapped);
-    }
-
-    private static string Between(string text, string startToken, string endToken)
-    {
-        int start = text.IndexOf(startToken, StringComparison.Ordinal);
-        int end = text.IndexOf(endToken, StringComparison.Ordinal);
-        if (start < 0 || end <= start)
-            throw new InvalidOperationException($"Could not find {startToken}.");
-        return text.Substring(start + startToken.Length, end - start - startToken.Length);
     }
 
     private static string FindRepoRoot()

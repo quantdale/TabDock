@@ -111,6 +111,7 @@ public sealed class MainViewModel : ViewModelBase
     public ICommand CommitRenameCommand { get; }
     public ICommand CancelRenameCommand { get; }
     public ICommand CopyRecoveryCommand { get; }
+    public ICommand OpenSettingsCommand { get; }
 
     public bool GlobalHotkeyAvailable
     {
@@ -209,6 +210,7 @@ public sealed class MainViewModel : ViewModelBase
     public event EventHandler? NewGroupRequested;
     public event EventHandler? CaptureRequested;
     public event EventHandler? ExitRequested;
+    public event EventHandler? OpenSettingsRequested;
     public event EventHandler<Group>? OpenGroupRequested;
     public event EventHandler<Group>? RestoreGroupRequested;
     public event EventHandler<Group>? DeleteGroupRequested;
@@ -310,6 +312,7 @@ public sealed class MainViewModel : ViewModelBase
         CommitRenameCommand = new RelayCommand(_ => CommitRename());
         CancelRenameCommand = new RelayCommand(_ => CancelRename());
         CopyRecoveryCommand = new RelayCommand(_ => CopyPendingRecoveryCommand());
+        OpenSettingsCommand = new RelayCommand(_ => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
     }
 
     public void RefreshTemplates()
