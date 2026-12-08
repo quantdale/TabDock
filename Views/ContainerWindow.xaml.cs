@@ -358,6 +358,10 @@ public partial class ContainerWindow : Window
         _splitController = new SplitPresentationController(
             ops: new ShepherdPresentationOps(this),
             isCurrent: w => _shepherd.IsCurrentCapturedWindow(w));
+        var (initialPreset, initialRatio, initialDividerDip) = LayoutPersistenceMapper.ResolveDefaults(
+            Group.PersistedLayout,
+            _settings?.Current.Layout);
+        _splitController.ConfigureLayoutDefaults(initialPreset, initialRatio, initialDividerDip);
         _paneContainment = new PaneContainmentCoordinator(message => _log.Log(message));
         DataContext = viewModel;
         InitializeComponent();
@@ -425,6 +429,7 @@ public partial class ContainerWindow : Window
         // independent top-level Shepherd guests sit above the container, so
         // without elevation the MessageBox can spawn behind the active guest.
         MessageBoxResult result = MessageBoxResult.Cancel;
+        HideSplitDividerPopup();
         _modalElevation.BeginElevatedModal(_containerHwnd, _shepherd.RaiseContainerForChrome, ArmClosePromptRaise);
         try
         {
@@ -474,6 +479,7 @@ public partial class ContainerWindow : Window
         MessageBoxButton button,
         MessageBoxImage icon)
     {
+        HideSplitDividerPopup();
         _modalElevation.BeginElevatedModal(_containerHwnd, _shepherd.RaiseContainerForChrome, ArmClosePromptRaise);
         try
         {
@@ -556,9 +562,16 @@ public partial class ContainerWindow : Window
             // its docked guest, and the guest's own input handling is
             // completely untouched (no attach/detach state to manage: the
             // guest is a real top-level window the whole time).
-            if ((activateKind == NativeMethods.WA_ACTIVE || activateKind == NativeMethods.WA_CLICKACTIVE) &&
+            if (activateKind == NativeMethods.WA_INACTIVE)
+            {
+                if (!IsSplitWorkspaceForeground())
+                    HideSplitDividerPopup();
+            }
+            else if ((activateKind == NativeMethods.WA_ACTIVE || activateKind == NativeMethods.WA_CLICKACTIVE) &&
                 ShepherdActiveWindow != null)
             {
+                if (IsSplitPresented)
+                    RequestRelayout();
                 // Because the container is kept z-order-paired immediately
                 // behind its active guest, the guest hiding ITSELF (e.g. a
                 // tray-style close) naturally hands this container the very
@@ -601,6 +614,11 @@ public partial class ContainerWindow : Window
                     }
                 });
             }
+        }
+        else if ((uint)msg == NativeMethods.WM_ACTIVATEAPP)
+        {
+            if (wParam == IntPtr.Zero && !IsSplitWorkspaceForeground())
+                HideSplitDividerPopup();
         }
         else if ((uint)msg == NativeMethods.WM_ENTERSIZEMOVE)
         {
@@ -762,6 +780,10 @@ public partial class ContainerWindow : Window
         TabsListBox.PreviewMouseWheel += TabsListBox_PreviewMouseWheel;
 
         PreviewKeyDown += ContainerWindow_PreviewKeyDown;
+        SplitDividerPopup.Opened += SplitDividerPopup_Opened;
+        SplitDividerThumb.DragDelta += SplitDividerThumb_DragDelta;
+        SplitDividerThumb.DragCompleted += SplitDividerThumb_DragCompleted;
+        SplitDividerThumb.MouseDoubleClick += SplitDividerThumb_MouseDoubleClick;
 
         // Keep the shepherded active guest glued to the content area as the
         // container itself moves or resizes (a shepherded guest is a sibling
@@ -900,28 +922,48 @@ public partial class ContainerWindow : Window
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
             return;
 
+        Key key = ResolveEffectiveKey(e.Key, e.SystemKey);
+
+        if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt
+            && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.None)
+        {
+            if (key == Key.OemOpenBrackets && NudgeSplitRatio(-LayoutGeometryEngine.KeyboardNudgeStep))
+            {
+                e.Handled = true;
+                return;
+            }
+            if (key == Key.OemCloseBrackets && NudgeSplitRatio(LayoutGeometryEngine.KeyboardNudgeStep))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.None
             && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.None)
         {
-            if (e.Key == Key.K)
+            if (key == Key.K)
             {
                 OpenQuickSwitcher();
                 e.Handled = true;
                 return;
             }
 
-            if (TryGetDigitShortcutIndex(e.Key, out int visibleIndex))
+            if (TryGetDigitShortcutIndex(key, out int visibleIndex))
             {
                 e.Handled = ActivateVisibleTabAt(visibleIndex);
                 return;
             }
         }
 
-        if (e.Key != Key.Tab)
+        if (key != Key.Tab)
             return;
         e.Handled = NavigateTabs(
             backward: (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift);
     }
+
+    internal static Key ResolveEffectiveKey(Key key, Key systemKey)
+        => key == Key.System ? systemKey : key;
 
     /// <summary>
     /// The one application-level tab navigation operation. Local Ctrl+Tab and
@@ -966,6 +1008,7 @@ public partial class ContainerWindow : Window
 
         MessageBoxResult result = MessageBoxResult.Cancel;
         IntPtr containerHwnd = _containerHwnd;
+        HideSplitDividerPopup();
         _modalElevation.BeginElevatedModal(containerHwnd, _shepherd.RaiseContainerForChrome, ArmClosePromptRaise);
         try
         {
@@ -1180,6 +1223,10 @@ public partial class ContainerWindow : Window
         try { TabsListBox.PreviewMouseLeftButtonUp -= TabsListBox_PreviewMouseLeftButtonUp; } catch { }
         try { TabsListBox.PreviewMouseWheel -= TabsListBox_PreviewMouseWheel; } catch { }
         try { PreviewKeyDown -= ContainerWindow_PreviewKeyDown; } catch { }
+        try { SplitDividerPopup.Opened -= SplitDividerPopup_Opened; } catch { }
+        try { SplitDividerThumb.DragDelta -= SplitDividerThumb_DragDelta; } catch { }
+        try { SplitDividerThumb.DragCompleted -= SplitDividerThumb_DragCompleted; } catch { }
+        try { SplitDividerThumb.MouseDoubleClick -= SplitDividerThumb_MouseDoubleClick; } catch { }
         try { LocationChanged -= ContainerWindow_LocationChanged; } catch { }
         try { SizeChanged -= ContainerWindow_SizeChanged; } catch { }
         try { LayoutUpdated -= ContainerWindow_LayoutUpdated; } catch { }
@@ -1198,6 +1245,7 @@ public partial class ContainerWindow : Window
         QuickSwitcherOverlay.Opened -= QuickSwitcherOverlay_Opened;
         QuickSwitcherOverlay.Closed -= QuickSwitcherOverlay_Closed;
         CloseQuickSwitcher(restoreFocus: false);
+        HideSplitDividerPopup();
         foreach (ContextMenu menu in _chromePopups.ClearAll())
         {
             menu.Opened -= ChromeContextMenu_Opened;
@@ -1226,6 +1274,7 @@ public partial class ContainerWindow : Window
             // must return on restore.
             if (WindowState == WindowState.Minimized)
             {
+                HideSplitDividerPopup();
                 if (IsSplitPresented)
                 {
                     WindowHideOutcome leftOutcome = _shepherd.Hide(_splitController.Left!);
@@ -1594,6 +1643,9 @@ public partial class ContainerWindow : Window
             _splitController.Left,
             _splitController.Right,
             IsSplitPresented,
+            _splitController.Preset,
+            _splitController.PrimaryRatio,
+            _splitController.DividerThicknessDip,
             _shepherd.IsCurrentCapturedWindow);
 
         var menu = new ContextMenu();
@@ -1610,17 +1662,27 @@ public partial class ContainerWindow : Window
         }
         else
         {
+            SplitAffordanceActionKind? previousKind = null;
             foreach (SplitAffordanceAction action in state.Actions)
             {
+                if (previousKind.HasValue && ShouldInsertSplitMenuSeparator(previousKind.Value, action.Kind))
+                    menu.Items.Add(new Separator());
+
                 var item = new MenuItem
                 {
                     Header = DescribeSplitAffordanceAction(action),
                     Tag = action,
                 };
+                if (action.Kind == SplitAffordanceActionKind.SetRatioPreset && action.Ratio.HasValue)
+                {
+                    item.IsCheckable = true;
+                    item.IsChecked = Math.Abs(_splitController.PrimaryRatio - action.Ratio.Value) < 0.015;
+                }
                 System.Windows.Automation.AutomationProperties.SetAutomationId(item, SplitAffordanceAutomationId(action));
                 System.Windows.Automation.AutomationProperties.SetHelpText(item, state.ToolTip);
                 item.Click += SplitAffordanceMenuItem_Click;
                 menu.Items.Add(item);
+                previousKind = action.Kind;
             }
         }
 
@@ -1679,6 +1741,19 @@ public partial class ContainerWindow : Window
                     FocusSplitMember(member);
                 break;
             }
+            case SplitAffordanceActionKind.SwapPanes:
+                SwapSplitPanes();
+                break;
+            case SplitAffordanceActionKind.ToggleOrientation:
+                ToggleSplitOrientation();
+                break;
+            case SplitAffordanceActionKind.SetRatioPreset:
+                if (action.Ratio.HasValue)
+                    ApplySplitRatio(action.Ratio.Value, persist: true);
+                break;
+            case SplitAffordanceActionKind.ToggleDividerMode:
+                ToggleSplitDividerMode();
+                break;
             case SplitAffordanceActionKind.EndRelationship:
                 ExitSplit();
                 break;
@@ -1692,23 +1767,65 @@ public partial class ContainerWindow : Window
             ? null
             : _viewModel.Tabs.FirstOrDefault(tab => ReferenceEquals(tab.Model, target));
 
+    private static bool ShouldInsertSplitMenuSeparator(SplitAffordanceActionKind previous, SplitAffordanceActionKind current)
+    {
+        if (current == SplitAffordanceActionKind.EndRelationship)
+            return true;
+        if (previous is SplitAffordanceActionKind.FocusRight or SplitAffordanceActionKind.ResumeRight
+            && current == SplitAffordanceActionKind.SwapPanes)
+            return true;
+        if (previous == SplitAffordanceActionKind.ToggleOrientation
+            && current == SplitAffordanceActionKind.SetRatioPreset)
+            return true;
+        if (previous == SplitAffordanceActionKind.SetRatioPreset
+            && current == SplitAffordanceActionKind.ToggleDividerMode)
+            return true;
+        return false;
+    }
+
     private string DescribeSplitAffordanceAction(SplitAffordanceAction action)
-        => action.Kind switch
+    {
+        bool isRows = _splitController.Preset == LayoutPresetKind.DualRows;
+        string firstSlot = isRows ? "Top" : "Left";
+        string secondSlot = isRows ? "Bottom" : "Right";
+
+        return action.Kind switch
         {
             SplitAffordanceActionKind.CreatePair
                 => $"Split with {FindTab(action.Target)?.Title ?? "another tab"}",
-            SplitAffordanceActionKind.FocusLeft => "Focus LEFT",
-            SplitAffordanceActionKind.FocusRight => "Focus RIGHT",
-            SplitAffordanceActionKind.ResumeLeft => "Resume/show split (LEFT)",
-            SplitAffordanceActionKind.ResumeRight => "Resume/show split (RIGHT)",
+            SplitAffordanceActionKind.FocusLeft
+                => $"Focus {firstSlot}: {FindTab(action.Target)?.Title ?? firstSlot}",
+            SplitAffordanceActionKind.FocusRight
+                => $"Focus {secondSlot}: {FindTab(action.Target)?.Title ?? secondSlot}",
+            SplitAffordanceActionKind.ResumeLeft
+                => $"Resume split ({firstSlot}: {FindTab(action.Target)?.Title ?? firstSlot})",
+            SplitAffordanceActionKind.ResumeRight
+                => $"Resume split ({secondSlot}: {FindTab(action.Target)?.Title ?? secondSlot})",
+            SplitAffordanceActionKind.SwapPanes => "Swap panes",
+            SplitAffordanceActionKind.ToggleOrientation => isRows ? "Side by Side" : "Top and Bottom",
+            SplitAffordanceActionKind.SetRatioPreset => DescribeRatioPreset(action.Ratio ?? 0.5),
+            SplitAffordanceActionKind.ToggleDividerMode
+                => _splitController.DividerThicknessDip > 0 ? "Divider: 0px flush" : "Divider: 4px gutter",
             SplitAffordanceActionKind.EndRelationship => "End split",
             _ => "Split action",
         };
+    }
+
+    private static string DescribeRatioPreset(double ratio)
+    {
+        int first = (int)Math.Round(ratio * 100);
+        int second = 100 - first;
+        return $"Ratio {first}/{second}";
+    }
 
     private static string SplitAffordanceAutomationId(SplitAffordanceAction action)
-        => action.Kind == SplitAffordanceActionKind.CreatePair && action.Target != null
-            ? $"SplitPartner_{action.Target.Hwnd.ToInt64():X}"
-            : $"SplitAction_{action.Kind}";
+    {
+        if (action.Kind == SplitAffordanceActionKind.CreatePair && action.Target != null)
+            return $"SplitPartner_{action.Target.Hwnd.ToInt64():X}";
+        if (action.Kind == SplitAffordanceActionKind.SetRatioPreset && action.Ratio.HasValue)
+            return $"SplitAction_SetRatioPreset_{(int)Math.Round(action.Ratio.Value * 100)}";
+        return $"SplitAction_{action.Kind}";
+    }
 
     private void SplitAffordanceContextMenu_Closed(object? sender, RoutedEventArgs e)
     {
@@ -2033,6 +2150,7 @@ public partial class ContainerWindow : Window
 
     private void BeginChromePopup()
     {
+        HideSplitDividerPopup();
         if (_chromePopups.BeginPopup())
             _log.Log("CHROME[popup-open]");
     }
@@ -2916,8 +3034,27 @@ public partial class ContainerWindow : Window
             return false;
 
         bool split = IsSplitPresented;
-        int contentMinW = SplitGeometry.MinContentWidth(split, _constraintMinLeftW, _constraintMinRightW);
-        int contentMinH = SplitGeometry.MinContentHeight(split, _constraintMinLeftH, _constraintMinRightH);
+        int contentMinW;
+        int contentMinH;
+        if (split)
+        {
+            ReadOnlySpan<(int Width, int Height)> paneMinima = stackalloc (int, int)[]
+            {
+                (_constraintMinLeftW, _constraintMinLeftH),
+                (_constraintMinRightW, _constraintMinRightH),
+            };
+            (contentMinW, contentMinH) = LayoutGeometryEngine.ComputeMinContentSize(
+                _splitController.Preset,
+                paneMinima,
+                _splitController.PrimaryRatio,
+                LayoutGeometryEngine.DefaultRatio,
+                GetCurrentDividerPhysicalPx());
+        }
+        else
+        {
+            contentMinW = SplitGeometry.MinContentWidth(false, _constraintMinLeftW, _constraintMinRightW);
+            contentMinH = SplitGeometry.MinContentHeight(false, _constraintMinLeftH, _constraintMinRightH);
+        }
         if (contentMinW <= 0 && contentMinH <= 0)
             return false;
 
@@ -2973,6 +3110,7 @@ public partial class ContainerWindow : Window
         // gates this correctly, but direct callers must also be safe (Q7).
         if (IsSplitPresented)
             return;
+        HideSplitDividerPopup();
         if (WindowState == WindowState.Minimized)
             return;
         // A guest's own minimize is handled by RestoreMinimizedWindow. Do not
@@ -3216,14 +3354,14 @@ public partial class ContainerWindow : Window
         => IsSplitPresented && IsSplitMember(window);
 
     /// <summary>
-    /// Splits the full content rect into LEFT/RIGHT pane rects in physical
-    /// pixels. Integer division: the left pane gets <c>Width/2</c>, the right
-    /// pane gets the remainder (the extra pixel on odd widths), so the two
-    /// panes abut exactly with no overlap and no gap. No DPI conversion — the
-    /// caller's rect is already in device pixels.
+    /// Splits the full content rect into LEFT/RIGHT or TOP/BOTTOM pane rects
+    /// in physical pixels via <see cref="LayoutGeometryEngine.Partition"/>.
     /// </summary>
-    private static (NativeMethods.RECT Left, NativeMethods.RECT Right) SplitRect(NativeMethods.RECT content)
-        => SplitGeometry.Partition(content);
+    private (NativeMethods.RECT Left, NativeMethods.RECT Right) SplitRect(NativeMethods.RECT content)
+    {
+        LayoutPartitionResult partition = PartitionSplitContent(content);
+        return (partition.Panes[0], partition.Panes[1]);
+    }
 
     private NativeMethods.RECT SplitPaneRect(CapturedWindow member)
     {
@@ -3263,21 +3401,33 @@ public partial class ContainerWindow : Window
     private void LayoutSplitPanes(bool forceZOrder = false)
     {
         if (!IsSplitPresented)
+        {
+            HideSplitDividerPopup();
             return;
+        }
         // Q7/Q10: If split members are unexpectedly null despite IsSplitPresented
         // (teardown race), skip gracefully rather than throwing.
         if (_splitController.Left == null || _splitController.Right == null)
+        {
+            HideSplitDividerPopup();
             return;
+        }
         if (_guestMoveSizeActive)
             return;
         if (WindowState == WindowState.Minimized)
+        {
+            HideSplitDividerPopup();
             return;
+        }
         // The owned close-group confirmation dialog intentionally sits above the
         // guests (it is topmost while open); do not re-glue underneath it.
         // Ordinary ContextMenu popups are separate HWNDs above the guest and do
         // not require container elevation, so split layout remains active.
         if (_modalElevation.IsModalOpen)
+        {
+            HideSplitDividerPopup();
             return;
+        }
 
         IntPtr containerHwnd = _containerHwnd;
         if (containerHwnd == IntPtr.Zero)
@@ -3287,8 +3437,14 @@ public partial class ContainerWindow : Window
         // minimized marker) — nothing to lay out (Q10). Early return avoids
         // a layout fight/oscillation from positioning with a stale rect.
         if (!TryGetContentAreaScreenRect(out NativeMethods.RECT content) || content.Width == 0 || content.Height == 0)
+        {
+            HideSplitDividerPopup();
             return;
-        var (leftRect, rightRect) = SplitRect(content);
+        }
+        LayoutPartitionResult partition = PartitionSplitContent(content);
+        NativeMethods.RECT leftRect = partition.Panes[0];
+        NativeMethods.RECT rightRect = partition.Panes[1];
+        SyncSplitDividerPopup(partition);
 
         CapturedWindow top = _splitController.Foreground ?? _splitController.Right!;
         if (!ReferenceEquals(top, _splitController.Left) && !ReferenceEquals(top, _splitController.Right))
@@ -3452,6 +3608,7 @@ public partial class ContainerWindow : Window
         if (leftTab != null && rightTab != null)
             _viewModel.SetSplitComposite(leftTab, rightTab);
 
+        SyncPersistedLayoutState();
         _log.Log($"SPLIT[enter] left=0x{left.Hwnd.ToInt64():X} right=0x{right.Hwnd.ToInt64():X}");
         DiagnosticRuntime.Record("split.enter", _containerHwnd, left.Hwnd,
             group: Group.Id.ToString("N"), action: "enter",
@@ -3580,9 +3737,11 @@ public partial class ContainerWindow : Window
             }
             _splitController.HandleMemberRemoved(_splitController.Left!);
             DisarmSplitPresentationSettle();
+            HideSplitDividerPopup();
             _constraintDirty = true;
             _paneContainment.InvalidateAll();
             _viewModel.ClearSplitComposite();
+            SyncPersistedLayoutState();
             _log.Log("SPLIT[exit] dormant pair cleared");
             DiagnosticRuntime.Record("split.exit", _containerHwnd, current?.Hwnd ?? IntPtr.Zero,
                 group: Group.Id.ToString("N"), action: "exit-dormant", result: "single-guest-retained");
@@ -3614,12 +3773,14 @@ public partial class ContainerWindow : Window
         // re-hiding — the departing member was just hidden above.
         _splitController.CommitExplicitExit(survivor);
         DisarmSplitPresentationSettle();
+        HideSplitDividerPopup();
         // Back to single-guest mode: refresh the constraint and clear refusals.
         _constraintDirty = true;
         _paneContainment.InvalidateAll();
 
         // Restore the ordinary one-tab-per-member strip.
         _viewModel.ClearSplitComposite();
+        SyncPersistedLayoutState();
 
         _log.Log("SPLIT[exit]");
         DiagnosticRuntime.Record("split.exit", _containerHwnd, survivor?.Hwnd ?? IntPtr.Zero,
@@ -3682,12 +3843,14 @@ public partial class ContainerWindow : Window
         // released/hidden by the removal path) and returns the survivor.
         CapturedWindow? survivor = _splitController.HandleMemberRemoved(removed);
         DisarmSplitPresentationSettle();
+        HideSplitDividerPopup();
         // Back to single-guest mode: refresh the constraint and clear refusals.
         _constraintDirty = true;
         _paneContainment.InvalidateAll();
 
         // Restore the ordinary one-tab-per-member strip.
         _viewModel.ClearSplitComposite();
+        SyncPersistedLayoutState();
 
         if (!wasPresented)
         {
@@ -4227,6 +4390,9 @@ public partial class ContainerWindow : Window
 
         public void PositionGuestsDeferred(CapturedWindow top, NativeMethods.RECT topRect, CapturedWindow bottom, NativeMethods.RECT bottomRect, IntPtr containerHwnd)
             => _owner._shepherd.PositionGuestsDeferred(top, topRect, bottom, bottomRect, containerHwnd);
+
+        public void PositionGuestsDeferred(IReadOnlyList<GuestPanePlacement> orderedPanes, IntPtr containerHwnd)
+            => _owner._shepherd.PositionGuestsDeferred(orderedPanes, containerHwnd);
 
         public void SetForeground(CapturedWindow window)
             => _owner._shepherd.SetForeground(window);

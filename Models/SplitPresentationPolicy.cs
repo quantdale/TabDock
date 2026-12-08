@@ -33,7 +33,10 @@ public readonly record struct SplitPresentationState(
     string? Right,
     bool PairPresented,
     string? ActiveGuest,
-    long Generation)
+    long Generation,
+    LayoutPresetKind Preset = LayoutPresetKind.DualColumns,
+    double PrimaryRatio = 0.5,
+    int DividerThicknessDip = 4)
 {
     public bool RelationshipDefined => Left is not null && Right is not null;
 
@@ -193,4 +196,65 @@ public static class SplitPresentationPolicy
         => current.RelationshipDefined
             && current.PairPresented
             && current.Generation == queuedGeneration;
+
+    /// <summary>
+    /// Updates the dual-pane orientation (<see cref="LayoutPresetKind.DualColumns"/>
+    /// or <see cref="LayoutPresetKind.DualRows"/>) on a defined relationship.
+    /// </summary>
+    public static SplitPresentationState SetOrientation(
+        SplitPresentationState current,
+        LayoutPresetKind preset)
+    {
+        if (!current.RelationshipDefined)
+            return current;
+        LayoutPresetKind normalized = preset == LayoutPresetKind.DualRows
+            ? LayoutPresetKind.DualRows
+            : LayoutPresetKind.DualColumns;
+        if (current.Preset == normalized)
+            return current;
+        return current with { Preset = normalized };
+    }
+
+    /// <summary>
+    /// Updates the dual-pane divider ratio (clamped to 0.15..0.85) on a
+    /// defined relationship.
+    /// </summary>
+    public static SplitPresentationState SetRatio(
+        SplitPresentationState current,
+        double ratio)
+    {
+        if (!current.RelationshipDefined)
+            return current;
+        double clamped = Services.LayoutGeometryEngine.ClampRatio(ratio);
+        if (Math.Abs(clamped - current.PrimaryRatio) < 1e-6)
+            return current;
+        return current with { PrimaryRatio = clamped };
+    }
+
+    /// <summary>
+    /// Swaps the LEFT/TOP and RIGHT/BOTTOM slots of a defined relationship
+    /// while preserving presentation mode, focused member, orientation, and ratio.
+    /// </summary>
+    public static SplitPresentationState SwapPanes(SplitPresentationState current)
+    {
+        if (!current.RelationshipDefined)
+            return current;
+        return current with { Left = current.Right, Right = current.Left };
+    }
+
+    /// <summary>
+    /// Updates the divider thickness in DIPs (0 for flush abutment, 4 for the
+    /// default Shepherd-safe gutter) on a defined relationship.
+    /// </summary>
+    public static SplitPresentationState SetDividerThicknessDip(
+        SplitPresentationState current,
+        int dividerThicknessDip)
+    {
+        if (!current.RelationshipDefined)
+            return current;
+        int normalized = dividerThicknessDip == 0 ? 0 : 4;
+        if (current.DividerThicknessDip == normalized)
+            return current;
+        return current with { DividerThicknessDip = normalized };
+    }
 }

@@ -845,6 +845,32 @@
                                               xmlns:local="clr-namespace:TabDock.Views"
                                               DataContext="{x:Null}" />
                 </Popup>
+                <Popup x:Name="SplitDividerPopup"
+                       StaysOpen="True"
+                       AllowsTransparency="False"
+                       Focusable="False"
+                       Placement="Absolute">
+                    <Thumb x:Name="SplitDividerThumb"
+                           Focusable="False"
+                           AutomationProperties.AutomationId="SplitDividerThumb"
+                           AutomationProperties.Name="Resize split panes">
+                        <Thumb.Template>
+                            <ControlTemplate TargetType="Thumb">
+                                <Border x:Name="GripBorder"
+                                        Background="{DynamicResource TdBorderStrongBrush}"
+                                        SnapsToDevicePixels="True" />
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="GripBorder" Property="Background" Value="{DynamicResource TdAccentBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsDragging" Value="True">
+                                        <Setter TargetName="GripBorder" Property="Background" Value="{DynamicResource TdAccentBrush}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Thumb.Template>
+                    </Thumb>
+                </Popup>
             </Grid>
         </Border>
     </Grid>

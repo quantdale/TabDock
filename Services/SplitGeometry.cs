@@ -18,22 +18,13 @@ public static class SplitGeometry
 {
     public static (NativeMethods.RECT Left, NativeMethods.RECT Right) Partition(NativeMethods.RECT content)
     {
-        int leftW = content.Width / 2;
-        var left = new NativeMethods.RECT
-        {
-            left = content.left,
-            top = content.top,
-            right = content.left + leftW,
-            bottom = content.bottom,
-        };
-        var right = new NativeMethods.RECT
-        {
-            left = content.left + leftW,
-            top = content.top,
-            right = content.right,
-            bottom = content.bottom,
-        };
-        return (left, right);
+        LayoutPartitionResult result = LayoutGeometryEngine.Partition(
+            content,
+            Models.LayoutPresetKind.DualColumns,
+            LayoutGeometryEngine.DefaultRatio,
+            LayoutGeometryEngine.DefaultRatio,
+            dividerPx: 0);
+        return (result.Panes[0], result.Panes[1]);
     }
 
     /// <summary>

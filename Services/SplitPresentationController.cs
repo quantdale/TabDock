@@ -39,6 +39,10 @@ public sealed class SplitPresentationController
     private bool _presented;
     private CapturedWindow? _foreground;
     private long _generation;
+    private LayoutPresetKind _preset = LayoutPresetKind.DualColumns;
+    private double _primaryRatio = LayoutGeometryEngine.DefaultRatio;
+    private int _dividerThicknessDip = 4;
+    private Guid _compositeId = Guid.NewGuid();
     private bool _settlePending;
     private long _settleGeneration;
     private readonly IPresentationOperations? _ops;
@@ -58,13 +62,28 @@ public sealed class SplitPresentationController
     public bool IsPresented => IsRelationshipDefined && _presented;
     public CapturedWindow? Foreground => _foreground;
     public long Generation => _generation;
+    public LayoutPresetKind Preset => _preset;
+    public double PrimaryRatio => _primaryRatio;
+    public int DividerThicknessDip => _dividerThicknessDip;
     public bool SettlePending => _settlePending;
     public long SettleGeneration => _settleGeneration;
+
+    public LayoutComposite? ActiveComposite => IsRelationshipDefined
+        ? new LayoutComposite(
+            _compositeId,
+            _preset,
+            new[] { Id(_left!), Id(_right!) },
+            _primaryRatio,
+            LayoutGeometryEngine.DefaultRatio,
+            _dividerThicknessDip)
+        : null;
 
     public bool IsMember(CapturedWindow? window)
         => window != null && (ReferenceEquals(window, _left) || ReferenceEquals(window, _right));
 
     public bool IsInSplit(CapturedWindow window) => IsPresented && IsMember(window);
+
+    public bool IsMemberPresented(CapturedWindow window) => IsInSplit(window);
 
     public SplitPresentationState ToState()
         => new(
@@ -72,7 +91,10 @@ public sealed class SplitPresentationController
             _right == null ? null : Id(_right),
             IsPresented,
             _foreground != null ? Id(_foreground) : (_left == null ? null : Id(_left)),
-            _generation);
+            _generation,
+            _preset,
+            _primaryRatio,
+            _dividerThicknessDip);
 
     /// <summary>
     /// THE one canonical commit path. Applies a policy-computed desired state
@@ -90,11 +112,82 @@ public sealed class SplitPresentationController
         CapturedWindow? resolvedRight,
         CapturedWindow? resolvedForeground)
     {
+        bool hadRelationship = IsRelationshipDefined;
         _left = resolvedLeft;
         _right = resolvedRight;
         _presented = desired.PairPresented;
         _foreground = resolvedForeground;
         _generation = desired.Generation;
+        if (desired.RelationshipDefined)
+        {
+            _preset = desired.Preset == LayoutPresetKind.DualRows
+                ? LayoutPresetKind.DualRows
+                : LayoutPresetKind.DualColumns;
+            _primaryRatio = LayoutGeometryEngine.ClampRatio(desired.PrimaryRatio);
+            _dividerThicknessDip = desired.DividerThicknessDip == 0 ? 0 : 4;
+            if (!hadRelationship)
+                _compositeId = Guid.NewGuid();
+        }
+    }
+
+    /// <summary>
+    /// Seeds the controller's default dual-pane orientation, ratio, and divider
+    /// thickness from <see cref="PersistedLayoutState"/> or <see cref="LayoutPreferences"/>
+    /// without mutating membership or presentation mode.
+    /// </summary>
+    public void ConfigureLayoutDefaults(LayoutPresetKind preset, double primaryRatio, int dividerThicknessDip)
+    {
+        _preset = preset == LayoutPresetKind.DualRows
+            ? LayoutPresetKind.DualRows
+            : LayoutPresetKind.DualColumns;
+        _primaryRatio = LayoutGeometryEngine.ClampRatio(primaryRatio);
+        _dividerThicknessDip = dividerThicknessDip == 0 ? 0 : 4;
+    }
+
+    public bool SetOrientation(LayoutPresetKind preset)
+    {
+        if (!IsRelationshipDefined)
+            return false;
+        SplitPresentationState current = ToState();
+        SplitPresentationState desired = SplitPresentationPolicy.SetOrientation(current, preset);
+        if (desired.Preset == current.Preset)
+            return false;
+        CommitDesired(desired, _left, _right, _foreground);
+        return true;
+    }
+
+    public bool SetRatio(double ratio)
+    {
+        if (!IsRelationshipDefined)
+            return false;
+        SplitPresentationState current = ToState();
+        SplitPresentationState desired = SplitPresentationPolicy.SetRatio(current, ratio);
+        if (Math.Abs(desired.PrimaryRatio - current.PrimaryRatio) < 1e-6)
+            return false;
+        CommitDesired(desired, _left, _right, _foreground);
+        return true;
+    }
+
+    public bool SwapPanes()
+    {
+        if (!IsRelationshipDefined)
+            return false;
+        SplitPresentationState current = ToState();
+        SplitPresentationState desired = SplitPresentationPolicy.SwapPanes(current);
+        CommitDesired(desired, _right, _left, _foreground);
+        return true;
+    }
+
+    public bool SetDividerThicknessDip(int dividerThicknessDip)
+    {
+        if (!IsRelationshipDefined)
+            return false;
+        SplitPresentationState current = ToState();
+        SplitPresentationState desired = SplitPresentationPolicy.SetDividerThicknessDip(current, dividerThicknessDip);
+        if (desired.DividerThicknessDip == current.DividerThicknessDip)
+            return false;
+        CommitDesired(desired, _left, _right, _foreground);
+        return true;
     }
 
     /// <summary>
@@ -132,9 +225,15 @@ public sealed class SplitPresentationController
         string leftId = Id(left);
         string rightId = Id(right);
         string focusedId = Id(focusedMember ?? left);
-        SplitPresentationState desired = IsRelationshipDefined
+        SplitPresentationState desired = (IsRelationshipDefined
             ? SplitPresentationPolicy.Reconfigure(ToState(), leftId, rightId, focusedId)
-            : SplitPresentationPolicy.DefinePair(leftId, rightId, focusedId, _generation);
+            : SplitPresentationPolicy.DefinePair(leftId, rightId, focusedId, _generation))
+            with
+            {
+                Preset = _preset,
+                PrimaryRatio = _primaryRatio,
+                DividerThicknessDip = _dividerThicknessDip,
+            };
 
         // Guarded native work: hide members departing from the current pair.
         if (IsRelationshipDefined)

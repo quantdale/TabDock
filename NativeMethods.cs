@@ -576,6 +576,7 @@ public static partial class NativeMethods
     public const uint SC_MAXIMIZE = 0xF030;
     public const uint SC_RESTORE = 0xF120;
     public const uint VK_F11 = 0x7A;
+    public const uint WA_INACTIVE = 0;
     public const uint WA_ACTIVE = 1;
     public const uint WA_CLICKACTIVE = 2;
     public const uint WM_NCHITTEST = 0x0084;

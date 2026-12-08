@@ -1492,130 +1492,173 @@ public sealed class WindowShepherdService
     }
 
     /// <summary>
+    /// <summary>
     /// Positions both split guests and requests the container's local z-order
-    /// in a single compositor transaction (BeginDeferWindowPos /
-    /// DeferWindowPos / EndDeferWindowPos) instead of three separate writes.
-    /// The atomic batch removes the visible pane separation that can occur
-    /// between individual geometry writes (the top pane moving while the
-    /// bottom pane is still at its old position). Falls back to per-guest
-    /// PositionGuest + PairZOrderBehind if the deferred handle cannot be
-    /// created. A foreground-owned split-entry settle may subsequently use
-    /// PairVisibleGuestsInOrder: Windows can report a deferred batch as applied
-    /// before its relative z-order is observable, so that explicit boundary
-    /// reassertion measures and repairs the local top -> partner -> container
-    /// order without changing the normal geometry path.
+    /// in a single compositor transaction. Thin forwarding wrapper around
+    /// <see cref="PositionGuestsDeferred(IReadOnlyList{GuestPanePlacement}, IntPtr)"/>.
     /// </summary>
     public void PositionGuestsDeferred(CapturedWindow top, NativeMethods.RECT topRect, CapturedWindow bottom, NativeMethods.RECT bottomRect, IntPtr containerHwnd)
+        => PositionGuestsDeferred(
+            new[]
+            {
+                new GuestPanePlacement(top, topRect),
+                new GuestPanePlacement(bottom, bottomRect),
+            },
+            containerHwnd);
+
+    /// <summary>
+    /// Positions an ordered list of 2..4 visible guests and pins
+    /// <paramref name="containerHwnd"/> behind the lowest pane in one atomic
+    /// <c>BeginDeferWindowPos</c> transaction (<c>HWND_TOP -> pane[0] -> ... ->
+    /// pane[n-1] -> containerHwnd</c>). Validates each guest's live identity
+    /// immediately before queuing <c>DeferWindowPos</c>, and isolates per-pane
+    /// F11 browser fullscreen exit bypass so one misbehaving browser never
+    /// freezes sibling panes.
+    /// </summary>
+    public void PositionGuestsDeferred(IReadOnlyList<GuestPanePlacement> orderedPanes, IntPtr containerHwnd)
     {
+        if (orderedPanes == null || orderedPanes.Count == 0)
+            return;
+        if (orderedPanes.Count == 1)
+        {
+            PositionAndShow(orderedPanes[0].Guest, containerHwnd, orderedPanes[0].Rect);
+            return;
+        }
+
         RuntimeTelemetry.Instance.RecordSetWindowPos();
-        if (!IsCurrentCapturedWindow(top, "position-split", verifyExecutable: false, verifyProcessInstance: false)
-            || !IsCurrentCapturedWindow(bottom, "position-split", verifyExecutable: false, verifyProcessInstance: false)
-            || !NativeMethods.IsWindow(containerHwnd))
+        if (!NativeMethods.IsWindow(containerHwnd))
             return;
 
-        bool topRestore = NeedsNativePresentationRestore(
-            top,
-            topRect,
-            out bool topBypassNativeMinimum);
-        if (topBypassNativeMinimum)
+        for (int i = 0; i < orderedPanes.Count; i++)
         {
-            if (RequestBrowserFullscreenExit(top) != BrowserFullscreenExitOutcome.TimedOutFallThrough)
+            if (!IsCurrentCapturedWindow(orderedPanes[i].Guest, "position-split", verifyExecutable: false, verifyProcessInstance: false))
                 return;
         }
-        else
+
+        var readyPanes = new List<GuestPanePlacement>(orderedPanes.Count);
+        for (int i = 0; i < orderedPanes.Count; i++)
         {
-            _pendingBrowserFullscreenExits.Remove(top);
+            GuestPanePlacement pane = orderedPanes[i];
+            bool needsRestore = NeedsNativePresentationRestore(
+                pane.Guest,
+                pane.Rect,
+                out bool bypassNativeMinimum);
+            if (bypassNativeMinimum)
+            {
+                // Isolate F11 fullscreen exit wait to this pane so sibling panes
+                // still position and track the container cleanly.
+                if (RequestBrowserFullscreenExit(pane.Guest) != BrowserFullscreenExitOutcome.TimedOutFallThrough)
+                    continue;
+            }
+            else
+            {
+                _pendingBrowserFullscreenExits.Remove(pane.Guest);
+            }
+
+            if (needsRestore && !RestoreForMutation(pane.Guest, "position-split"))
+                return;
+
+            readyPanes.Add(pane);
         }
-        if (topRestore && !RestoreForMutation(top, "position-split"))
+
+        if (readyPanes.Count == 0)
             return;
 
-        bool bottomRestore = NeedsNativePresentationRestore(
-            bottom,
-            bottomRect,
-            out bool bottomBypassNativeMinimum);
-        if (bottomBypassNativeMinimum)
+        // Revalidate cheap mutation generations immediately before committing
+        // the deferred batch; no process-start probe occurs on this hot path.
+        for (int i = 0; i < readyPanes.Count; i++)
         {
-            if (RequestBrowserFullscreenExit(bottom) != BrowserFullscreenExitOutcome.TimedOutFallThrough)
+            if (!IsCurrentMutationGeneration(readyPanes[i].Guest, "position-split-before-deferred-batch"))
                 return;
         }
-        else
-        {
-            _pendingBrowserFullscreenExits.Remove(bottom);
-        }
-        if (bottomRestore && !RestoreForMutation(bottom, "position-split"))
-            return;
 
-        // The restore calls above are native operations and can block while a
-        // guest tears down. Revalidate both cheap generations immediately
-        // before committing the deferred batch; no process-start probe occurs
-        // on this hot path.
-        if (!IsCurrentMutationGeneration(top, "position-split-before-deferred-batch")
-            || !IsCurrentMutationGeneration(bottom, "position-split-before-deferred-batch"))
+        if (readyPanes.Count == 1)
+        {
+            PositionAndShow(readyPanes[0].Guest, containerHwnd, readyPanes[0].Rect);
             return;
+        }
 
         const uint guestFlags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
         const uint containerFlags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE;
-        using GuestDpiPositionScope dpiScope = GuestDpiPositionScope.EnterForWindows(top.Hwnd, bottom.Hwnd);
+
+        Span<IntPtr> guestHwnds = stackalloc IntPtr[readyPanes.Count];
+        for (int i = 0; i < readyPanes.Count; i++)
+            guestHwnds[i] = readyPanes[i].Guest.Hwnd;
+
+        using GuestDpiPositionScope dpiScope = GuestDpiPositionScope.EnterForWindows(guestHwnds);
         if (!dpiScope.IsAvailable)
         {
             if (!dpiScope.IsMixedAwarenessFallback)
-                LogPositioningFailureOnce(top.Hwnd, "DeferWindowPos(batch:dpi-context)");
-            FallbackPosition(top, topRect, bottom, bottomRect, containerHwnd);
+                LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, "DeferWindowPos(batch:dpi-context)");
+            FallbackPosition(readyPanes, containerHwnd);
             return;
         }
+
+        var entries = new DeferredWindowPositionEntry[readyPanes.Count + 1];
+        for (int i = 0; i < readyPanes.Count; i++)
+        {
+            GuestPanePlacement pane = readyPanes[i];
+            IntPtr insertAfter = i == 0 ? NativeMethods.HWND_TOP : readyPanes[i - 1].Guest.Hwnd;
+            entries[i] = new DeferredWindowPositionEntry(
+                pane.Guest.Hwnd,
+                insertAfter,
+                pane.Rect.left,
+                pane.Rect.top,
+                pane.Rect.Width,
+                pane.Rect.Height,
+                guestFlags);
+        }
+
+        entries[readyPanes.Count] = new DeferredWindowPositionEntry(
+            containerHwnd,
+            readyPanes[readyPanes.Count - 1].Guest.Hwnd,
+            0, 0, 0, 0,
+            containerFlags);
 
         DeferredWindowPositionResult result = DeferredWindowPositionBatch.Apply(
             NativeDeferredWindowPositionApi.Instance,
-            new[]
-            {
-                new DeferredWindowPositionEntry(top.Hwnd, NativeMethods.HWND_TOP,
-                    topRect.left, topRect.top, topRect.Width, topRect.Height, guestFlags),
-                new DeferredWindowPositionEntry(bottom.Hwnd, top.Hwnd,
-                    bottomRect.left, bottomRect.top, bottomRect.Width, bottomRect.Height, guestFlags),
-                new DeferredWindowPositionEntry(containerHwnd, bottom.Hwnd,
-                    0, 0, 0, 0, containerFlags),
-            },
-            beforeDefer: index => index switch
-            {
-                0 => IsCurrentMutationGeneration(top, "position-split-before-top-defer"),
-                1 => IsCurrentMutationGeneration(bottom, "position-split-before-bottom-defer"),
-                _ => NativeMethods.IsWindow(containerHwnd),
-            });
+            entries,
+            beforeDefer: index => index < readyPanes.Count
+                ? IsCurrentMutationGeneration(readyPanes[index].Guest, "position-split-before-pane-defer")
+                : NativeMethods.IsWindow(containerHwnd));
 
         if (result != DeferredWindowPositionResult.Applied)
         {
-            // A generation failure is deliberately not sent through the
-            // fallback: End closed the valid HDWP and may have committed only
-            // earlier, independently validated entries. Fallback would erase
-            // the safety boundary by touching the known-stale guest again.
             if (result == DeferredWindowPositionResult.ValidationFailed)
             {
-                LogPositioningFailureOnce(top.Hwnd, "DeferWindowPos(batch:validation)");
+                LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, "DeferWindowPos(batch:validation)");
                 return;
             }
-            // A failed Defer is abandoned before EndDeferWindowPos per the
-            // Win32 contract. The existing fallback remains generation-gated
-            // and preserves recovery when the native API itself fails.
             if (result != DeferredWindowPositionResult.BeginFailed)
-                LogPositioningFailureOnce(top.Hwnd, $"DeferWindowPos(batch:{result})");
-            FallbackPosition(top, topRect, bottom, bottomRect, containerHwnd);
+                LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, $"DeferWindowPos(batch:{result})");
+            FallbackPosition(readyPanes, containerHwnd);
             return;
         }
 
-        _log.Log($"SHEPHERD[position] guest=0x{top.Hwnd.ToInt64():X} rect={topRect.left},{topRect.top},{topRect.Width}x{topRect.Height}");
-        _log.Log($"SHEPHERD[position] guest=0x{bottom.Hwnd.ToInt64():X} rect={bottomRect.left},{bottomRect.top},{bottomRect.Width}x{bottomRect.Height}");
+        for (int i = 0; i < readyPanes.Count; i++)
+        {
+            GuestPanePlacement pane = readyPanes[i];
+            _log.Log($"SHEPHERD[position] guest=0x{pane.Guest.Hwnd.ToInt64():X} rect={pane.Rect.left},{pane.Rect.top},{pane.Rect.Width}x{pane.Rect.Height}");
+        }
     }
 
     /// <summary>
-    /// Per-guest fallback for <see cref="PositionGuestsDeferred"/> when the
-    /// deferred batch cannot be created or fails: same rects, same z-order
-    /// semantics (top above bottom above container), just not atomic.
+    /// Per-guest fallback for <see cref="PositionGuestsDeferred(IReadOnlyList{GuestPanePlacement}, IntPtr)"/>
+    /// when the deferred batch cannot be created or fails: same rects, same
+    /// z-order semantics (pane[0] -> ... -> pane[n-1] -> container), just not atomic.
     /// </summary>
-    private void FallbackPosition(CapturedWindow top, NativeMethods.RECT topRect, CapturedWindow bottom, NativeMethods.RECT bottomRect, IntPtr containerHwnd)
+    private void FallbackPosition(IReadOnlyList<GuestPanePlacement> orderedPanes, IntPtr containerHwnd)
     {
-        PositionGuest(top, topRect, NativeMethods.HWND_TOP);
-        PositionGuest(bottom, bottomRect, top.Hwnd);
-        PairZOrderBehind(containerHwnd, bottom);
+        if (orderedPanes.Count == 0)
+            return;
+
+        for (int i = 0; i < orderedPanes.Count; i++)
+        {
+            IntPtr insertAfter = i == 0 ? NativeMethods.HWND_TOP : orderedPanes[i - 1].Guest.Hwnd;
+            PositionGuest(orderedPanes[i].Guest, orderedPanes[i].Rect, insertAfter);
+        }
+
+        PairZOrderBehind(containerHwnd, orderedPanes[orderedPanes.Count - 1].Guest);
     }
 
     /// <summary>
@@ -1700,32 +1743,45 @@ public sealed class WindowShepherdService
         IntPtr containerHwnd,
         CapturedWindow topGuest,
         CapturedWindow bottomGuest)
+        => PairVisibleGuestsInOrder(containerHwnd, new[] { topGuest, bottomGuest });
+
+    /// <summary>
+    /// Reasserts the complete local stack for a visible multi-pane presentation
+    /// (2..4 panes): <c>orderedGuests[0] -> orderedGuests[1] -> ... ->
+    /// orderedGuests[^1] -> containerHwnd</c>. Foreground-owned only; verifies
+    /// the resulting relative order via <see cref="ZOrder.IsChainOrdered"/>.
+    /// </summary>
+    public bool PairVisibleGuestsInOrder(
+        IntPtr containerHwnd,
+        IReadOnlyList<CapturedWindow> orderedGuests)
     {
-        RuntimeTelemetry.Instance.RecordSetWindowPos();
-        if (!NativeMethods.IsWindow(containerHwnd)
-            || !IsCurrentCapturedWindow(topGuest, "workspace-z-order", verifyExecutable: false, verifyProcessInstance: false)
-            || !IsCurrentCapturedWindow(bottomGuest, "workspace-z-order", verifyExecutable: false, verifyProcessInstance: false)
-            || !NativeMethods.IsWindowVisible(topGuest.Hwnd)
-            || !NativeMethods.IsWindowVisible(bottomGuest.Hwnd)
-            || NativeMethods.IsIconic(topGuest.Hwnd)
-            || NativeMethods.IsIconic(bottomGuest.Hwnd))
-        {
+        if (orderedGuests == null || orderedGuests.Count < 2)
             return false;
+
+        RuntimeTelemetry.Instance.RecordSetWindowPos();
+        if (!NativeMethods.IsWindow(containerHwnd))
+            return false;
+
+        Span<IntPtr> guestHwnds = stackalloc IntPtr[orderedGuests.Count];
+        for (int i = 0; i < orderedGuests.Count; i++)
+        {
+            CapturedWindow guest = orderedGuests[i];
+            if (!IsCurrentCapturedWindow(guest, "workspace-z-order", verifyExecutable: false, verifyProcessInstance: false)
+                || !NativeMethods.IsWindowVisible(guest.Hwnd)
+                || NativeMethods.IsIconic(guest.Hwnd))
+            {
+                return false;
+            }
+            guestHwnds[i] = guest.Hwnd;
         }
 
-        // This method is only a foreground-owned reassertion. A queued split
-        // settle or focus callback can outlive the input turn that scheduled
-        // it; if another application won the desktop in the meantime, moving
-        // either guest to HWND_TOP would make the captured workspace behave
-        // like an always-on-top window. The owned-popup case is handled by the
-        // separate popup path and is not a reason to raise the normal stack.
         IntPtr foreground = NativeMethods.GetForegroundWindow();
-        if (!IsForegroundWithinWorkspace(foreground, containerHwnd, topGuest.Hwnd, bottomGuest.Hwnd))
+        if (!IsForegroundWithinWorkspace(foreground, containerHwnd, guestHwnds))
         {
             DiagnosticRuntime.Record(
                 "repair.workspace-z-order",
                 containerHwnd,
-                topGuest.Hwnd,
+                orderedGuests[0].Hwnd,
                 foreground: foreground,
                 action: "PairVisibleGuestsInOrder",
                 result: "skipped-background");
@@ -1735,20 +1791,28 @@ public sealed class WindowShepherdService
         const uint zOrderOnlyFlags = NativeMethods.SWP_NOMOVE
             | NativeMethods.SWP_NOSIZE
             | NativeMethods.SWP_NOACTIVATE;
-        bool topPlaced = IsCurrentMutationGeneration(topGuest, "workspace-z-order-before-top")
+
+        CapturedWindow firstGuest = orderedGuests[0];
+        bool allGuestsPlaced = IsCurrentMutationGeneration(firstGuest, "workspace-z-order-before-top")
             && NativeMethods.SetWindowPos(
-                topGuest.Hwnd,
+                firstGuest.Hwnd,
                 NativeMethods.HWND_TOP,
                 0, 0, 0, 0,
                 zOrderOnlyFlags);
-        bool bottomPlaced = topPlaced
-            && IsCurrentMutationGeneration(bottomGuest, "workspace-z-order-before-bottom")
-            && NativeMethods.SetWindowPos(
-                bottomGuest.Hwnd,
-                topGuest.Hwnd,
-                0, 0, 0, 0,
-                zOrderOnlyFlags);
-        bool containerPlaced = bottomPlaced
+
+        for (int i = 1; allGuestsPlaced && i < orderedGuests.Count; i++)
+        {
+            CapturedWindow guest = orderedGuests[i];
+            allGuestsPlaced = IsCurrentMutationGeneration(guest, "workspace-z-order-before-guest")
+                && NativeMethods.SetWindowPos(
+                    guest.Hwnd,
+                    orderedGuests[i - 1].Hwnd,
+                    0, 0, 0, 0,
+                    zOrderOnlyFlags);
+        }
+
+        CapturedWindow bottomGuest = orderedGuests[orderedGuests.Count - 1];
+        bool containerPlaced = allGuestsPlaced
             && NativeMethods.IsWindow(containerHwnd)
             && NativeMethods.SetWindowPos(
                 containerHwnd,
@@ -1756,28 +1820,31 @@ public sealed class WindowShepherdService
                 0, 0, 0, 0,
                 zOrderOnlyFlags);
 
-        bool topAboveBottom = ZOrder.IsOrderedAbove(
-            topGuest.Hwnd,
-            bottomGuest.Hwnd,
+        Span<IntPtr> expectedChain = stackalloc IntPtr[orderedGuests.Count + 1];
+        for (int i = 0; i < orderedGuests.Count; i++)
+            expectedChain[i] = orderedGuests[i].Hwnd;
+        expectedChain[orderedGuests.Count] = containerHwnd;
+
+        bool chainOrdered = ZOrder.IsChainOrdered(
+            expectedChain,
             h => NativeMethods.GetWindow(h, NativeMethods.GW_HWNDNEXT));
-        bool bottomAboveContainer = IsContainerBelowGuest(containerHwnd, bottomGuest.Hwnd);
-        bool ordered = topPlaced && bottomPlaced && containerPlaced
-            && topAboveBottom
-            && bottomAboveContainer;
+        bool containerBelowLowest = IsContainerBelowGuest(containerHwnd, bottomGuest.Hwnd);
+        bool ordered = allGuestsPlaced && containerPlaced && chainOrdered && containerBelowLowest;
+
         DiagnosticRuntime.Record(
             "repair.workspace-z-order",
             containerHwnd,
-            topGuest.Hwnd,
+            orderedGuests[0].Hwnd,
             action: "PairVisibleGuestsInOrder",
             result: ordered ? "success" : "failed",
             data: new Dictionary<string, string>
             {
+                ["paneCount"] = orderedGuests.Count.ToString(),
                 ["bottomGuest"] = DiagnosticEnvironmentService.FormatHwnd(bottomGuest.Hwnd),
-                ["topPlaced"] = topPlaced.ToString(),
-                ["bottomPlaced"] = bottomPlaced.ToString(),
+                ["allGuestsPlaced"] = allGuestsPlaced.ToString(),
                 ["containerPlaced"] = containerPlaced.ToString(),
-                ["topAboveBottom"] = topAboveBottom.ToString(),
-                ["containerBelowBottom"] = bottomAboveContainer.ToString(),
+                ["chainOrdered"] = chainOrdered.ToString(),
+                ["containerBelowBottom"] = containerBelowLowest.ToString(),
             });
         if (!ordered)
             LogPositioningFailureOnce(containerHwnd, "workspace z-order pair");
@@ -1786,62 +1853,74 @@ public sealed class WindowShepherdService
 
     /// <summary>
     /// Places one or two visible guests in the normal z-order band below a
-    /// verified TabDock popup. A popup is topmost while it is open, so using its
-    /// HWND as the insertion anchor lets a non-foreground guest remain above
-    /// the foreground container without changing the guest's topmost style or
-    /// foreground ownership. This is the visual-stack exception required for
-    /// ContextMenu interaction; the popup-close path restores ordinary pairing.
+    /// verified TabDock popup. Thin forwarding wrapper around
+    /// <see cref="PairGuestsBelowPopup(IntPtr, IntPtr, IReadOnlyList{CapturedWindow})"/>.
     /// </summary>
     public void PairGuestsBelowPopup(
         IntPtr containerHwnd,
         IntPtr popupHwnd,
         CapturedWindow topGuest,
         CapturedWindow? bottomGuest = null)
+        => PairGuestsBelowPopup(
+            containerHwnd,
+            popupHwnd,
+            bottomGuest != null ? new[] { topGuest, bottomGuest } : new[] { topGuest });
+
+    /// <summary>
+    /// Places 1..4 visible guests in the normal z-order band below a verified
+    /// TabDock popup, chaining <c>popupHwnd -> guests[0] -> ... -> guests[^1] ->
+    /// containerHwnd</c>.
+    /// </summary>
+    public void PairGuestsBelowPopup(
+        IntPtr containerHwnd,
+        IntPtr popupHwnd,
+        IReadOnlyList<CapturedWindow> orderedGuests)
     {
-        RuntimeTelemetry.Instance.RecordSetWindowPos();
-        if (!IsVerifiedOwnedPopup(containerHwnd, popupHwnd)
-            || !IsCurrentCapturedWindow(topGuest, "popup-z-order", verifyExecutable: false, verifyProcessInstance: false)
-            || (bottomGuest != null
-                && !IsCurrentCapturedWindow(bottomGuest, "popup-z-order", verifyExecutable: false, verifyProcessInstance: false)))
-        {
+        if (orderedGuests == null || orderedGuests.Count == 0)
             return;
+
+        RuntimeTelemetry.Instance.RecordSetWindowPos();
+        if (!IsVerifiedOwnedPopup(containerHwnd, popupHwnd))
+            return;
+
+        Span<IntPtr> guestHwnds = stackalloc IntPtr[orderedGuests.Count];
+        for (int i = 0; i < orderedGuests.Count; i++)
+        {
+            if (!IsCurrentCapturedWindow(orderedGuests[i], "popup-z-order", verifyExecutable: false, verifyProcessInstance: false))
+                return;
+            guestHwnds[i] = orderedGuests[i].Hwnd;
         }
 
         IntPtr foreground = NativeMethods.GetForegroundWindow();
         if (!IsForegroundWithinWorkspace(
                 foreground,
                 containerHwnd,
-                topGuest.Hwnd,
-                bottomGuest?.Hwnd ?? IntPtr.Zero,
+                guestHwnds,
                 popupHwnd))
         {
             DiagnosticRuntime.Record(
                 "repair.popup-guest-z-order",
                 containerHwnd,
-                topGuest.Hwnd,
+                orderedGuests[0].Hwnd,
                 foreground: foreground,
                 action: "PairGuestsBelowPopup",
                 result: "skipped-background");
             return;
         }
 
-        if (!SetGuestBelowPopup(topGuest, popupHwnd))
+        if (!SetGuestBelowPopup(orderedGuests[0], popupHwnd))
             return;
 
-        if (bottomGuest != null)
+        for (int i = 1; i < orderedGuests.Count; i++)
         {
-            // The foreground member remains directly below the popup and the
-            // partner is inserted below it, preserving top -> bottom ->
-            // container just as PositionGuestsDeferred does in the ordinary
-            // normal-band path.
+            CapturedWindow topGuest = orderedGuests[i - 1];
+            CapturedWindow bottomGuest = orderedGuests[i];
             if (!SetGuestBelow(bottomGuest, topGuest.Hwnd))
                 return;
         }
 
-        PairZOrderBehindCore(
-            containerHwnd,
-            (bottomGuest ?? topGuest).Hwnd,
-            bottomGuest ?? topGuest);
+        CapturedWindow lowest = orderedGuests[orderedGuests.Count - 1];
+        PairZOrderBehindCore(containerHwnd, lowest.Hwnd, lowest);
     }
 
     private bool IsVerifiedOwnedPopup(IntPtr containerHwnd, IntPtr popupHwnd)
@@ -1897,6 +1976,33 @@ public sealed class WindowShepherdService
         return true;
     }
 
+    internal static bool IsForegroundWithinWorkspace(
+        IntPtr foreground,
+        IntPtr containerHwnd,
+        ReadOnlySpan<IntPtr> guestHwnds,
+        IntPtr ownedPopupHwnd = default,
+        Func<IntPtr, bool>? isWindow = null,
+        Func<IntPtr, IntPtr>? getRootOwner = null)
+    {
+        if (foreground == IntPtr.Zero)
+            return false;
+        if (foreground == containerHwnd
+            || (ownedPopupHwnd != IntPtr.Zero && foreground == ownedPopupHwnd))
+        {
+            return true;
+        }
+
+        for (int i = 0; i < guestHwnds.Length; i++)
+        {
+            if (guestHwnds[i] != IntPtr.Zero && foreground == guestHwnds[i])
+                return true;
+        }
+
+        isWindow ??= NativeMethods.IsWindow;
+        getRootOwner ??= h => NativeMethods.GetAncestor(h, NativeMethods.GA_ROOTOWNER);
+        return isWindow(foreground) && getRootOwner(foreground) == containerHwnd;
+    }
+
     private static bool IsForegroundWithinWorkspace(
         IntPtr foreground,
         IntPtr containerHwnd,
@@ -1904,18 +2010,10 @@ public sealed class WindowShepherdService
         IntPtr secondGuestHwnd = default,
         IntPtr ownedPopupHwnd = default)
     {
-        if (foreground == IntPtr.Zero)
-            return false;
-        if (foreground == containerHwnd
-            || foreground == firstGuestHwnd
-            || (secondGuestHwnd != IntPtr.Zero && foreground == secondGuestHwnd)
-            || (ownedPopupHwnd != IntPtr.Zero && foreground == ownedPopupHwnd))
-        {
-            return true;
-        }
-
-        return NativeMethods.IsWindow(foreground)
-            && NativeMethods.GetAncestor(foreground, NativeMethods.GA_ROOTOWNER) == containerHwnd;
+        ReadOnlySpan<IntPtr> guests = secondGuestHwnd != IntPtr.Zero
+            ? stackalloc IntPtr[] { firstGuestHwnd, secondGuestHwnd }
+            : stackalloc IntPtr[] { firstGuestHwnd };
+        return IsForegroundWithinWorkspace(foreground, containerHwnd, guests, ownedPopupHwnd);
     }
 
     private void PairZOrderBehindCore(IntPtr containerHwnd, IntPtr guestHwnd, CapturedWindow? capturedGuest = null)
