@@ -52,6 +52,7 @@ public sealed class HotkeyService : IDisposable
     public event EventHandler? HotkeyPressed;
     public event EventHandler? DiagnosticHotkeyPressed;
     public event EventHandler<HotkeyNavigationEventArgs>? TabNavigationHotkeyPressed;
+    public event EventHandler<HotkeySplitRatioEventArgs>? SplitRatioHotkeyPressed;
 
     public bool GlobalHotkeyRegistered
         => _results.TryGetValue(HotkeyAction.CaptureWindow, out HotkeyBindingResult? r)
@@ -186,9 +187,11 @@ public sealed class HotkeyService : IDisposable
             }
         }
 
-        // Register single-action bindings first.
+        // Register single-action bindings first (independent of PreviousTab/NextTab pair).
         ApplySingleAction(hwnd, HotkeyAction.CaptureWindow, precheck);
         ApplySingleAction(hwnd, HotkeyAction.DiagnosticExport, precheck);
+        ApplySingleAction(hwnd, HotkeyAction.SplitShrink, precheck);
+        ApplySingleAction(hwnd, HotkeyAction.SplitGrow, precheck);
 
         // Register PreviousTab/NextTab as an atomic pair: if either fails,
         // unregister both so the UI never advertises asymmetric global navigation.
@@ -337,8 +340,23 @@ public sealed class HotkeyService : IDisposable
                 handled = true;
                 TabNavigationHotkeyPressed?.Invoke(this, new HotkeyNavigationEventArgs(backward: false));
                 break;
+            case HotkeyAction.SplitShrink:
+                handled = true;
+                SplitRatioHotkeyPressed?.Invoke(this, new HotkeySplitRatioEventArgs(grow: false));
+                break;
+            case HotkeyAction.SplitGrow:
+                handled = true;
+                SplitRatioHotkeyPressed?.Invoke(this, new HotkeySplitRatioEventArgs(grow: true));
+                break;
         }
         return IntPtr.Zero;
+    }
+
+    internal bool DispatchHotkeyForTest(HotkeyAction action)
+    {
+        bool handled = false;
+        WndProcHook(ActiveSinkHandle, (int)NativeMethods.WM_HOTKEY, new IntPtr((int)action), IntPtr.Zero, ref handled);
+        return handled;
     }
 
     public void Dispose() => Detach();
@@ -349,4 +367,12 @@ public sealed class HotkeyNavigationEventArgs : EventArgs
     public HotkeyNavigationEventArgs(bool backward) => Backward = backward;
 
     public bool Backward { get; }
+}
+
+public sealed class HotkeySplitRatioEventArgs : EventArgs
+{
+    public HotkeySplitRatioEventArgs(bool grow) => Grow = grow;
+
+    public bool Grow { get; }
+    public double Delta => Grow ? LayoutGeometryEngine.KeyboardNudgeStep : -LayoutGeometryEngine.KeyboardNudgeStep;
 }

@@ -598,7 +598,36 @@
                                         <StackPanel Orientation="Horizontal" Margin="6,1">
                                             <Image Source="{Binding ThirdIcon}" Width="16" Height="16" Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding ThirdTitle}" Foreground="{DynamicResource TdTextBrush}" VerticalAlignment="Center"
-                                                       MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11" />
+                                                       MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ThirdIsRenaming}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBox x:Name="SplitThirdTabRenameBox"
+                                                     DataContext="{Binding Third}"
+                                                     MinWidth="64" MaxWidth="110" MinHeight="20" Height="22" Padding="4,1"
+                                                     FontSize="11" VerticalAlignment="Center"
+                                                     AutomationProperties.Name="Rename tab"
+                                                     KeyDown="TabRenameBox_KeyDown"
+                                                     LostFocus="TabRenameBox_LostFocus">
+                                                <TextBox.Style>
+                                                    <Style TargetType="TextBox" BasedOn="{StaticResource TdTextBox}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBox.Style>
+                                            </TextBox>
                                             <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="SLOT2"
                                                     Click="SplitHalfClose_Click"
                                                     ToolTip="Pop out pane 3"
@@ -641,7 +670,36 @@
                                         <StackPanel Orientation="Horizontal" Margin="6,1">
                                             <Image Source="{Binding FourthIcon}" Width="16" Height="16" Margin="0,0,6,0" />
                                             <TextBlock Text="{Binding FourthTitle}" Foreground="{DynamicResource TdTextBrush}" VerticalAlignment="Center"
-                                                       MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11" />
+                                                       MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding FourthIsRenaming}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBox x:Name="SplitFourthTabRenameBox"
+                                                     DataContext="{Binding Fourth}"
+                                                     MinWidth="64" MaxWidth="110" MinHeight="20" Height="22" Padding="4,1"
+                                                     FontSize="11" VerticalAlignment="Center"
+                                                     AutomationProperties.Name="Rename tab"
+                                                     KeyDown="TabRenameBox_KeyDown"
+                                                     LostFocus="TabRenameBox_LostFocus">
+                                                <TextBox.Style>
+                                                    <Style TargetType="TextBox" BasedOn="{StaticResource TdTextBox}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBox.Style>
+                                            </TextBox>
                                             <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="SLOT3"
                                                     Click="SplitHalfClose_Click"
                                                     ToolTip="Pop out pane 4"

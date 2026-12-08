@@ -95,7 +95,8 @@
             </StackPanel>
         </Grid>
 
-        <Border Grid.Row="1" Margin="0,0,0,10" Padding="12,10"
+        <StackPanel Grid.Row="1">
+        <Border Margin="0,0,0,10" Padding="12,10"
                 Background="{DynamicResource TdWarningSurfaceBrush}"
                 BorderBrush="{DynamicResource TdWarningBorderBrush}" BorderThickness="1" CornerRadius="8"
                 AutomationProperties.AutomationId="PendingRecoveryBanner"
@@ -152,6 +153,46 @@
                         AutomationProperties.Name="Copy pending recovery command" />
             </Grid>
         </Border>
+
+        <Border Margin="0,0,0,10" Padding="12,8"
+                Background="{DynamicResource TdAccentSoftBrush}"
+                BorderBrush="{DynamicResource TdAccentBrush}" BorderThickness="1" CornerRadius="8"
+                AutomationProperties.AutomationId="RuleSuggestionBanner"
+                AutomationProperties.Name="{Binding RuleSuggestionText}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasRuleSuggestion}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="{Binding RuleSuggestionText}"
+                           Foreground="{DynamicResource TdTextBrush}"
+                           FontWeight="SemiBold" FontSize="12"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"
+                           AutomationProperties.AutomationId="RuleSuggestionText" />
+                <Button Grid.Column="1" Style="{StaticResource TdPrimaryButton}"
+                        Content="Capture" MinHeight="28" Padding="10,4" Margin="10,0,0,0"
+                        Command="{Binding AcceptRuleSuggestionCommand}"
+                        AutomationProperties.AutomationId="RuleSuggestionCaptureButton" />
+                <Button Grid.Column="2" Style="{StaticResource TdGhostButton}"
+                        Content="Dismiss" MinHeight="28" Padding="8,4" Margin="4,0,0,0"
+                        Command="{Binding DismissRuleSuggestionCommand}"
+                        AutomationProperties.AutomationId="RuleSuggestionDismissButton" />
+            </Grid>
+        </Border>
+        </StackPanel>
 
         <Border Grid.Row="2" Style="{StaticResource TdCard}" Padding="14">
             <Grid>

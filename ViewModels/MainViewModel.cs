@@ -37,6 +37,9 @@ public sealed class MainViewModel : ViewModelBase
     private WorkspaceTemplate? _renamingTemplate;
     private string _renameDraft = string.Empty;
 
+    // Optional workspace rule suggestion banner state (non-blocking, dismissible).
+    private (WorkspaceRule Rule, WindowCaptureTarget Target, string WorkspaceName)? _pendingRuleSuggestion;
+
     public ObservableCollection<Group> Groups => _manager.Groups;
     public ObservableCollection<WorkspaceTemplate> Templates { get; } = new();
 
@@ -112,6 +115,14 @@ public sealed class MainViewModel : ViewModelBase
     public ICommand CancelRenameCommand { get; }
     public ICommand CopyRecoveryCommand { get; }
     public ICommand OpenSettingsCommand { get; }
+    public ICommand AcceptRuleSuggestionCommand { get; }
+    public ICommand DismissRuleSuggestionCommand { get; }
+
+    public bool HasRuleSuggestion => _pendingRuleSuggestion.HasValue;
+
+    public string RuleSuggestionText => _pendingRuleSuggestion is { } s
+        ? $"{(string.IsNullOrWhiteSpace(s.Target.Title) ? s.Target.ClassName : s.Target.Title.Trim())} → {s.WorkspaceName}"
+        : string.Empty;
 
     public bool GlobalHotkeyAvailable
     {
@@ -215,6 +226,8 @@ public sealed class MainViewModel : ViewModelBase
     public event EventHandler<Group>? RestoreGroupRequested;
     public event EventHandler<Group>? DeleteGroupRequested;
     public event EventHandler<WorkspaceTemplate>? RestoreTemplateRequested;
+    public event EventHandler<(WorkspaceRule Rule, WindowCaptureTarget Target)>? RuleSuggestionAccepted;
+    public event EventHandler<(WorkspaceRule Rule, WindowCaptureTarget Target)>? RuleSuggestionDismissed;
 
     public MainViewModel(GroupManager manager)
         : this(manager, templatesService: null, copyToClipboard: null)
@@ -313,6 +326,50 @@ public sealed class MainViewModel : ViewModelBase
         CancelRenameCommand = new RelayCommand(_ => CancelRename());
         CopyRecoveryCommand = new RelayCommand(_ => CopyPendingRecoveryCommand());
         OpenSettingsCommand = new RelayCommand(_ => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
+        AcceptRuleSuggestionCommand = new RelayCommand(_ => AcceptRuleSuggestion(), _ => HasRuleSuggestion);
+        DismissRuleSuggestionCommand = new RelayCommand(_ => DismissRuleSuggestion(), _ => HasRuleSuggestion);
+    }
+
+    public void ShowRuleSuggestion(WorkspaceRule rule, WindowCaptureTarget target, string targetWorkspaceName)
+    {
+        if (rule == null || target == null)
+            return;
+
+        string workspace = string.IsNullOrWhiteSpace(targetWorkspaceName)
+            ? (string.IsNullOrWhiteSpace(rule.Name) ? "Workspace" : rule.Name.Trim())
+            : targetWorkspaceName.Trim();
+        _pendingRuleSuggestion = (rule, target, workspace);
+        OnPropertyChanged(nameof(HasRuleSuggestion));
+        OnPropertyChanged(nameof(RuleSuggestionText));
+        ((RelayCommand)AcceptRuleSuggestionCommand).RaiseCanExecuteChanged();
+        ((RelayCommand)DismissRuleSuggestionCommand).RaiseCanExecuteChanged();
+    }
+
+    public void AcceptRuleSuggestion()
+    {
+        if (_pendingRuleSuggestion is not { } suggestion)
+            return;
+        ClearRuleSuggestion();
+        RuleSuggestionAccepted?.Invoke(this, (suggestion.Rule, suggestion.Target));
+    }
+
+    public void DismissRuleSuggestion()
+    {
+        if (_pendingRuleSuggestion is not { } suggestion)
+            return;
+        ClearRuleSuggestion();
+        RuleSuggestionDismissed?.Invoke(this, (suggestion.Rule, suggestion.Target));
+    }
+
+    public void ClearRuleSuggestion()
+    {
+        if (!_pendingRuleSuggestion.HasValue)
+            return;
+        _pendingRuleSuggestion = null;
+        OnPropertyChanged(nameof(HasRuleSuggestion));
+        OnPropertyChanged(nameof(RuleSuggestionText));
+        ((RelayCommand)AcceptRuleSuggestionCommand).RaiseCanExecuteChanged();
+        ((RelayCommand)DismissRuleSuggestionCommand).RaiseCanExecuteChanged();
     }
 
     public void RefreshTemplates()

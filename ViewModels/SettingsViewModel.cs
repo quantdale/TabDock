@@ -528,6 +528,8 @@ public sealed class SettingsViewModel : ViewModelBase
         HotkeyAction.DiagnosticExport => "Export diagnostics",
         HotkeyAction.PreviousTab => "Previous tab",
         HotkeyAction.NextTab => "Next tab",
+        HotkeyAction.SplitShrink => "Shrink split pane",
+        HotkeyAction.SplitGrow => "Grow split pane",
         _ => action.ToString(),
     };
 }

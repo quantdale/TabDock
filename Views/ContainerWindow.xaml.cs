@@ -1164,6 +1164,7 @@ public partial class ContainerWindow : Window
                 if (e.Cancel)
                     break;
 
+                _viewModel.RecordManualCloseForAllMembers();
                 if (!_viewModel.CloseGroup())
                 {
                     e.Cancel = true;
@@ -1184,6 +1185,7 @@ public partial class ContainerWindow : Window
                 break;
 
             case MessageBoxResult.No:
+                _viewModel.RecordManualCloseForAllMembers();
                 if (!_viewModel.CloseGroup())
                     e.Cancel = true;
                 break;
@@ -2445,7 +2447,7 @@ public partial class ContainerWindow : Window
     {
         _log.Log($"TAB[popout-button] guest=0x{tab.Model.Hwnd.ToInt64():X}");
         EndDrag();
-        _viewModel.ReleaseTab(tab);
+        _viewModel.DetachTabManually(tab);
     }
 
     private void TabClose_Click(object sender, RoutedEventArgs e)
@@ -2544,7 +2546,7 @@ public partial class ContainerWindow : Window
             return false;
         _log.Log($"TAB[popout-button] guest=0x{target.Model.Hwnd.ToInt64():X} (split half)");
         EndDrag();
-        _viewModel.ReleaseTab(target);
+        _viewModel.DetachTabManually(target);
         return true;
     }
 
@@ -3667,10 +3669,11 @@ public partial class ContainerWindow : Window
 
         LayoutDegradationResult degradation = ResolveSplitDegradation(content);
         int focusedIdx = IndexOfReference(presented.Members, _splitController.Foreground);
-        int[] visibleSlots = LayoutGeometryEngine.SelectVisibleSlots(
-            presented.Members.Count,
-            degradation.EffectivePaneCount,
-            focusedIdx);
+        int[] visibleSlots = degradation.SelectedSlotIndices
+            ?? LayoutGeometryEngine.SelectVisibleSlots(
+                presented.Members.Count,
+                degradation.EffectivePaneCount,
+                focusedIdx);
         for (int i = 0; i < visibleSlots.Length && i < degradation.Partition.Panes.Length; i++)
         {
             if (ReferenceEquals(presented.Members[visibleSlots[i]], member))
@@ -3764,10 +3767,11 @@ public partial class ContainerWindow : Window
 
         LayoutDegradationResult degradation = ResolveSplitDegradation(content);
         int focusedIdx = IndexOfReference(presented.Members, _splitController.Foreground);
-        int[] visibleSlots = LayoutGeometryEngine.SelectVisibleSlots(
-            presented.Members.Count,
-            degradation.EffectivePaneCount,
-            focusedIdx);
+        int[] visibleSlots = degradation.SelectedSlotIndices
+            ?? LayoutGeometryEngine.SelectVisibleSlots(
+                presented.Members.Count,
+                degradation.EffectivePaneCount,
+                focusedIdx);
 
         // Monitor-disconnect / work-area-shrink fallback: hide degraded-out
         // members journal-safely without ending the composite or killing any
@@ -4633,7 +4637,7 @@ public partial class ContainerWindow : Window
             TabViewModel? tab = _tabDrag.DraggedTab;
             EndDrag();
             if (tab != null)
-                _viewModel.ReleaseTab(tab);
+                _viewModel.DetachTabManually(tab);
             return;
         }
 

@@ -308,6 +308,11 @@ public sealed class T6NativePremiumExperienceTests
 
             vm.RestoreDefaultShortcuts();
             Assert.Equal("Ctrl+Alt+G", settings.Current.Shortcuts.Bindings["CaptureWindow"]);
+
+            vm.ShortcutSearch = "split";
+            Assert.Equal(2, vm.FilteredShortcuts.Count);
+            Assert.Contains(vm.FilteredShortcuts, r => r.Action == HotkeyAction.SplitShrink && r.DisplayName == "Shrink split pane" && r.GestureText == "Ctrl+Alt+[");
+            Assert.Contains(vm.FilteredShortcuts, r => r.Action == HotkeyAction.SplitGrow && r.DisplayName == "Grow split pane" && r.GestureText == "Ctrl+Alt+]");
         }
         finally
         {

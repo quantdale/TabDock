@@ -95,6 +95,12 @@ public sealed class GroupManager
     /// <summary>Raised when a captured member is transactionally transferred between workspaces.</summary>
     public event EventHandler<TabTransferredEventArgs>? TabTransferred;
 
+    /// <summary>Raised when a partially published tab transfer rolls back so observers can resynchronize from the model.</summary>
+    public event EventHandler<TabTransferredEventArgs>? TabTransferRolledBack;
+
+    /// <summary>Raised after a tab transfer has fully committed and persisted, safe for post-commit reactions such as closing an emptied source shell.</summary>
+    public event EventHandler<TabTransferredEventArgs>? TabTransferCompleted;
+
     public ObservableCollection<Group> Groups { get; } = new();
 
     public GroupManager(WindowShepherdService shepherd, PersistenceService persistence, LoggingService log)
@@ -578,7 +584,10 @@ public sealed class GroupManager
         int? targetIndex = null,
         Func<CapturedWindow, bool>? prepareSourceSplitExit = null,
         Func<CapturedWindow, bool>? isVisibleInSource = null,
-        Action<Group, CapturedWindow>? activateInTarget = null)
+        Action<Group, CapturedWindow>? activateInTarget = null,
+        Func<Group, CapturedWindow, bool>? prepareTargetPresentation = null,
+        Action? restoreSourcePresentation = null,
+        Action? rollbackTargetPresentation = null)
     {
         if (source == null || target == null || member == null || ReferenceEquals(source, target))
             return TabTransferOutcome.RejectedInvalidTarget;
@@ -616,6 +625,7 @@ public sealed class GroupManager
         }
 
         bool shouldHide = isVisibleInSource?.Invoke(member) ?? _shepherd.IsWindowVisible(member);
+        bool hidInSource = false;
         if (shouldHide)
         {
             WindowHideOutcome hideOutcome = _shepherd.Hide(member);
@@ -631,12 +641,43 @@ public sealed class GroupManager
                 DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: source.Id.ToString("N"), action: "transfer", result: "stale-identity");
                 return TabTransferOutcome.RejectedStaleIdentity;
             }
+            hidInSource = true;
+        }
+
+        bool preparedTarget = false;
+        if (prepareTargetPresentation != null)
+        {
+            try
+            {
+                if (!prepareTargetPresentation(target, member))
+                {
+                    _log.Log($"TransferTab refused 0x{member.Hwnd.ToInt64():X}: target presentation preparation refused fail-closed.");
+                    DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: target.Id.ToString("N"), action: "transfer", result: "target-presentation-refused");
+                    if (hidInSource)
+                        InvokeTransferCleanupGuarded(restoreSourcePresentation, "restoreSourcePresentation", member.Hwnd);
+                    return TabTransferOutcome.RejectedRecoveryPending;
+                }
+                preparedTarget = true;
+            }
+            catch (Exception ex)
+            {
+                _log.LogException($"TransferTab target presentation preparation failed for 0x{member.Hwnd.ToInt64():X}", ex);
+                if (hidInSource)
+                    InvokeTransferCleanupGuarded(restoreSourcePresentation, "restoreSourcePresentation", member.Hwnd);
+                return TabTransferOutcome.RolledBackOnError;
+            }
         }
 
         // Re-check source index in case split-exit adjusted membership.
         sourceIndex = source.Members.IndexOf(member);
         if (sourceIndex < 0)
+        {
+            if (preparedTarget)
+                InvokeTransferCleanupGuarded(rollbackTargetPresentation, "rollbackTargetPresentation", member.Hwnd);
+            if (hidInSource)
+                InvokeTransferCleanupGuarded(restoreSourcePresentation, "restoreSourcePresentation", member.Hwnd);
             return TabTransferOutcome.RejectedNotMember;
+        }
 
         CapturedWindow? sourceActiveMember = (source.ActiveIndex >= 0 && source.ActiveIndex < source.Members.Count)
             ? source.Members[source.ActiveIndex]
@@ -652,6 +693,7 @@ public sealed class GroupManager
 
         bool removedFromSource = false;
         bool insertedIntoTarget = false;
+        var transferArgs = new TabTransferredEventArgs(source, target, member, sourceIndex, insertIndex);
 
         try
         {
@@ -676,8 +718,8 @@ public sealed class GroupManager
             insertedIntoTarget = true;
             target.ActiveIndex = insertIndex;
 
+            TabTransferred?.Invoke(this, transferArgs);
             activateInTarget?.Invoke(target, member);
-            TabTransferred?.Invoke(this, new TabTransferredEventArgs(source, target, member, sourceIndex, insertIndex));
         }
         catch (Exception ex)
         {
@@ -709,6 +751,9 @@ public sealed class GroupManager
                     source.ActiveIndex = sIdx;
             }
 
+            InvokeTransferObserversGuarded(TabTransferRolledBack, transferArgs, "TabTransferRolledBack");
+            InvokeTransferCleanupGuarded(rollbackTargetPresentation, "rollbackTargetPresentation", member.Hwnd);
+            InvokeTransferCleanupGuarded(restoreSourcePresentation, "restoreSourcePresentation", member.Hwnd);
             DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: source.Id.ToString("N"), action: "transfer", result: "rolled-back");
             return TabTransferOutcome.RolledBackOnError;
         }
@@ -716,7 +761,42 @@ public sealed class GroupManager
         _log.Log($"Transferred tab 0x{member.Hwnd.ToInt64():X} from group {source.Id} to group {target.Id} at index {insertIndex}");
         DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: target.Id.ToString("N"), action: "transfer", result: "success");
         RequestDurableSave("tab-transferred");
+        InvokeTransferObserversGuarded(TabTransferCompleted, transferArgs, "TabTransferCompleted");
         return TabTransferOutcome.Succeeded;
+    }
+
+    private void InvokeTransferCleanupGuarded(Action? callback, string callbackName, IntPtr hwnd)
+    {
+        if (callback == null)
+            return;
+        try
+        {
+            callback();
+        }
+        catch (Exception ex)
+        {
+            _log.LogException($"{callbackName} threw for 0x{hwnd.ToInt64():X}", ex);
+        }
+    }
+
+    private void InvokeTransferObserversGuarded(
+        EventHandler<TabTransferredEventArgs>? handlers,
+        TabTransferredEventArgs args,
+        string eventName)
+    {
+        if (handlers == null)
+            return;
+        foreach (Delegate d in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<TabTransferredEventArgs>)d).Invoke(this, args);
+            }
+            catch (Exception ex)
+            {
+                _log.LogException($"{eventName} observer threw for 0x{args.Member.Hwnd.ToInt64():X}", ex);
+            }
+        }
     }
 
     public static int CountPinned(Group group)
