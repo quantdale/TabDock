@@ -62,14 +62,14 @@ internal static class ResourceSnapshotProbe
                     process,
                     ResourceNativeMethods.GuiGdiObjects);
 
-                var countersEx2 = new ResourceNativeMethods.ProcessMemoryCountersEx2
+                var countersEx2 = new NativeMethods.PROCESS_MEMORY_COUNTERS_EX2
                 {
-                    Cb = (uint)Marshal.SizeOf<ResourceNativeMethods.ProcessMemoryCountersEx2>(),
+                    cb = (uint)Marshal.SizeOf<NativeMethods.PROCESS_MEMORY_COUNTERS_EX2>(),
                 };
-                if (ResourceNativeMethods.GetProcessMemoryInfo(
+                if (NativeMethods.GetProcessMemoryInfo(
                     process,
                     out countersEx2,
-                    countersEx2.Cb))
+                    countersEx2.cb))
                 {
                     privateBytes = ToInt64(countersEx2.PagefileUsage);
                     workingSet = ToInt64(countersEx2.WorkingSetSize);
@@ -99,15 +99,15 @@ internal static class ResourceSnapshotProbe
                     }
                 }
 
-                if (ResourceNativeMethods.GetProcessTimes(
+                if (NativeMethods.GetProcessTimes(
                     process,
                     out _,
                     out _,
-                    out ResourceNativeMethods.FileTime kernelTime,
-                    out ResourceNativeMethods.FileTime userTime))
+                    out NativeMethods.FILETIME kernelTime,
+                    out NativeMethods.FILETIME userTime))
                 {
                     sampleTimestampUtc = DateTimeOffset.UtcNow;
-                    processCpuTimeTicks = kernelTime.ToTicks() + userTime.ToTicks();
+                    processCpuTimeTicks = kernelTime.ToInt64() + userTime.ToInt64();
                     if (previousSnapshot != null
                         && previousSnapshot.ProcessIdentity == identity
                         && previousSnapshot.ProcessCpuTimeTicks.HasValue)

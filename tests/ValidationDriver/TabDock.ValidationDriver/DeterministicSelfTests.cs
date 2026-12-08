@@ -2751,7 +2751,7 @@ internal static class DeterministicSelfTests
         yield return ("R15-process-memory-counters-ex2-abi-and-live-probe", () =>
         {
             int expectedSize = IntPtr.Size == 8 ? 96 : 56;
-            if (Marshal.SizeOf<ResourceNativeMethods.ProcessMemoryCountersEx2>() != expectedSize)
+            if (Marshal.SizeOf<NativeMethods.PROCESS_MEMORY_COUNTERS_EX2>() != expectedSize)
                 return false;
             bool ok = ResourceSnapshotProbe.TryCapture(
                 (uint)Environment.ProcessId,

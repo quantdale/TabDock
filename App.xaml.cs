@@ -1154,12 +1154,6 @@ _shepherd.HideProvenance = hideProvenance;
 
     private void OnContainerGroupSelectedRequested(object? sender, ContainerWindow.GroupSelectionEventArgs e)
     {
-        if (_containers.TryGetValue(e.Group.Id, out ContainerWindow? window))
-        {
-            window.Activate();
-            return;
-        }
-
         try
         {
             OpenContainer(e.Group).Activate();
