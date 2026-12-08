@@ -12,6 +12,8 @@ public enum HotkeyAction
     DiagnosticExport = 0x7AAE,
     PreviousTab = 0x7AAF,
     NextTab = 0x7AB0,
+    SplitShrink = 0x7AB1,
+    SplitGrow = 0x7AB2,
 }
 
 public enum HotkeyRegistrationStatus
@@ -111,6 +113,16 @@ public readonly record struct HotkeyGesture(uint Modifiers, uint VirtualKey)
                 vk = c;
                 return true;
             }
+            if (c == '[')
+            {
+                vk = NativeMethods.VK_OEM_4;
+                return true;
+            }
+            if (c == ']')
+            {
+                vk = NativeMethods.VK_OEM_6;
+                return true;
+            }
             return false;
         }
 
@@ -137,6 +149,8 @@ public readonly record struct HotkeyGesture(uint Modifiers, uint VirtualKey)
             "DELETE" or "DEL" => NativeMethods.VK_DELETE,
             "TAB" => 0x09,
             "SPACE" => 0x20,
+            "OEMOPENBRACKETS" or "OEM4" => NativeMethods.VK_OEM_4,
+            "OEMCLOSEBRACKETS" or "OEM6" => NativeMethods.VK_OEM_6,
             _ => 0,
         };
         return vk != 0;
@@ -162,6 +176,8 @@ public readonly record struct HotkeyGesture(uint Modifiers, uint VirtualKey)
             NativeMethods.VK_DELETE => "Delete",
             0x09 => "Tab",
             0x20 => "Space",
+            NativeMethods.VK_OEM_4 => "[",
+            NativeMethods.VK_OEM_6 => "]",
             _ => $"0x{vk:X2}",
         };
     }
@@ -184,6 +200,8 @@ public static class HotkeyRegistrationPolicy
         HotkeyAction.DiagnosticExport,
         HotkeyAction.PreviousTab,
         HotkeyAction.NextTab,
+        HotkeyAction.SplitShrink,
+        HotkeyAction.SplitGrow,
     };
 
     public static bool IsTabNavigationPairAvailable(bool previousRegistered, bool nextRegistered)
@@ -195,6 +213,8 @@ public static class HotkeyRegistrationPolicy
         [HotkeyAction.DiagnosticExport] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT, NativeMethods.VK_D),
         [HotkeyAction.PreviousTab] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_PRIOR),
         [HotkeyAction.NextTab] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_NEXT),
+        [HotkeyAction.SplitShrink] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_OEM_4),
+        [HotkeyAction.SplitGrow] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_OEM_6),
     };
 
     public static Dictionary<HotkeyAction, HotkeyBindingResult> ValidateBindings(

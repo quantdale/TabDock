@@ -78,6 +78,7 @@ public sealed class GuestLifecycleService
         monitor.WindowMoveSizeStarted += (_, args) => OnGuestMoveSize(args.Hwnd, started: true);
         monitor.WindowMoveSizeEnded += (_, args) => OnGuestMoveSize(args.Hwnd, started: false);
         monitor.WindowForegroundChanged += OnForegroundChanged;
+        monitor.UncapturedForegroundChanged += OnUncapturedForegroundChanged;
         monitor.WindowZOrderChanged += OnZOrderChanged;
         monitor.WindowNameChanged += (_, args) => DebounceNameChanged(args.Hwnd);
         monitor.WindowLocationChanged += (_, args) => OnLocationChanged(args.Hwnd);
@@ -268,6 +269,18 @@ public sealed class GuestLifecycleService
     private void OnForegroundChanged(object? sender, WindowEventArgs args)
     {
         QueueRepair(args.Hwnd, RepairKind.Pair);
+        SyncAllSplitDividerPopupsForForeground();
+    }
+
+    private void OnUncapturedForegroundChanged(object? sender, IntPtr foregroundHwnd)
+    {
+        SyncAllSplitDividerPopupsForForeground();
+    }
+
+    private void SyncAllSplitDividerPopupsForForeground()
+    {
+        foreach (ContainerWindow container in _containers.Values.ToArray())
+            container.SyncSplitDividerPopupForForeground();
     }
 
     // A top-level guest activation also reorders the desktop's window list.

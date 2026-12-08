@@ -119,6 +119,8 @@ public sealed class ShortcutPreferences
         ["DiagnosticExport"] = "Ctrl+Alt+Shift+D",
         ["PreviousTab"] = "Ctrl+Alt+PageUp",
         ["NextTab"] = "Ctrl+Alt+PageDown",
+        ["SplitShrink"] = "Ctrl+Alt+[",
+        ["SplitGrow"] = "Ctrl+Alt+]",
     };
 
     public ShortcutPreferences Clone()

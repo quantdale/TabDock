@@ -42,6 +42,13 @@ public sealed class WinEventMonitor : IDisposable
 
     public event EventHandler<WindowEventArgs>? WindowDestroyed;
     public event EventHandler<WindowEventArgs>? WindowForegroundChanged;
+    /// <summary>
+    /// Low-volume notification raised when EVENT_SYSTEM_FOREGROUND moves to a
+    /// non-captured top-level window so open split divider popups can hide
+    /// immediately even when ContainerWindow was already inactive (because a
+    /// captured split guest owned focus). Only posted when subscribed.
+    /// </summary>
+    public event EventHandler<IntPtr>? UncapturedForegroundChanged;
     public event EventHandler<WindowEventArgs>? WindowZOrderChanged;
     public event EventHandler<WindowEventArgs>? WindowNameChanged;
     public event EventHandler<WindowEventArgs>? WindowMinimized;
@@ -354,6 +361,13 @@ public sealed class WinEventMonitor : IDisposable
         if (directDecision != WinEventRoutingDecision.DirectCaptured)
         {
             Interlocked.Increment(ref _irrelevantRejected);
+            if (eventType == NativeMethods.EVENT_SYSTEM_FOREGROUND
+                && idObject == 0
+                && idChild == 0
+                && UncapturedForegroundChanged != null)
+            {
+                PostUncapturedForeground(hwnd);
+            }
             return;
         }
 
@@ -376,6 +390,23 @@ public sealed class WinEventMonitor : IDisposable
             capturedMember: capturedMember,
             visibleAtCallback: visibleAtCallback,
             eventTime: dwmsEventTime));
+    }
+
+    private void PostUncapturedForeground(IntPtr foregroundHwnd)
+    {
+        long generation = _dispatchGeneration;
+        if (_uiContext != null)
+        {
+            _uiContext.Post(_ =>
+            {
+                if (_running && generation == _dispatchGeneration)
+                    UncapturedForegroundChanged?.Invoke(this, foregroundHwnd);
+            }, null);
+        }
+        else if (_running && generation == _dispatchGeneration)
+        {
+            UncapturedForegroundChanged?.Invoke(this, foregroundHwnd);
+        }
     }
 
     private void Post(WindowEventArgs args)

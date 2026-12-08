@@ -161,6 +161,8 @@ public partial class App : Application
             _groups = new GroupManager(_shepherd, _persistence, _log);
             _restoration = new WorkspaceRestorationService(_groups, _icons, _log);
             _ruleEngine = new WorkspaceRuleEngine(_groups, _log);
+            _ruleEngine.SuggestionRaised += OnRuleSuggestionRaised;
+            _ruleEngine.AutoGroupRequested += OnRuleAutoGroupRequested;
             _ruleEngine.Configure(_settings.Current.Intelligence.EnableAutoGroupRules, _templates.GetRules());
             _templates.TemplatesChanged += (_, _) => _ruleEngine.Configure(_settings.Current.Intelligence.EnableAutoGroupRules, _templates.GetRules());
             _startupRegistration = new StartupRegistrationService(_log);
@@ -210,6 +212,8 @@ _shepherd.HideProvenance = hideProvenance;
             _mainViewModel.RestoreGroupRequested += OnRestoreGroupRequested;
             _mainViewModel.RestoreTemplateRequested += OnRestoreTemplateRequested;
             _mainViewModel.DeleteGroupRequested += OnDashboardDeleteGroupRequested;
+            _mainViewModel.RuleSuggestionAccepted += OnRuleSuggestionAccepted;
+            _mainViewModel.RuleSuggestionDismissed += OnRuleSuggestionDismissed;
 
             _mainWindow = new MainWindow(_mainViewModel);
             // Null the reference on close: the app can outlive the launcher
@@ -229,6 +233,7 @@ _shepherd.HideProvenance = hideProvenance;
             _hotkey.HotkeyPressed += (_, _) => OnCaptureRequested(this, EventArgs.Empty);
             _hotkey.DiagnosticHotkeyPressed += (_, _) => ExportDiagnosticsFromHotkey();
             _hotkey.TabNavigationHotkeyPressed += OnTabNavigationHotkeyPressed;
+            _hotkey.SplitRatioHotkeyPressed += OnSplitRatioHotkeyPressed;
             _mainWindow.Show();
 
             ShowStorageCapabilityWarningIfNeeded();
@@ -419,7 +424,12 @@ _shepherd.HideProvenance = hideProvenance;
         {
             FlushJournalGuarded("application exit");
             StopWinEventMonitorRetry();
-            _ruleEngine?.Dispose();
+            if (_ruleEngine != null)
+            {
+                _ruleEngine.SuggestionRaised -= OnRuleSuggestionRaised;
+                _ruleEngine.AutoGroupRequested -= OnRuleAutoGroupRequested;
+                _ruleEngine.Dispose();
+            }
             _events?.Dispose();
             _winEventMonitorDisposed = true;
             _hotkey?.Dispose();
@@ -833,10 +843,82 @@ _shepherd.HideProvenance = hideProvenance;
 
     private void OnDashboardDeleteGroupRequested(object? sender, Group group)
     {
-        if (_containers.TryGetValue(group.Id, out ContainerWindow? container))
-            container.Close();
-        if (_groups.Groups.Contains(group))
-            _groups.CloseGroup(group);
+        TryDeleteDashboardGroup(
+            group,
+            tryCloseOpenContainer: g =>
+            {
+                if (_containers.TryGetValue(g.Id, out ContainerWindow? container))
+                {
+                    container.Close();
+                    return true;
+                }
+                return false;
+            },
+            isContainerStillOpen: g => _containers.ContainsKey(g.Id),
+            isGroupPresent: g => _groups.Groups.Contains(g),
+            closeGroup: g => _groups.CloseGroup(g));
+    }
+
+    internal static bool TryDeleteDashboardGroup(
+        Group group,
+        Func<Group, bool> tryCloseOpenContainer,
+        Func<Group, bool> isContainerStillOpen,
+        Func<Group, bool> isGroupPresent,
+        Action<Group> closeGroup)
+    {
+        if (group == null)
+            return false;
+
+        if (tryCloseOpenContainer(group) && isContainerStillOpen(group))
+            return false;
+
+        if (isGroupPresent(group))
+            closeGroup(group);
+        return true;
+    }
+
+    internal static (bool Success, string? Error) ApplyRestoredSlotMetadata(
+        GroupManager groups,
+        Group group,
+        WorkspaceTemplateSlot slot,
+        IntPtr hwnd)
+    {
+        if (groups == null || group == null || slot == null || hwnd == IntPtr.Zero)
+            return (false, "Invalid restore metadata target.");
+
+        CapturedWindow? member = group.Members.FirstOrDefault(m => m.Hwnd == hwnd);
+        if (member == null)
+            return (false, "Captured member not found in workspace after attach.");
+
+        bool metadataMutated = false;
+        if (!string.IsNullOrWhiteSpace(slot.SlotId)
+            && !string.Equals(member.TemplateSlotId, slot.SlotId, StringComparison.Ordinal))
+        {
+            member.TemplateSlotId = slot.SlotId;
+            metadataMutated = true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(slot.CustomLabel))
+        {
+            string trimmedLabel = slot.CustomLabel.Trim();
+            if (!string.Equals(member.CustomLabel, trimmedLabel, StringComparison.Ordinal)
+                && !groups.SetTabCustomLabel(group, member, trimmedLabel))
+            {
+                return (false, "Could not apply saved tab label after attach.");
+            }
+        }
+
+        if (slot.IsPinned && !member.IsPinned)
+        {
+            if (!groups.SetTabPinned(group, member, true))
+                return (false, "Could not apply saved pin state after attach.");
+        }
+        else if (metadataMutated)
+        {
+            groups.RequestSave();
+        }
+
+        return (true, null);
     }
 
     private void OnRestoreTemplateRequested(object? sender, WorkspaceTemplate template)
@@ -854,10 +936,12 @@ _shepherd.HideProvenance = hideProvenance;
             template.Slots,
             _restoration,
             () => _settings.Current.Intelligence.AllowTemplateAppLaunch,
-            target =>
+            (slot, target) =>
             {
                 string? err = container.CaptureWindow(target);
-                return (err == null, err);
+                if (err != null)
+                    return (false, err);
+                return ApplyRestoredSlotMetadata(_groups, group, slot, target.Hwnd);
             });
         container.OpenRestorePanel(restoreVm);
     }
@@ -885,10 +969,12 @@ _shepherd.HideProvenance = hideProvenance;
             slots,
             _restoration,
             () => _settings.Current.Intelligence.AllowTemplateAppLaunch,
-            target =>
+            (slot, target) =>
             {
                 string? err = container.CaptureWindow(target);
-                return (err == null, err);
+                if (err != null)
+                    return (false, err);
+                return ApplyRestoredSlotMetadata(_groups, group, slot, target.Hwnd);
             });
         container.OpenRestorePanel(restoreVm);
     }
@@ -983,12 +1069,10 @@ _shepherd.HideProvenance = hideProvenance;
                 targetIndex: null,
                 prepareSourceSplitExit: sourceContainer != null ? sourceContainer.PrepareMemberForTransfer : null,
                 isVisibleInSource: sourceContainer != null ? sourceContainer.IsMemberVisibleInPresentation : null,
-                activateInTarget: (_, _) =>
-                {
-                    if (targetContainer.WindowState == WindowState.Minimized)
-                        targetContainer.WindowState = WindowState.Normal;
-                    targetContainer.Activate();
-                });
+                activateInTarget: (_, transferred) => targetContainer.ActivateTransferredTab(transferred),
+                prepareTargetPresentation: (_, transferred) => targetContainer.PrepareTargetForTransferredTab(transferred),
+                restoreSourcePresentation: sourceContainer != null ? sourceContainer.RestoreSourcePresentationAfterFailedTransfer : null,
+                rollbackTargetPresentation: targetContainer.RollbackFailedTransferPresentation);
 
             if (outcome != TabTransferOutcome.Succeeded)
             {
@@ -1077,6 +1161,149 @@ _shepherd.HideProvenance = hideProvenance;
 
         if (!container.NavigateTabs(e.Backward))
             _log.Log($"Global tab navigation ignored: group {target.GroupId} is not navigable.");
+    }
+
+    private void OnSplitRatioHotkeyPressed(object? sender, HotkeySplitRatioEventArgs e)
+    {
+        if (_pickerOpen)
+            return;
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        if (!GlobalTabNavigationPolicy.TryResolve(
+                foreground,
+                _groups.GetCapturedWindow,
+                ResolveCapturedGuestGroup,
+                ResolveContainerGroup,
+                _groups.IsCurrentCapturedWindow,
+                out GlobalTabNavigationTarget target))
+        {
+            return;
+        }
+
+        if (!_containers.TryGetValue(target.GroupId, out ContainerWindow? container)
+            || !container.CanReceiveGlobalTabNavigation)
+        {
+            return;
+        }
+
+        container.NudgeSplitRatioFromHotkey(e.Delta);
+    }
+
+    private void OnRuleSuggestionRaised(object? sender, (WorkspaceRule Rule, WindowCaptureTarget Target) args)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => OnRuleSuggestionRaised(sender, args)));
+            return;
+        }
+
+        if (!_groups.CaptureAllowed || _mainViewModel == null)
+            return;
+
+        string targetName = ResolveRuleTargetDisplayName(args.Rule);
+        _mainViewModel.ShowRuleSuggestion(args.Rule, args.Target, targetName);
+    }
+
+    private void OnRuleAutoGroupRequested(object? sender, (WorkspaceRule Rule, WindowCaptureTarget Target) args)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            return;
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => OnRuleAutoGroupRequested(sender, args)));
+            return;
+        }
+
+        CaptureTargetForRule(args.Rule, args.Target, "auto-group");
+    }
+
+    private void OnRuleSuggestionAccepted(object? sender, (WorkspaceRule Rule, WindowCaptureTarget Target) args)
+    {
+        CaptureTargetForRule(args.Rule, args.Target, "suggestion-accepted");
+    }
+
+    private void OnRuleSuggestionDismissed(object? sender, (WorkspaceRule Rule, WindowCaptureTarget Target) args)
+    {
+        _ruleEngine?.RecordManualDetachOrClose(args.Target.Hwnd, args.Target.ProcessId, args.Target.ExePath);
+        _ruleEngine?.RecordManualDetachOrClose(args.Target.ExePath, args.Target.ClassName);
+    }
+
+    private void OnMemberManuallyDetachedOrClosed(object? sender, CapturedWindow member)
+    {
+        if (member == null || _ruleEngine == null)
+            return;
+        _ruleEngine.RecordManualDetachOrClose(member.Hwnd, member.ProcessId, member.ExePath);
+        _ruleEngine.RecordManualDetachOrClose(member.ExePath, member.OriginalClassName);
+    }
+
+    private string ResolveRuleTargetDisplayName(WorkspaceRule rule)
+    {
+        if (rule.TargetGroupId.HasValue)
+        {
+            Group? existing = _groups.Groups.FirstOrDefault(g => g.Id == rule.TargetGroupId.Value);
+            if (existing != null)
+                return existing.Name;
+        }
+        if (rule.TargetTemplateId.HasValue)
+        {
+            WorkspaceTemplate? template = _templates.GetTemplate(rule.TargetTemplateId.Value);
+            if (template != null)
+                return template.Name;
+        }
+        return string.IsNullOrWhiteSpace(rule.Name) ? "Workspace" : rule.Name.Trim();
+    }
+
+    private void CaptureTargetForRule(WorkspaceRule rule, WindowCaptureTarget target, string source)
+    {
+        if (!_groups.CaptureAllowed || _pickerOpen || _containers.Values.Any(c => c.IsClosePromptOpen))
+        {
+            _log.Log($"RULES[{source}] skipped capture for 0x{target.Hwnd.ToInt64():X}: capture admission paused or modal open.");
+            return;
+        }
+
+        if (!WorkspaceRuleEngine.IsEligibleTopLevelWindow(target.Hwnd))
+        {
+            _log.Log($"RULES[{source}] skipped capture for 0x{target.Hwnd.ToInt64():X}: target is not an eligible top-level window.");
+            return;
+        }
+
+        try
+        {
+            Group? targetGroup = null;
+            if (rule.TargetGroupId.HasValue)
+                targetGroup = _groups.Groups.FirstOrDefault(g => g.Id == rule.TargetGroupId.Value);
+
+            if (targetGroup == null && rule.TargetTemplateId.HasValue)
+            {
+                targetGroup = _groups.Groups.FirstOrDefault(g => g.TemplateId == rule.TargetTemplateId.Value);
+                if (targetGroup == null)
+                {
+                    WorkspaceTemplate? template = _templates.GetTemplate(rule.TargetTemplateId.Value);
+                    if (template != null)
+                    {
+                        targetGroup = _groups.CreateGroup(template.Name, template.AccentColor);
+                        targetGroup.TemplateId = template.Id;
+                    }
+                }
+            }
+
+            if (targetGroup == null && !string.IsNullOrWhiteSpace(rule.Name))
+                targetGroup = _groups.Groups.FirstOrDefault(g => string.Equals(g.Name, rule.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            targetGroup ??= _groups.CreateGroup(string.IsNullOrWhiteSpace(rule.Name) ? "Workspace" : rule.Name.Trim());
+
+            ContainerWindow container = OpenContainer(targetGroup);
+            string? error = container.CaptureWindow(target);
+            if (error != null)
+                _log.Log($"RULES[{source}] refused/failed capture for 0x{target.Hwnd.ToInt64():X}: {error}");
+            else
+                _log.Log($"RULES[{source}] captured 0x{target.Hwnd.ToInt64():X} into workspace '{targetGroup.Name}'.");
+        }
+        catch (Exception ex)
+        {
+            _log.LogException($"RULES[{source}] capture failed for 0x{target.Hwnd.ToInt64():X}", ex);
+        }
     }
 
     private Guid? ResolveCapturedGuestGroup(CapturedWindow member)
@@ -1366,6 +1593,7 @@ _shepherd.HideProvenance = hideProvenance;
         }
 
         var vm = new GroupViewModel(group, _groups, _icons, _log);
+        vm.MemberManuallyDetachedOrClosed += OnMemberManuallyDetachedOrClosed;
         // The container's "+" button funnels through this event; without the
         // subscription it is a dead control.
         ContainerWindow? window = null;

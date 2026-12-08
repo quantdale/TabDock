@@ -23,7 +23,8 @@ public readonly record struct LayoutDegradationResult(
     LayoutPresetKind EffectivePreset,
     int EffectivePaneCount,
     bool IsDegraded,
-    LayoutPartitionResult Partition);
+    LayoutPartitionResult Partition,
+    int[]? SelectedSlotIndices = null);
 
 /// <summary>
 /// Pure, native-free physical-pixel geometry engine for TabDock's progressive
@@ -316,15 +317,19 @@ public static class LayoutGeometryEngine
         ReadOnlySpan<(int Width, int Height)> paneMinima,
         double primaryRatio = DefaultRatio,
         double secondaryRatio = DefaultRatio,
-        int dividerPx = 0)
+        int dividerPx = 0,
+        int focusedSlotIndex = 0)
     {
+        int totalMembers = paneMinima.Length > 0 ? paneMinima.Length : SlotCount(requestedPreset);
+
         if (requestedPreset == LayoutPresetKind.Single)
         {
             return new LayoutDegradationResult(
                 LayoutPresetKind.Single,
                 EffectivePaneCount: 1,
                 IsDegraded: false,
-                Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx));
+                Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx),
+                SelectVisibleSlots(totalMembers, 1, focusedSlotIndex));
         }
 
         if (content.Width <= 0 || content.Height <= 0)
@@ -333,31 +338,46 @@ public static class LayoutGeometryEngine
                 LayoutPresetKind.Single,
                 EffectivePaneCount: 1,
                 IsDegraded: true,
-                Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx));
+                Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx),
+                SelectVisibleSlots(totalMembers, 1, focusedSlotIndex));
         }
 
         Span<LayoutPresetKind> chain = stackalloc LayoutPresetKind[6];
         int chainLength = BuildDegradationChain(requestedPreset, chain);
+        Span<(int Width, int Height)> selectedMinimaBuffer = stackalloc (int, int)[4];
         for (int i = 0; i < chainLength; i++)
         {
             LayoutPresetKind candidate = chain[i];
             int slots = SlotCount(candidate);
-            ReadOnlySpan<(int Width, int Height)> candidateMinima = paneMinima.Length > slots
-                ? paneMinima.Slice(0, slots)
-                : paneMinima;
+            int[] selectedIndices = SelectVisibleSlots(totalMembers, slots, focusedSlotIndex);
+            int evalCount = Math.Min(4, selectedIndices.Length);
+            Span<(int Width, int Height)> selectedMinima = selectedMinimaBuffer.Slice(0, evalCount);
+            for (int k = 0; k < evalCount; k++)
+            {
+                int srcIdx = selectedIndices[k];
+                selectedMinima[k] = srcIdx >= 0 && srcIdx < paneMinima.Length
+                    ? paneMinima[srcIdx]
+                    : (0, 0);
+            }
+
             (int minW, int minH) = ComputeMinContentSize(
                 candidate,
-                candidateMinima,
+                selectedMinima,
                 primaryRatio,
                 secondaryRatio,
                 dividerPx);
             if (content.Width >= minW && content.Height >= minH)
             {
-                return new LayoutDegradationResult(
-                    candidate,
-                    EffectivePaneCount: slots,
-                    IsDegraded: candidate != requestedPreset,
-                    Partition(content, candidate, primaryRatio, secondaryRatio, dividerPx));
+                LayoutPartitionResult partition = Partition(content, candidate, primaryRatio, secondaryRatio, dividerPx);
+                if (SatisfiesSelectedPaneMinimaWithoutOverlap(partition.Panes, selectedMinima))
+                {
+                    return new LayoutDegradationResult(
+                        candidate,
+                        EffectivePaneCount: slots,
+                        IsDegraded: candidate != requestedPreset,
+                        partition,
+                        selectedIndices);
+                }
             }
         }
 
@@ -368,7 +388,39 @@ public static class LayoutGeometryEngine
             LayoutPresetKind.Single,
             EffectivePaneCount: 1,
             IsDegraded: true,
-            Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx));
+            Partition(content, LayoutPresetKind.Single, primaryRatio, secondaryRatio, dividerPx),
+            SelectVisibleSlots(totalMembers, 1, focusedSlotIndex));
+    }
+
+    private static bool SatisfiesSelectedPaneMinimaWithoutOverlap(
+        NativeMethods.RECT[] panes,
+        ReadOnlySpan<(int Width, int Height)> selectedMinima)
+    {
+        if (panes == null || panes.Length == 0)
+            return false;
+
+        int checkCount = Math.Min(panes.Length, selectedMinima.Length);
+        for (int i = 0; i < checkCount; i++)
+        {
+            if (panes[i].Width < Math.Max(0, selectedMinima[i].Width)
+                || panes[i].Height < Math.Max(0, selectedMinima[i].Height))
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < panes.Length; i++)
+        {
+            for (int j = i + 1; j < panes.Length; j++)
+            {
+                bool overlapsX = panes[i].left < panes[j].right && panes[j].left < panes[i].right;
+                bool overlapsY = panes[i].top < panes[j].bottom && panes[j].top < panes[i].bottom;
+                if (overlapsX && overlapsY)
+                    return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

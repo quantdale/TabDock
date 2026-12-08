@@ -115,10 +115,12 @@ public sealed class WorkspaceRuleEngine : IDisposable
     private readonly IRuleWinEventHookHost _hookHost;
     private readonly Func<IntPtr, bool> _isOwnOrCaptured;
     private readonly Func<uint, bool> _isElevatedOrIndeterminate;
+    private readonly Func<IntPtr, bool> _isEligibleTopLevelWindow;
     private readonly object _gate = new();
 
     private readonly HashSet<IntPtr> _excludedHwnds = new();
     private readonly HashSet<(uint Pid, string ExePath)> _excludedProcessInstances = new();
+    private readonly HashSet<(string ExePath, string WindowClass)> _excludedAppClasses = new();
     private readonly HashSet<IntPtr> _handledHwnds = new();
 
     private List<WorkspaceRule> _rules = new();
@@ -157,7 +159,8 @@ public sealed class WorkspaceRuleEngine : IDisposable
                     return false;
                 NativeMethods.IsCurrentProcessElevated(out bool selfElevated);
                 return !selfElevated;
-            })
+            },
+            IsEligibleTopLevelWindow)
     {
     }
 
@@ -165,12 +168,85 @@ public sealed class WorkspaceRuleEngine : IDisposable
         LoggingService log,
         IRuleWinEventHookHost hookHost,
         Func<IntPtr, bool> isOwnOrCaptured,
-        Func<uint, bool> isElevatedOrIndeterminate)
+        Func<uint, bool> isElevatedOrIndeterminate,
+        Func<IntPtr, bool>? isEligibleTopLevelWindow = null)
     {
         _log = log;
         _hookHost = hookHost;
         _isOwnOrCaptured = isOwnOrCaptured;
         _isElevatedOrIndeterminate = isElevatedOrIndeterminate;
+        _isEligibleTopLevelWindow = isEligibleTopLevelWindow ?? IsEligibleTopLevelWindow;
+    }
+
+    /// <summary>
+    /// Enforces strict top-level window eligibility matching
+    /// <c>CapturePickerViewModel</c>: root top-level HWND (no <c>WS_CHILD</c>),
+    /// visible, non-toolwindow, non-cloaked, non-shell, with non-empty title
+    /// and valid owning process/thread.
+    /// </summary>
+    public static bool IsEligibleTopLevelWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+            return false;
+
+        if (NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT) != hwnd)
+            return false;
+
+        long style = (long)NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE);
+        if ((style & NativeMethods.WS_CHILD) != 0)
+            return false;
+
+        if (!NativeMethods.IsWindowVisible(hwnd))
+            return false;
+
+        long exStyle = (long)NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
+        if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0)
+            return false;
+
+        string? title = NativeMethods.GetWindowTextString(hwnd);
+        if (string.IsNullOrWhiteSpace(title))
+            return false;
+
+        string? className = NativeMethods.GetClassNameString(hwnd);
+        if (string.IsNullOrEmpty(className) || SystemShellClasses.Contains(className))
+            return false;
+
+        int dwmHr = NativeMethods.DwmGetWindowAttribute(hwnd, NativeMethods.DWMWA_CLOAKED, out bool cloaked, sizeof(uint));
+        if (dwmHr == 0 && cloaked)
+            return false;
+
+        uint tid = NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        return pid != 0 && tid != 0;
+    }
+
+    internal static bool EvaluateTopLevelEligibility(
+        bool isWindow,
+        bool isRoot,
+        long style,
+        bool isVisible,
+        long exStyle,
+        int dwmHr,
+        bool isCloaked,
+        string? title,
+        string? className,
+        uint processId,
+        uint threadId)
+    {
+        if (!isWindow || !isRoot)
+            return false;
+        if ((style & NativeMethods.WS_CHILD) != 0)
+            return false;
+        if (!isVisible)
+            return false;
+        if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0)
+            return false;
+        if (dwmHr == 0 && isCloaked)
+            return false;
+        if (string.IsNullOrWhiteSpace(title))
+            return false;
+        if (string.IsNullOrEmpty(className) || SystemShellClasses.Contains(className))
+            return false;
+        return processId != 0 && threadId != 0;
     }
 
     public void Configure(bool globalEnabled, IReadOnlyList<WorkspaceRule> rules)
@@ -211,16 +287,53 @@ public sealed class WorkspaceRuleEngine : IDisposable
         }
     }
 
-    public bool IsExcluded(IntPtr hwnd, uint pid, string? exePath)
+    /// <summary>
+    /// Records an application executable + window class that the user
+    /// deliberately detached, closed, or dismissed from a rule suggestion so
+    /// this session will not re-capture or re-suggest it.
+    /// </summary>
+    public void RecordManualDetachOrClose(string? exePath, string? windowClass)
+    {
+        string normalizedExe = WorkspaceWindowMatcher.NormalizeExePath(exePath);
+        string normalizedClass = string.IsNullOrWhiteSpace(windowClass) ? string.Empty : windowClass.Trim();
+        if (normalizedExe.Length == 0 && normalizedClass.Length == 0)
+            return;
+
+        lock (_gate)
+        {
+            _excludedAppClasses.Add((normalizedExe, normalizedClass));
+        }
+    }
+
+    public bool IsExcluded(IntPtr hwnd, uint pid, string? exePath, string? windowClass = null)
     {
         lock (_gate)
         {
             if (hwnd != IntPtr.Zero && _excludedHwnds.Contains(hwnd))
                 return true;
-            if (pid != 0 && !string.IsNullOrWhiteSpace(exePath))
-                return _excludedProcessInstances.Contains((pid, WorkspaceWindowMatcher.NormalizeExePath(exePath)));
-            return false;
+            string normalizedExe = WorkspaceWindowMatcher.NormalizeExePath(exePath);
+            if (pid != 0 && normalizedExe.Length > 0 && _excludedProcessInstances.Contains((pid, normalizedExe)))
+                return true;
+            return IsExcludedByAppClassLocked(normalizedExe, windowClass);
         }
+    }
+
+    private bool IsExcludedByAppClassLocked(string normalizedExe, string? windowClass)
+    {
+        if (_excludedAppClasses.Count == 0)
+            return false;
+
+        string normalizedClass = string.IsNullOrWhiteSpace(windowClass) ? string.Empty : windowClass.Trim();
+        if (normalizedExe.Length > 0 && normalizedClass.Length > 0
+            && _excludedAppClasses.Contains((normalizedExe, normalizedClass)))
+        {
+            return true;
+        }
+        if (normalizedExe.Length > 0 && _excludedAppClasses.Contains((normalizedExe, string.Empty)))
+            return true;
+        if (normalizedClass.Length > 0 && _excludedAppClasses.Contains((string.Empty, normalizedClass)))
+            return true;
+        return false;
     }
 
     public RuleEvaluationResult EvaluateCandidate(WindowCaptureTarget candidate)
@@ -245,6 +358,9 @@ public sealed class WorkspaceRuleEngine : IDisposable
                 return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredExcluded, "Application instance was deliberately detached or closed in this session.");
             }
 
+            if (IsExcludedByAppClassLocked(normalizedCandidateExe, candidate.ClassName))
+                return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredExcluded, "Application was deliberately detached, closed, or dismissed in this session.");
+
             if (_handledHwnds.Contains(candidate.Hwnd))
                 return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredExcluded, "Window already processed by rule engine (loop prevention).");
 
@@ -256,6 +372,9 @@ public sealed class WorkspaceRuleEngine : IDisposable
 
         if (_isOwnOrCaptured(candidate.Hwnd))
             return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredAlreadyCaptured, "Window is owned by TabDock or already captured.");
+
+        if (!_isEligibleTopLevelWindow(candidate.Hwnd))
+            return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredNoMatch, "Window is not an eligible top-level window.");
 
         if (SystemShellClasses.Contains(candidate.ClassName))
             return new RuleEvaluationResult(null, WorkspaceRuleDecision.IgnoredElevatedOrSystem, "System shell window is ineligible.");
@@ -347,9 +466,12 @@ public sealed class WorkspaceRuleEngine : IDisposable
 
     private void OnNativeWindowShown(IntPtr hwnd)
     {
-        // Native callback stays lightweight: callers that attach live UI
-        // probes resolve full WindowCaptureTarget before calling EvaluateCandidate.
+        // Native callback stays lightweight: reject own/captured and
+        // non-top-level/child/tool/cloaked windows before resolving process
+        // metadata or evaluating rules.
         if (_isOwnOrCaptured(hwnd))
+            return;
+        if (!_isEligibleTopLevelWindow(hwnd))
             return;
         uint tid = NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0 || tid == 0)

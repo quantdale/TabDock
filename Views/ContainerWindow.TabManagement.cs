@@ -30,6 +30,64 @@ public partial class ContainerWindow
         return !IsSplitMember(member);
     }
 
+    internal bool PrepareTargetForTransferredTab(CapturedWindow member)
+    {
+        if (member == null)
+            return false;
+
+        if (!IsSplitPresented || IsSplitMember(member))
+            return true;
+
+        if (!_shepherd.IsCurrentCapturedWindow(member))
+        {
+            DiagnosticRuntime.Record("split.suspend", _containerHwnd, member.Hwnd,
+                group: Group.Id.ToString("N"), action: "transfer-into-split", result: "target-identity-rejected");
+            return false;
+        }
+
+        if (!_splitController.SuspendForGuest(member))
+        {
+            LayoutSplitPanes();
+            DiagnosticRuntime.Record("split.suspend", _containerHwnd, member.Hwnd,
+                group: Group.Id.ToString("N"), action: "transfer-into-split", result: "recovery-pending-pair-retained");
+            return false;
+        }
+
+        DisarmSplitPresentationSettle();
+        HideSplitDividerPopup();
+        _constraintDirty = true;
+        _paneContainment.InvalidateAll();
+        _log.Log($"SPLIT[suspend] transfer guest=0x{member.Hwnd.ToInt64():X} pair=dormant");
+        DiagnosticRuntime.Record("split.suspend", _containerHwnd, member.Hwnd,
+            group: Group.Id.ToString("N"), action: "transfer-into-split", result: "pair-suspended");
+        return true;
+    }
+
+    internal void ActivateTransferredTab(CapturedWindow member)
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+
+        if (member != null && ReferenceEquals(ShepherdActiveWindow, member))
+        {
+            LayoutShepherdActiveWindow();
+            _shepherd.SetForeground(member);
+        }
+    }
+
+    internal void RollbackFailedTransferPresentation()
+    {
+        SyncShepherdActiveWindow();
+        RelayoutGuests();
+    }
+
+    internal void RestoreSourcePresentationAfterFailedTransfer()
+    {
+        SyncShepherdActiveWindow();
+        RelayoutGuests();
+    }
+
     internal bool IsMemberVisibleInPresentation(CapturedWindow member)
     {
         if (member == null)
@@ -172,7 +230,7 @@ public partial class ContainerWindow
         switch (action)
         {
             case MiddleClickTabAction.Detach:
-                _viewModel.ReleaseTab(tab);
+                _viewModel.DetachTabManually(tab);
                 break;
             case MiddleClickTabAction.Close:
                 _viewModel.RequestCloseTab(tab);
@@ -283,7 +341,7 @@ public partial class ContainerWindow
 
         SplitCompositeViewModel? composite = _viewModel.DisplayTabs
             .OfType<SplitCompositeViewModel>()
-            .FirstOrDefault(c => ReferenceEquals(c.Left, tab) || ReferenceEquals(c.Right, tab));
+            .FirstOrDefault(c => c.Members.Any(m => ReferenceEquals(m, tab)));
         if (composite == null)
             return null;
 
@@ -352,20 +410,35 @@ public partial class ContainerWindow
 
         SplitCompositeViewModel? composite = _viewModel.DisplayTabs
             .OfType<SplitCompositeViewModel>()
-            .FirstOrDefault(c => ReferenceEquals(c.Left, tab) || ReferenceEquals(c.Right, tab));
+            .FirstOrDefault(c => c.Members.Any(m => ReferenceEquals(m, tab)));
         if (composite != null
             && TabsListBox.ItemContainerGenerator.ContainerFromItem(composite) is DependencyObject compositeContainer)
         {
-            string sideTag = ReferenceEquals(composite.Left, tab) ? "LEFT" : "RIGHT";
-            Border? half = FindVisualDescendant<Border>(compositeContainer, b => b.Tag is string s && s == sideTag);
-            if (half != null)
+            string? sideTag = ResolveCompositeSlotTag(composite, tab);
+            Border? slotBorder = sideTag != null
+                ? FindVisualDescendant<Border>(compositeContainer, b => b.Tag is string s && s == sideTag)
+                : null;
+            if (slotBorder != null)
             {
-                half.Focus();
+                slotBorder.Focus();
                 return;
             }
         }
 
         TabsListBox.Focus();
+    }
+
+    internal static string? ResolveCompositeSlotTag(SplitCompositeViewModel composite, TabViewModel tab)
+    {
+        if (ReferenceEquals(composite.Left, tab))
+            return "LEFT";
+        if (ReferenceEquals(composite.Right, tab))
+            return "RIGHT";
+        if (ReferenceEquals(composite.Third, tab))
+            return "SLOT2";
+        if (ReferenceEquals(composite.Fourth, tab))
+            return "SLOT3";
+        return null;
     }
 
     private void TabsListBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
