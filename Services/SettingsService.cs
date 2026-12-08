@@ -13,6 +13,14 @@ namespace TabDock.Services;
 /// </summary>
 public sealed class SettingsService
 {
+    private enum SettingsReadKind
+    {
+        Valid,
+        Unsupported,
+        Corrupt,
+        Unreadable,
+    }
+
     private readonly LoggingService _log;
     private readonly AtomicJsonFileStore _store;
     private readonly object _gate = new();
@@ -96,10 +104,10 @@ public sealed class SettingsService
         AtomicFilePathKind primaryKind = _store.ClassifyPath(SettingsPath, out string primaryReason);
         if (primaryKind == AtomicFilePathKind.Missing)
         {
-            if (_store.ClassifyPath(BackupPath, out _) == AtomicFilePathKind.File
-                && TryReadSettingsFile(BackupPath, out UserSettings? backupSettings, out bool backupUnsupported, out int backupVersion, out _))
+            if (_store.ClassifyPath(BackupPath, out _) == AtomicFilePathKind.File)
             {
-                if (backupUnsupported)
+                SettingsReadKind backupReadKind = TryReadSettingsFile(BackupPath, out UserSettings? backupSettings, out int backupVersion, out _);
+                if (backupReadKind == SettingsReadKind.Unsupported)
                 {
                     _saveBlockedByUnsupportedVersion = true;
                     _unsupportedSchemaVersion = backupVersion;
@@ -108,7 +116,7 @@ public sealed class SettingsService
                     SetCurrent(defaults);
                     return Current;
                 }
-                if (backupSettings != null)
+                if (backupReadKind == SettingsReadKind.Valid && backupSettings != null)
                 {
                     _loadStatus = "recovered-from-backup";
                     SetCurrent(backupSettings);
@@ -130,23 +138,29 @@ public sealed class SettingsService
             return Current;
         }
 
-        if (TryReadSettingsFile(SettingsPath, out UserSettings? loaded, out bool unsupported, out int detectedVersion, out string readReason))
+        SettingsReadKind primaryReadKind = TryReadSettingsFile(SettingsPath, out UserSettings? loaded, out int detectedVersion, out string readReason);
+        if (primaryReadKind == SettingsReadKind.Unsupported)
         {
-            if (unsupported)
-            {
-                _saveBlockedByUnsupportedVersion = true;
-                _unsupportedSchemaVersion = detectedVersion;
-                _loadStatus = $"unsupported-v{detectedVersion}";
-                _log.Log($"SettingsService.Load primary uses unsupported future schema v{detectedVersion}; preserving file and refusing overwrites.");
-                SetCurrent(defaults);
-                return Current;
-            }
-            if (loaded != null)
-            {
-                _loadStatus = "loaded";
-                SetCurrent(loaded);
-                return Current;
-            }
+            _saveBlockedByUnsupportedVersion = true;
+            _unsupportedSchemaVersion = detectedVersion;
+            _loadStatus = $"unsupported-v{detectedVersion}";
+            _log.Log($"SettingsService.Load primary uses unsupported future schema v{detectedVersion}; preserving file and refusing overwrites.");
+            SetCurrent(defaults);
+            return Current;
+        }
+        if (primaryReadKind == SettingsReadKind.Unreadable)
+        {
+            _saveBlockedByUnsupportedVersion = true;
+            _loadStatus = "unreadable";
+            _log.Log($"SettingsService.Load primary settings unreadable ({readReason}); preserving file and running with in-memory defaults without overwriting.");
+            SetCurrent(defaults);
+            return Current;
+        }
+        if (primaryReadKind == SettingsReadKind.Valid && loaded != null)
+        {
+            _loadStatus = "loaded";
+            SetCurrent(loaded);
+            return Current;
         }
 
         // Corrupt primary: quarantine and attempt backup fallback, then safe defaults.
@@ -159,10 +173,10 @@ public sealed class SettingsService
             return Current;
         }
 
-        if (_store.ClassifyPath(BackupPath, out _) == AtomicFilePathKind.File
-            && TryReadSettingsFile(BackupPath, out UserSettings? fallback, out bool fallbackUnsupported, out int fallbackVersion, out _))
+        if (_store.ClassifyPath(BackupPath, out _) == AtomicFilePathKind.File)
         {
-            if (fallbackUnsupported)
+            SettingsReadKind fallbackKind = TryReadSettingsFile(BackupPath, out UserSettings? fallback, out int fallbackVersion, out _);
+            if (fallbackKind == SettingsReadKind.Unsupported)
             {
                 _saveBlockedByUnsupportedVersion = true;
                 _unsupportedSchemaVersion = fallbackVersion;
@@ -170,7 +184,7 @@ public sealed class SettingsService
                 SetCurrent(defaults);
                 return Current;
             }
-            if (fallback != null)
+            if (fallbackKind == SettingsReadKind.Valid && fallback != null)
             {
                 _loadStatus = "quarantined-recovered-backup";
                 SetCurrent(fallback);
@@ -237,15 +251,13 @@ public sealed class SettingsService
             _current = settings.Clone();
     }
 
-    private bool TryReadSettingsFile(
+    private SettingsReadKind TryReadSettingsFile(
         string path,
         out UserSettings? settings,
-        out bool unsupportedFutureVersion,
         out int detectedVersion,
         out string reason)
     {
         settings = null;
-        unsupportedFutureVersion = false;
         detectedVersion = UserSettings.CurrentVersion;
         reason = string.Empty;
 
@@ -257,7 +269,7 @@ public sealed class SettingsService
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
             reason = ex.GetType().Name + ": " + ex.Message;
-            return false;
+            return SettingsReadKind.Unreadable;
         }
 
         try
@@ -266,7 +278,7 @@ public sealed class SettingsService
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 reason = "root is not an object";
-                return false;
+                return SettingsReadKind.Corrupt;
             }
 
             if (StateSchemaVersionPolicy.TryGetPropertyIgnoreCase(doc.RootElement, "Version", out JsonElement versionEl))
@@ -274,13 +286,12 @@ public sealed class SettingsService
                 if (versionEl.ValueKind != JsonValueKind.Number || !versionEl.TryGetInt32(out int v) || v < 1)
                 {
                     reason = "invalid Version field";
-                    return false;
+                    return SettingsReadKind.Corrupt;
                 }
                 detectedVersion = v;
                 if (v > UserSettings.CurrentVersion)
                 {
-                    unsupportedFutureVersion = true;
-                    return true;
+                    return SettingsReadKind.Unsupported;
                 }
             }
 
@@ -288,16 +299,16 @@ public sealed class SettingsService
             if (parsed == null)
             {
                 reason = "deserialized null";
-                return false;
+                return SettingsReadKind.Corrupt;
             }
             parsed.NormalizeInPlace();
             settings = parsed;
-            return true;
+            return SettingsReadKind.Valid;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
             reason = ex.Message;
-            return false;
+            return SettingsReadKind.Corrupt;
         }
     }
 }

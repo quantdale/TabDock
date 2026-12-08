@@ -115,4 +115,67 @@ public sealed class StateSchemaMigratorTests
             TryDeleteDir(root);
         }
     }
+
+    [Fact]
+    public void FailedPreUpgradeV2Backup_AbortsFirstV3OverwriteAndPreservesV2State()
+    {
+        string root = CreateTempDir("TabDock-v2-backup-fail-");
+        try
+        {
+            string statePath = Path.Combine(root, "state.json");
+            const string v2Json = """
+                {
+                  "Version": 2,
+                  "Groups": [
+                    {
+                      "Id": "33333333-3333-3333-3333-333333333333",
+                      "Name": "Operations",
+                      "AccentColor": "#FF9800",
+                      "ActiveIndex": 0,
+                      "Tabs": [
+                        { "ExePath": "C:\\code.exe", "OriginalTitle": "Editor" }
+                      ]
+                    }
+                  ]
+                }
+                """;
+            File.WriteAllText(statePath, v2Json);
+
+            bool failPreUpgradeBackup = true;
+            using var log = new LoggingService(root);
+            var service = new PersistenceService(
+                log,
+                statePath,
+                getAttributes: File.GetAttributes,
+                readAllText: File.ReadAllText,
+                writeDurableBytes: (path, bytes) =>
+                {
+                    if (failPreUpgradeBackup && path.Contains(".v2.pre-upgrade.bak", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Simulated pre-upgrade backup write failure");
+                    AtomicJsonFileStore.WriteDurableBytes(path, bytes);
+                });
+
+            List<Group> loaded = service.Load();
+            Assert.Single(loaded);
+
+            // First v3 save must abort before touching .bak or state.json when pre-upgrade backup fails.
+            service.Save(loaded);
+            Assert.False(File.Exists(service.PreUpgradeV2BackupPath));
+            Assert.False(File.Exists(service.PreUpgradeV2BackupPath + ".tmp"));
+            Assert.False(File.Exists(service.BackupPath));
+            Assert.Equal(v2Json, File.ReadAllText(statePath));
+
+            // Once backup write succeeds, a subsequent save creates the one-shot backup and upgrades state.json to v3.
+            failPreUpgradeBackup = false;
+            service.Save(loaded);
+            Assert.True(File.Exists(service.PreUpgradeV2BackupPath));
+            Assert.Equal(v2Json, File.ReadAllText(service.PreUpgradeV2BackupPath));
+            using JsonDocument savedDoc = JsonDocument.Parse(File.ReadAllText(statePath));
+            Assert.Equal(PersistedState.CurrentVersion, savedDoc.RootElement.GetProperty("Version").GetInt32());
+        }
+        finally
+        {
+            TryDeleteDir(root);
+        }
+    }
 }

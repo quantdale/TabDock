@@ -109,12 +109,16 @@ public sealed class PersistenceService
             successLogMessage: $"Saved state to {DiagnosticEnvironmentService.RedactPath(StatePath)} (schema={PersistedState.CurrentVersion})");
     }
 
-    private void EnsurePreUpgradeV2BackupIfNeeded()
+    private bool EnsurePreUpgradeV2BackupIfNeeded()
     {
         if (!_needsPreUpgradeV2Backup)
-            return;
+            return true;
         if (_store.TryCreateOneShotBackupCopy(PreUpgradeV2BackupPath))
+        {
             _needsPreUpgradeV2Backup = false;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>

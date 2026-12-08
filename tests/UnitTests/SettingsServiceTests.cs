@@ -152,4 +152,39 @@ public sealed class SettingsServiceTests
             TryDeleteDir(root);
         }
     }
+
+    [Fact]
+    public void ReadTimeUnreadableFile_IsPreservedWithoutQuarantineAndBlocksOverwrites()
+    {
+        string root = CreateTempDir("TabDock-settings-unreadable-");
+        try
+        {
+            string settingsPath = Path.Combine(root, "settings.json");
+            const string originalJson = "{\"Version\":1,\"Appearance\":{\"ThemeMode\":\"Dark\"}}";
+            File.WriteAllText(settingsPath, originalJson);
+
+            using var log = new LoggingService(root);
+            var service = new SettingsService(
+                log,
+                settingsPath,
+                readAllText: _ => throw new IOException("Simulated sharing violation"));
+
+            UserSettings loaded = service.Load();
+
+            Assert.True(service.SaveBlockedByUnsupportedVersion);
+            Assert.Equal("unreadable", service.LoadStatus);
+            Assert.Equal(ThemeMode.System, loaded.Appearance.ThemeMode);
+            Assert.Empty(Directory.GetFiles(root, "settings.json.corrupt.*"));
+            Assert.True(File.Exists(settingsPath));
+            Assert.Equal(originalJson, File.ReadAllText(settingsPath));
+
+            bool saved = service.Update(s => s.Appearance.ThemeMode = ThemeMode.Light);
+            Assert.False(saved);
+            Assert.Equal(originalJson, File.ReadAllText(settingsPath));
+        }
+        finally
+        {
+            TryDeleteDir(root);
+        }
+    }
 }

@@ -772,8 +772,8 @@ _shepherd.HideProvenance = hideProvenance;
             return;
         }
 
-        IReadOnlyDictionary<HotkeyAction, HotkeyBindingResult> results = _hotkey.ApplyBindings(updated.Shortcuts);
-        _mainViewModel?.UpdateHotkeyBindings(results);
+        _hotkey.ApplyBindings(updated.Shortcuts);
+        _mainViewModel?.UpdateHotkeyBindings(_hotkey.BindingResults);
     }
 
     private void OnNewGroupRequested(object? sender, EventArgs e)

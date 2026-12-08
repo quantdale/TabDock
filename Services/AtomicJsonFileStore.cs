@@ -146,13 +146,13 @@ internal sealed class AtomicJsonFileStore
         }
     }
 
-    internal bool SaveSync(string json, Action? beforeCommitHook = null, string? successLogMessage = null)
+    internal bool SaveSync(string json, Func<bool>? beforeCommitHook = null, string? successLogMessage = null)
     {
         long generation = Interlocked.Increment(ref _lastAttemptedGeneration);
         return CommitJson(json, generation, beforeCommitHook, successLogMessage);
     }
 
-    internal void SaveAsync(string json, Action? beforeCommitHook = null, string? successLogMessage = null)
+    internal void SaveAsync(string json, Func<bool>? beforeCommitHook = null, string? successLogMessage = null)
     {
         long generation = Interlocked.Increment(ref _lastAttemptedGeneration);
         Task writeTask = Task.Run(() => CommitJson(json, generation, beforeCommitHook, successLogMessage));
@@ -166,7 +166,7 @@ internal sealed class AtomicJsonFileStore
         }
     }
 
-    private bool CommitJson(string json, long generation, Action? beforeCommitHook, string? successLogMessage)
+    private bool CommitJson(string json, long generation, Func<bool>? beforeCommitHook, string? successLogMessage)
     {
         lock (_writeGate)
         {
@@ -184,7 +184,11 @@ internal sealed class AtomicJsonFileStore
                 if (!string.IsNullOrEmpty(directory))
                     Directory.CreateDirectory(directory);
 
-                beforeCommitHook?.Invoke();
+                if (beforeCommitHook != null && !beforeCommitHook())
+                {
+                    _log.Log($"{_ownerName}.Save aborted because pre-commit hook failed.");
+                    return false;
+                }
 
                 if (File.Exists(_filePath))
                 {
