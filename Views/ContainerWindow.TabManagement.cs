@@ -22,10 +22,9 @@ public partial class ContainerWindow
 
         if (IsSplitMember(member))
         {
-            CapturedWindow? survivor = ReferenceEquals(_splitController.Left, member)
-                ? _splitController.Right
-                : _splitController.Left;
-            ExitSplit(keepActive: survivor);
+            LiveComposite? owner = _splitController.FindCompositeForMember(member);
+            CapturedWindow? survivor = owner?.Members.FirstOrDefault(m => !ReferenceEquals(m, member));
+            ExitSplit(keepActive: survivor, compositeId: owner?.CompositeId);
         }
 
         return !IsSplitMember(member);
@@ -37,7 +36,7 @@ public partial class ContainerWindow
             return false;
         if (ReferenceEquals(ShepherdActiveWindow, member))
             return true;
-        if (IsSplitPresented && IsSplitMember(member))
+        if (IsSplitPresented && _splitController.IsPresentedMember(member))
             return true;
         return _shepherd.IsWindowVisible(member);
     }
@@ -228,13 +227,17 @@ public partial class ContainerWindow
             {
                 if (cur is Border { Tag: string tag })
                 {
-                    if (tag == "LEFT") return composite.Left;
-                    if (tag == "RIGHT") return composite.Right;
+                    TabViewModel? slot = ResolveCompositeSlot(composite, tag);
+                    if (slot != null)
+                        return slot;
                 }
             }
-            return ReferenceEquals(_splitController.Foreground, composite.Right.Model)
-                ? composite.Right
-                : composite.Left;
+            foreach (TabViewModel m in composite.Members)
+            {
+                if (ReferenceEquals(_splitController.Foreground, m.Model))
+                    return m;
+            }
+            return composite.Left;
         }
 
         return null;
@@ -559,15 +562,10 @@ public partial class ContainerWindow
             && popupSource.Handle != IntPtr.Zero)
         {
             IntPtr popupHwnd = popupSource.Handle;
-            if (IsSplitPresented && _splitController.Left != null && _splitController.Right != null)
+            if (IsSplitPresented && _splitController.PresentedMembers.Count > 0)
             {
-                CapturedWindow top = _splitController.Foreground ?? _splitController.Right;
-                if (!ReferenceEquals(top, _splitController.Left) && !ReferenceEquals(top, _splitController.Right))
-                    top = _splitController.Right;
-                CapturedWindow bottom = ReferenceEquals(top, _splitController.Left)
-                    ? _splitController.Right
-                    : _splitController.Left;
-                _shepherd.PairGuestsBelowPopup(_containerHwnd, popupHwnd, top, bottom);
+                IReadOnlyList<CapturedWindow> ordered = GetOrderedPresentedSplitMembers();
+                _shepherd.PairGuestsBelowPopup(_containerHwnd, popupHwnd, ordered);
             }
             else if (ShepherdActiveWindow is { } active && NativeMethods.IsWindowVisible(active.Hwnd))
             {

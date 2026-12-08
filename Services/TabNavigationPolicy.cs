@@ -57,21 +57,81 @@ public static class TabNavigationPolicy
         CapturedWindow? splitRight,
         CapturedWindow? splitForeground)
     {
+        if (splitPresented && splitLeft != null && splitRight != null)
+        {
+            return ResolveCtrlTab(
+                tabsInOrder,
+                activeTab,
+                backward,
+                compositePresented: true,
+                presentedCompositeMembers: new[] { splitLeft, splitRight },
+                compositeForeground: splitForeground);
+        }
+
         int count = tabsInOrder.Count;
         if (count <= 1)
             return new Decision(NavigationKind.NotNavigable, null);
 
         if (splitPresented)
         {
-            // The presented pair is the selected unit: cycle between its two
-            // members only. Partner selection is identity-based, mirroring the
-            // original lookup: anchor on LEFT when nothing is focused.
+            // Fallback when a caller passes splitPresented=true with a null slot.
             CapturedWindow? other = ReferenceEquals(splitForeground, splitLeft)
                 ? splitRight
                 : splitLeft;
             return new Decision(NavigationKind.FocusSplitMember, other);
         }
 
+        return ResolveOrdinaryTabNavigation(tabsInOrder, activeTab, backward);
+    }
+
+    /// <summary>
+    /// Generalized N-pane (2..4) composite Ctrl+Tab / Ctrl+Shift+Tab decision.
+    /// When a composite is presented with 2..4 visible panes, cycles forward
+    /// (<paramref name="backward"/> = false) or backward
+    /// (<paramref name="backward"/> = true) in deterministic slot order without
+    /// hiding any sibling pane. When no composite is presented (or when a
+    /// composite is temporarily maximized to a single pane), falls back to
+    /// ordinary tab-strip cycling over <paramref name="tabsInOrder"/>.
+    /// </summary>
+    public static Decision ResolveCtrlTab(
+        IReadOnlyList<CapturedWindow> tabsInOrder,
+        CapturedWindow? activeTab,
+        bool backward,
+        bool compositePresented,
+        IReadOnlyList<CapturedWindow>? presentedCompositeMembers,
+        CapturedWindow? compositeForeground)
+    {
+        int count = tabsInOrder.Count;
+        if (count <= 1)
+            return new Decision(NavigationKind.NotNavigable, null);
+
+        if (compositePresented && presentedCompositeMembers != null && presentedCompositeMembers.Count >= 2)
+        {
+            int memberCount = presentedCompositeMembers.Count;
+            int current = compositeForeground != null
+                ? IndexOf(presentedCompositeMembers, compositeForeground)
+                : -1;
+            if (current < 0)
+            {
+                // Anchor on slot 0 (LEFT/TOP) when no member holds focus.
+                return new Decision(NavigationKind.FocusSplitMember, presentedCompositeMembers[0]);
+            }
+
+            int next = backward
+                ? (current - 1 + memberCount) % memberCount
+                : (current + 1) % memberCount;
+            return new Decision(NavigationKind.FocusSplitMember, presentedCompositeMembers[next]);
+        }
+
+        return ResolveOrdinaryTabNavigation(tabsInOrder, activeTab, backward);
+    }
+
+    private static Decision ResolveOrdinaryTabNavigation(
+        IReadOnlyList<CapturedWindow> tabsInOrder,
+        CapturedWindow? activeTab,
+        bool backward)
+    {
+        int count = tabsInOrder.Count;
         int current = activeTab != null ? IndexOf(tabsInOrder, activeTab) : 0;
         if (current < 0)
             current = 0;

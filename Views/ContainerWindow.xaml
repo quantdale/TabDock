@@ -412,6 +412,10 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
                                 <Border Grid.Column="0" Tag="LEFT" Margin="0,0,3,0" CornerRadius="4"
@@ -551,6 +555,92 @@
                                                 AutomationProperties.AutomationId="SplitCloseRight"
                                                 AutomationProperties.Name="{Binding Right.CloseButtonAutomationName}" />
                                     </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <Border Grid.Column="3" Width="1" Background="{StaticResource TdBorderStrongBrush}" Margin="1,3"
+                                        Visibility="{Binding HasThird, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                <Border Grid.Column="4" Tag="SLOT2" Margin="3,0,0,0" CornerRadius="4"
+                                        Visibility="{Binding HasThird, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        AutomationProperties.AutomationId="SplitSlot3"
+                                        AutomationProperties.Name="{Binding ThirdAutomationName}"
+                                        Focusable="True" KeyboardNavigation.IsTabStop="True"
+                                        KeyDown="SplitHalf_KeyDown"
+                                        PreviewMouseLeftButtonDown="SplitHalf_PreviewMouseLeftButtonDown"
+                                        PreviewMouseDown="SplitHalf_PreviewMouseDown"
+                                        infra:MotionProfile.EnableBorderStates="True"
+                                        infra:MotionProfile.HoverBackground="{StaticResource TdSplitHoverBrush}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ThirdIsActive}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource TdSplitActiveBrush}" />
+                                                </DataTrigger>
+                                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="4" IsHitTestVisible="False" Opacity="0" />
+                                        <StackPanel Orientation="Horizontal" Margin="6,1">
+                                            <Image Source="{Binding ThirdIcon}" Width="16" Height="16" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding ThirdTitle}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
+                                                       MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11" />
+                                            <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="SLOT2"
+                                                    Click="SplitHalfClose_Click"
+                                                    ToolTip="Pop out pane 3"
+                                                    AutomationProperties.AutomationId="SplitCloseSlot3"
+                                                    AutomationProperties.Name="{Binding ThirdCloseButtonAutomationName}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <Border Grid.Column="5" Width="1" Background="{StaticResource TdBorderStrongBrush}" Margin="1,3"
+                                        Visibility="{Binding HasFourth, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                <Border Grid.Column="6" Tag="SLOT3" Margin="3,0,0,0" CornerRadius="4"
+                                        Visibility="{Binding HasFourth, Converter={StaticResource BoolToVisibilityConverter}}"
+                                        AutomationProperties.AutomationId="SplitSlot4"
+                                        AutomationProperties.Name="{Binding FourthAutomationName}"
+                                        Focusable="True" KeyboardNavigation.IsTabStop="True"
+                                        KeyDown="SplitHalf_KeyDown"
+                                        PreviewMouseLeftButtonDown="SplitHalf_PreviewMouseLeftButtonDown"
+                                        PreviewMouseDown="SplitHalf_PreviewMouseDown"
+                                        infra:MotionProfile.EnableBorderStates="True"
+                                        infra:MotionProfile.HoverBackground="{StaticResource TdSplitHoverBrush}">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding FourthIsActive}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource TdSplitActiveBrush}" />
+                                                </DataTrigger>
+                                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                    <Setter Property="BorderBrush" Value="{StaticResource TdFocusBrush}" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="4" IsHitTestVisible="False" Opacity="0" />
+                                        <StackPanel Orientation="Horizontal" Margin="6,1">
+                                            <Image Source="{Binding FourthIcon}" Width="16" Height="16" Margin="0,0,6,0" />
+                                            <TextBlock Text="{Binding FourthTitle}" Foreground="{StaticResource TdTextBrush}" VerticalAlignment="Center"
+                                                       MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11" />
+                                            <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="SLOT3"
+                                                    Click="SplitHalfClose_Click"
+                                                    ToolTip="Pop out pane 4"
+                                                    AutomationProperties.AutomationId="SplitCloseSlot4"
+                                                    AutomationProperties.Name="{Binding FourthCloseButtonAutomationName}" />
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                             </Grid>

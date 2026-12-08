@@ -532,7 +532,7 @@ public sealed class FrontendInteractionRegressionTests
         if (localResources != null) resources.Add(localResources.Elements());
         wrapper.Add(resources);
         wrapper.Add(window.Elements().Last());
-        var events = new HashSet<string> { "Click", "Closed", "LostFocus", "KeyDown", "SelectionChanged", "PreviewKeyDown", "PreviewMouseLeftButtonDown", "PreviewMouseRightButtonDown", "MouseLeftButtonDown" };
+        var events = new HashSet<string> { "Click", "Closed", "Opened", "LostFocus", "KeyDown", "SelectionChanged", "PreviewKeyDown", "PreviewMouseDown", "PreviewMouseLeftButtonDown", "PreviewMouseRightButtonDown", "MouseLeftButtonDown", "MouseDoubleClick", "DragDelta", "DragCompleted" };
         foreach (XAttribute attribute in wrapper.Descendants().Attributes().Where(a => events.Contains(a.Name.LocalName)).ToArray()) attribute.Remove();
         // A WPF-only layout probe: do not construct a native content marker or open popups.
         foreach (XElement marker in wrapper.Descendants().Where(e => e.Name.LocalName == "NativeHwndHost").ToArray())

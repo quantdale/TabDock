@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace TabDock.Models;
 
@@ -256,5 +257,340 @@ public static class SplitPresentationPolicy
         if (current.DividerThicknessDip == normalized)
             return current;
         return current with { DividerThicknessDip = normalized };
+    }
+}
+
+/// <summary>
+/// Pure, immutable workspace layout state supporting 0..N disjoint persistent
+/// <see cref="LayoutComposite"/>s (each 2..4 panes) coexisting with ordinary
+/// single-window tabs, strict exclusive single-live-owner uniqueness, and
+/// temporary single-pane maximize/restore.
+/// </summary>
+public sealed record WorkspaceLayoutState(
+    IReadOnlyList<LayoutComposite> Composites,
+    Guid? PresentedCompositeId,
+    string? ActiveGuest,
+    long Generation)
+{
+    public LayoutComposite? PresentedComposite
+    {
+        get
+        {
+            if (!PresentedCompositeId.HasValue)
+                return null;
+            Guid target = PresentedCompositeId.Value;
+            for (int i = 0; i < Composites.Count; i++)
+            {
+                if (Composites[i].CompositeId == target)
+                    return Composites[i];
+            }
+            return null;
+        }
+    }
+
+    public bool IsAnyCompositePresented => PresentedComposite != null;
+
+    public LayoutComposite? FindCompositeForMember(string? memberId)
+    {
+        if (string.IsNullOrWhiteSpace(memberId))
+            return null;
+        for (int i = 0; i < Composites.Count; i++)
+        {
+            LayoutComposite composite = Composites[i];
+            for (int j = 0; j < composite.SlotMemberIds.Count; j++)
+            {
+                if (string.Equals(composite.SlotMemberIds[j], memberId, StringComparison.Ordinal))
+                    return composite;
+            }
+        }
+        return null;
+    }
+}
+
+/// <summary>
+/// Pure transition policy for multi-pane (2..4) and multi-composite workspaces.
+/// Enforces exclusive single-live-owner uniqueness: a live captured member ID
+/// appears in at most one <see cref="LayoutComposite"/> at any time.
+/// </summary>
+public static class WorkspaceLayoutPolicy
+{
+    public static WorkspaceLayoutState Empty(string? activeGuest = null, long generation = 0)
+        => new(Array.Empty<LayoutComposite>(), null, activeGuest, generation);
+
+    public static bool ValidateSingleOwnerInvariant(IReadOnlyList<LayoutComposite> composites)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < composites.Count; i++)
+        {
+            IReadOnlyList<string> members = composites[i].SlotMemberIds;
+            if (members.Count < 2 || members.Count > 4)
+                return false;
+            for (int j = 0; j < members.Count; j++)
+            {
+                string id = members[j];
+                if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    public static WorkspaceLayoutState DefineComposite(
+        WorkspaceLayoutState current,
+        LayoutPresetKind preset,
+        IReadOnlyList<string> slotMemberIds,
+        string? focusedMember = null,
+        double primaryRatio = Services.LayoutGeometryEngine.DefaultRatio,
+        double secondaryRatio = Services.LayoutGeometryEngine.DefaultRatio,
+        int dividerThicknessPx = 4,
+        bool preserveDisjointComposites = true,
+        Guid? compositeId = null)
+    {
+        int expectedSlots = Services.LayoutGeometryEngine.SlotCount(preset);
+        if (expectedSlots < 2 || slotMemberIds == null || slotMemberIds.Count != expectedSlots)
+            throw new ArgumentException($"Preset {preset} requires {expectedSlots} distinct members.", nameof(slotMemberIds));
+
+        var incomingSet = new HashSet<string>(StringComparer.Ordinal);
+        var cleanMembers = new string[expectedSlots];
+        for (int i = 0; i < expectedSlots; i++)
+        {
+            string id = slotMemberIds[i];
+            if (string.IsNullOrWhiteSpace(id))
+                throw new ArgumentException("Composite members must be non-empty.", nameof(slotMemberIds));
+            if (!incomingSet.Add(id))
+                throw new ArgumentException("Composite members must be distinct.", nameof(slotMemberIds));
+            cleanMembers[i] = id;
+        }
+
+        string focus = focusedMember != null && incomingSet.Contains(focusedMember)
+            ? focusedMember
+            : cleanMembers[0];
+
+        Guid idToUse = compositeId.HasValue && compositeId.Value != Guid.Empty
+            ? compositeId.Value
+            : Guid.NewGuid();
+        var created = new LayoutComposite(
+            idToUse,
+            preset,
+            cleanMembers,
+            Services.LayoutGeometryEngine.ClampRatio(primaryRatio),
+            Services.LayoutGeometryEngine.ClampRatio(secondaryRatio),
+            dividerThicknessPx == 0 ? 0 : 4,
+            TemporarilyMaximizedMemberId: null);
+
+        var nextComposites = new List<LayoutComposite>(current.Composites.Count + 1);
+        if (preserveDisjointComposites)
+        {
+            // Enforce strict exclusive single-live-owner uniqueness: keep only
+            // existing composites that have zero overlap with the new composite.
+            for (int i = 0; i < current.Composites.Count; i++)
+            {
+                LayoutComposite existing = current.Composites[i];
+                if (existing.CompositeId == idToUse)
+                    continue;
+                bool overlaps = false;
+                for (int j = 0; j < existing.SlotMemberIds.Count; j++)
+                {
+                    if (incomingSet.Contains(existing.SlotMemberIds[j]))
+                    {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (!overlaps)
+                    nextComposites.Add(existing);
+            }
+        }
+        nextComposites.Add(created);
+
+        return new WorkspaceLayoutState(
+            nextComposites,
+            PresentedCompositeId: created.CompositeId,
+            ActiveGuest: focus,
+            Generation: current.Generation + 1);
+    }
+
+    public static WorkspaceLayoutState SelectNonMember(WorkspaceLayoutState current, string guest)
+    {
+        if (string.IsNullOrWhiteSpace(guest) || current.FindCompositeForMember(guest) != null)
+            return current;
+        if (!current.IsAnyCompositePresented && string.Equals(current.ActiveGuest, guest, StringComparison.Ordinal))
+            return current;
+        return current with
+        {
+            PresentedCompositeId = null,
+            ActiveGuest = guest,
+            Generation = current.Generation + 1,
+        };
+    }
+
+    public static WorkspaceLayoutState SelectMember(WorkspaceLayoutState current, string member)
+    {
+        LayoutComposite? owner = current.FindCompositeForMember(member);
+        if (owner == null)
+            return current;
+        return current with
+        {
+            PresentedCompositeId = owner.CompositeId,
+            ActiveGuest = member,
+            Generation = current.Generation + 1,
+        };
+    }
+
+    public static WorkspaceLayoutState FocusMember(WorkspaceLayoutState current, string member)
+    {
+        LayoutComposite? presented = current.PresentedComposite;
+        if (presented == null || !ContainsMember(presented, member))
+            return current;
+        if (string.Equals(current.ActiveGuest, member, StringComparison.Ordinal))
+            return current;
+        return current with { ActiveGuest = member };
+    }
+
+    public static WorkspaceLayoutState ToggleTemporaryMaximize(WorkspaceLayoutState current, string member)
+    {
+        LayoutComposite? presented = current.PresentedComposite;
+        if (presented == null || !ContainsMember(presented, member))
+            return current;
+
+        string? nextMaximized = string.Equals(presented.TemporarilyMaximizedMemberId, member, StringComparison.Ordinal)
+            ? null
+            : member;
+        LayoutComposite updated = presented with { TemporarilyMaximizedMemberId = nextMaximized };
+        return ReplaceComposite(current, updated) with
+        {
+            ActiveGuest = member,
+            Generation = current.Generation + 1,
+        };
+    }
+
+    public static WorkspaceLayoutState RestoreTemporaryMaximize(WorkspaceLayoutState current)
+    {
+        LayoutComposite? presented = current.PresentedComposite;
+        if (presented == null || presented.TemporarilyMaximizedMemberId == null)
+            return current;
+
+        LayoutComposite updated = presented with { TemporarilyMaximizedMemberId = null };
+        return ReplaceComposite(current, updated) with
+        {
+            Generation = current.Generation + 1,
+        };
+    }
+
+    public static WorkspaceLayoutState RemoveMember(WorkspaceLayoutState current, string removed)
+    {
+        LayoutComposite? owner = current.FindCompositeForMember(removed);
+        if (owner == null)
+            return current;
+
+        bool wasPresented = current.PresentedCompositeId == owner.CompositeId;
+        var remaining = new List<string>(owner.SlotMemberIds.Count - 1);
+        for (int i = 0; i < owner.SlotMemberIds.Count; i++)
+        {
+            if (!string.Equals(owner.SlotMemberIds[i], removed, StringComparison.Ordinal))
+                remaining.Add(owner.SlotMemberIds[i]);
+        }
+
+        if (remaining.Count < 2)
+        {
+            var nextComposites = RemoveCompositeById(current.Composites, owner.CompositeId);
+            string? survivor = string.Equals(current.ActiveGuest, removed, StringComparison.Ordinal)
+                ? (remaining.Count > 0 ? remaining[0] : null)
+                : current.ActiveGuest;
+            return new WorkspaceLayoutState(
+                nextComposites,
+                PresentedCompositeId: wasPresented ? null : current.PresentedCompositeId,
+                ActiveGuest: survivor,
+                Generation: current.Generation + 1);
+        }
+
+        LayoutPresetKind steppedPreset = remaining.Count == 3
+            ? LayoutPresetKind.TripleMainLeft
+            : LayoutPresetKind.DualColumns;
+        string? nextMax = string.Equals(owner.TemporarilyMaximizedMemberId, removed, StringComparison.Ordinal)
+            ? null
+            : owner.TemporarilyMaximizedMemberId;
+        LayoutComposite stepped = owner with
+        {
+            Preset = steppedPreset,
+            SlotMemberIds = remaining.ToArray(),
+            TemporarilyMaximizedMemberId = nextMax,
+        };
+        string? nextActive = string.Equals(current.ActiveGuest, removed, StringComparison.Ordinal)
+            ? remaining[0]
+            : current.ActiveGuest;
+        return ReplaceComposite(current, stepped) with
+        {
+            ActiveGuest = nextActive,
+            Generation = current.Generation + 1,
+        };
+    }
+
+    public static WorkspaceLayoutState ExplicitExit(
+        WorkspaceLayoutState current,
+        Guid? compositeId = null,
+        string? preferredSurvivor = null)
+    {
+        Guid? targetId = compositeId ?? current.PresentedCompositeId ?? (current.Composites.Count > 0 ? current.Composites[0].CompositeId : null);
+        if (!targetId.HasValue)
+            return current;
+
+        LayoutComposite? target = null;
+        for (int i = 0; i < current.Composites.Count; i++)
+        {
+            if (current.Composites[i].CompositeId == targetId.Value)
+            {
+                target = current.Composites[i];
+                break;
+            }
+        }
+        if (target == null)
+            return current;
+
+        bool wasPresented = current.PresentedCompositeId == target.CompositeId;
+        var nextComposites = RemoveCompositeById(current.Composites, target.CompositeId);
+        string? survivor = current.ActiveGuest;
+        if (wasPresented)
+        {
+            if (preferredSurvivor != null && ContainsMember(target, preferredSurvivor))
+                survivor = preferredSurvivor;
+            else if (survivor == null || !ContainsMember(target, survivor))
+                survivor = target.SlotMemberIds[0];
+        }
+
+        return new WorkspaceLayoutState(
+            nextComposites,
+            PresentedCompositeId: wasPresented ? null : current.PresentedCompositeId,
+            ActiveGuest: survivor,
+            Generation: current.Generation + 1);
+    }
+
+    private static bool ContainsMember(LayoutComposite composite, string memberId)
+    {
+        for (int i = 0; i < composite.SlotMemberIds.Count; i++)
+        {
+            if (string.Equals(composite.SlotMemberIds[i], memberId, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    private static WorkspaceLayoutState ReplaceComposite(WorkspaceLayoutState current, LayoutComposite updated)
+    {
+        var list = new LayoutComposite[current.Composites.Count];
+        for (int i = 0; i < current.Composites.Count; i++)
+            list[i] = current.Composites[i].CompositeId == updated.CompositeId ? updated : current.Composites[i];
+        return current with { Composites = list };
+    }
+
+    private static IReadOnlyList<LayoutComposite> RemoveCompositeById(IReadOnlyList<LayoutComposite> source, Guid compositeId)
+    {
+        var result = new List<LayoutComposite>(Math.Max(0, source.Count - 1));
+        for (int i = 0; i < source.Count; i++)
+        {
+            if (source[i].CompositeId != compositeId)
+                result.Add(source[i]);
+        }
+        return result;
     }
 }

@@ -111,13 +111,14 @@ public sealed class GroupViewModel : ViewModelBase
 
     public int PinnedCount => GroupManager.CountPinned(_group);
 
-    // Tab-strip projection: mirrors Tabs when no split is active; while a split
-    // pair exists it replaces the LEFT member's slot with a single composite
-    // item ([ A | B ]) and suppresses the RIGHT member's ordinary tab. The
-    // underlying Tabs collection remains authoritative for identity and order —
-    // this is a presentation-layer concept only (SplitCompositeViewModel).
+    // Tab-strip projection: mirrors Tabs when no composite is active; while one
+    // or more disjoint composites exist it replaces each composite's primary
+    // member slot with a single SplitCompositeViewModel and suppresses sibling
+    // members' ordinary tabs. The underlying Tabs collection remains
+    // authoritative for identity and order.
     public ObservableCollection<object> DisplayTabs { get; } = new();
-    private SplitCompositeViewModel? _splitComposite;
+    private readonly List<SplitCompositeViewModel> _splitComposites = new();
+    public IReadOnlyList<SplitCompositeViewModel> SplitComposites => _splitComposites;
 
     /// <summary>
     /// The split affordance stays visible in chrome but cannot create/resume a
@@ -138,7 +139,8 @@ public sealed class GroupViewModel : ViewModelBase
             {
                 foreach (var t in Tabs)
                     t.IsActive = t == value;
-                _splitComposite?.RefreshActiveState();
+                for (int i = 0; i < _splitComposites.Count; i++)
+                    _splitComposites[i].RefreshActiveState();
             }
         }
     }
@@ -200,18 +202,60 @@ public sealed class GroupViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Switches the tab strip to the composite representation for a split pair:
-    /// the LEFT member's slot becomes a single [ A | B ] item and the RIGHT
-    /// member's ordinary tab is suppressed. Presentation only — Tabs keeps both
-    /// members and their order.
+    /// Switches the tab strip to the composite representation for a single
+    /// split pair: the LEFT member's slot becomes a single [ A | B ] item and
+    /// the RIGHT member's ordinary tab is suppressed.
     /// </summary>
     public void SetSplitComposite(TabViewModel left, TabViewModel right)
     {
         if (left == null || right == null || ReferenceEquals(left, right))
             return;
-        _splitComposite?.Detach();
-        _splitComposite = new SplitCompositeViewModel(left, right);
-        _splitComposite.RefreshActiveState();
+        DetachSplitComposites();
+        var composite = new SplitCompositeViewModel(left, right);
+        composite.RefreshActiveState();
+        _splitComposites.Add(composite);
+        RebuildDisplayTabs();
+    }
+
+    /// <summary>
+    /// Projects one or more disjoint persistent 2..4-pane composites into
+    /// <see cref="DisplayTabs"/> while enforcing exclusive single-owner
+    /// membership across composites.
+    /// </summary>
+    public void SetSplitComposites(
+        IReadOnlyList<(Guid CompositeId, LayoutPresetKind Preset, IReadOnlyList<TabViewModel> Members)> composites)
+    {
+        DetachSplitComposites();
+        if (composites != null)
+        {
+            var claimed = new HashSet<TabViewModel>();
+            for (int i = 0; i < composites.Count; i++)
+            {
+                var entry = composites[i];
+                if (entry.Members == null || entry.Members.Count < 2 || entry.Members.Count > 4)
+                    continue;
+                bool valid = true;
+                var unique = new List<TabViewModel>(entry.Members.Count);
+                for (int j = 0; j < entry.Members.Count; j++)
+                {
+                    TabViewModel member = entry.Members[j];
+                    if (member == null || claimed.Contains(member) || unique.Contains(member))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    unique.Add(member);
+                }
+                if (!valid)
+                    continue;
+                for (int j = 0; j < unique.Count; j++)
+                    claimed.Add(unique[j]);
+
+                var vm = new SplitCompositeViewModel(entry.CompositeId, entry.Preset, unique);
+                vm.RefreshActiveState();
+                _splitComposites.Add(vm);
+            }
+        }
         RebuildDisplayTabs();
     }
 
@@ -220,26 +264,42 @@ public sealed class GroupViewModel : ViewModelBase
     /// </summary>
     public void ClearSplitComposite()
     {
-        _splitComposite?.Detach();
-        _splitComposite = null;
+        DetachSplitComposites();
         RebuildDisplayTabs();
+    }
+
+    private void DetachSplitComposites()
+    {
+        for (int i = 0; i < _splitComposites.Count; i++)
+            _splitComposites[i].Detach();
+        _splitComposites.Clear();
     }
 
     private void RebuildDisplayTabs()
     {
         DisplayTabs.Clear();
-        SplitCompositeViewModel? composite = _splitComposite;
-        if (composite == null)
+        if (_splitComposites.Count == 0)
         {
             foreach (TabViewModel t in Tabs)
                 DisplayTabs.Add(t);
             return;
         }
+
+        var anchorToComposite = new Dictionary<TabViewModel, SplitCompositeViewModel>(_splitComposites.Count);
+        var suppressed = new HashSet<TabViewModel>();
+        for (int i = 0; i < _splitComposites.Count; i++)
+        {
+            SplitCompositeViewModel composite = _splitComposites[i];
+            anchorToComposite[composite.Left] = composite;
+            for (int j = 1; j < composite.Members.Count; j++)
+                suppressed.Add(composite.Members[j]);
+        }
+
         foreach (TabViewModel t in Tabs)
         {
-            if (ReferenceEquals(t, composite.Right))
-                continue; // suppressed while the pair exists
-            if (ReferenceEquals(t, composite.Left))
+            if (suppressed.Contains(t))
+                continue;
+            if (anchorToComposite.TryGetValue(t, out SplitCompositeViewModel? composite))
                 DisplayTabs.Add(composite);
             else
                 DisplayTabs.Add(t);
@@ -252,9 +312,9 @@ public sealed class GroupViewModel : ViewModelBase
             CancelIcon(tab);
         OnPropertyChanged(nameof(CanUseSplitAffordance));
         OnPropertyChanged(nameof(SplitAffordanceToolTip));
-        if (_splitComposite != null)
+        if (_splitComposites.Count > 0)
         {
-            // A mutation while a pair exists changes the projection wholesale.
+            // A mutation while composites exist changes the projection wholesale.
             RebuildDisplayTabs();
             return;
         }
@@ -576,7 +636,7 @@ public sealed class GroupViewModel : ViewModelBase
     /// </summary>
     public void ClearReleasedTabsAfterSessionEnding()
     {
-        _splitComposite = null;
+        DetachSplitComposites();
         foreach (TabViewModel tab in Tabs)
         {
             tab.PopOutRequested -= OnPopOutRequested;
@@ -734,7 +794,7 @@ public sealed class GroupViewModel : ViewModelBase
         _detached = true;
         foreach (TabViewModel tab in _iconRequests.Keys.ToArray())
             CancelIcon(tab);
-        _splitComposite?.Detach();
+        DetachSplitComposites();
         _group.PropertyChanged -= OnGroupPropertyChanged;
         _manager.CaptureAdmissionChanged -= Manager_CaptureAdmissionChanged;
         _manager.TabCustomLabelChanged -= Manager_TabCustomLabelChanged;
