@@ -962,6 +962,13 @@ public sealed class WindowShepherdService
             == WindowIdentityResult.Match;
 
     /// <summary>
+    /// Queries whether a captured guest window is currently visible via the
+    /// Shepherd's native release/visibility seam (testable without live Win32).
+    /// </summary>
+    internal bool IsWindowVisible(CapturedWindow window)
+        => window != null && window.Hwnd != IntPtr.Zero && _releaseApi.IsWindowVisible(window.Hwnd);
+
+    /// <summary>
     /// Captures the independent native identity needed by the close-group Yes
     /// transaction before release removes the live capture binding and token.
     /// The snapshot includes the one-shot released-close nonce installed at

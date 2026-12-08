@@ -86,6 +86,15 @@ public sealed class GroupManager
     /// <summary>Raised whenever admission or its reason changes.</summary>
     public event EventHandler<CaptureAdmissionChangedEventArgs>? CaptureAdmissionChanged;
 
+    /// <summary>Raised when a captured member's custom label is updated or reset.</summary>
+    public event EventHandler<TabCustomLabelChangedEventArgs>? TabCustomLabelChanged;
+
+    /// <summary>Raised when a captured member's pinned state changes and its index moves.</summary>
+    public event EventHandler<TabPinnedChangedEventArgs>? TabPinnedChanged;
+
+    /// <summary>Raised when a captured member is transactionally transferred between workspaces.</summary>
+    public event EventHandler<TabTransferredEventArgs>? TabTransferred;
+
     public ObservableCollection<Group> Groups { get; } = new();
 
     public GroupManager(WindowShepherdService shepherd, PersistenceService persistence, LoggingService log)
@@ -413,27 +422,312 @@ public sealed class GroupManager
         RequestSave();
     }
 
-    public void MoveTab(Group group, int oldIndex, int newIndex)
+    public int MoveTab(Group group, int oldIndex, int newIndex)
     {
+        if (group == null)
+            return -1;
         if (oldIndex < 0 || oldIndex >= group.Members.Count)
-            return;
+            return -1;
         if (newIndex < 0 || newIndex >= group.Members.Count)
-            return;
-        if (oldIndex == newIndex)
-            return;
+            return oldIndex;
 
-        var item = group.Members[oldIndex];
-        group.Members.RemoveAt(oldIndex);
-        group.Members.Insert(newIndex, item);
-        group.ActiveIndex = newIndex;
-        _log.Log($"Reordered tab {oldIndex}->{newIndex} in group {group.Id}");
+        CapturedWindow item = group.Members[oldIndex];
+        int pinnedCount = CountPinned(group);
+        int clampedNewIndex;
+        if (item.IsPinned)
+        {
+            if (pinnedCount <= 0)
+                return oldIndex;
+            clampedNewIndex = Math.Clamp(newIndex, 0, pinnedCount - 1);
+        }
+        else
+        {
+            if (pinnedCount >= group.Members.Count)
+                return oldIndex;
+            clampedNewIndex = Math.Clamp(newIndex, pinnedCount, group.Members.Count - 1);
+        }
+
+        if (oldIndex == clampedNewIndex)
+            return oldIndex;
+
+        CapturedWindow? activeMember = (group.ActiveIndex >= 0 && group.ActiveIndex < group.Members.Count)
+            ? group.Members[group.ActiveIndex]
+            : null;
+
+        group.Members.Move(oldIndex, clampedNewIndex);
+
+        if (activeMember != null)
+        {
+            int activeIdx = group.Members.IndexOf(activeMember);
+            if (activeIdx >= 0)
+                group.ActiveIndex = activeIdx;
+        }
+        else
+        {
+            group.ActiveIndex = clampedNewIndex;
+        }
+
+        _log.Log($"Reordered tab {oldIndex}->{clampedNewIndex} in group {group.Id}");
         DiagnosticRuntime.Record("group.reorder", group: group.Id.ToString("N"), action: "reorder", result: "success",
             data: new Dictionary<string, string>
             {
                 ["oldIndex"] = oldIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                ["newIndex"] = newIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["newIndex"] = clampedNewIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
             });
         RequestSave();
+        return clampedNewIndex;
+    }
+
+    /// <summary>
+    /// Updates or resets a captured tab's custom label. Input is trimmed;
+    /// null/whitespace clears the custom label so live <see cref="CapturedWindow.OriginalTitle"/>
+    /// is shown again. Persists immediately via <see cref="RequestDurableSave"/>.
+    /// </summary>
+    public bool SetTabCustomLabel(Group group, CapturedWindow member, string? label)
+    {
+        if (group == null || member == null || !group.Members.Contains(member))
+            return false;
+
+        string normalized = string.IsNullOrWhiteSpace(label) ? string.Empty : label.Trim();
+        if (string.Equals(member.CustomLabel, normalized, StringComparison.Ordinal))
+            return false;
+
+        member.CustomLabel = normalized;
+        _log.Log($"Updated custom label for 0x{member.Hwnd.ToInt64():X} in group {group.Id} (hasCustom={!string.IsNullOrEmpty(normalized)})");
+        DiagnosticRuntime.Record("tab.rename", guest: member.Hwnd, group: group.Id.ToString("N"), action: "rename", result: "success");
+        TabCustomLabelChanged?.Invoke(this, new TabCustomLabelChangedEventArgs(group, member));
+        RequestDurableSave("tab-renamed");
+        return true;
+    }
+
+    /// <summary>
+    /// Pins or unpins a captured tab while maintaining the contiguous pinned
+    /// prefix <c>[0..pinnedCount-1]</c> and preserving the active member reference.
+    /// </summary>
+    public bool SetTabPinned(Group group, CapturedWindow member, bool pinned)
+    {
+        if (group == null || member == null)
+            return false;
+
+        int currentIndex = group.Members.IndexOf(member);
+        if (currentIndex < 0)
+            return false;
+
+        int pinnedBefore = CountPinned(group);
+        if (member.IsPinned == pinned)
+        {
+            bool alreadyValid = pinned
+                ? currentIndex < pinnedBefore
+                : currentIndex >= pinnedBefore;
+            if (alreadyValid)
+                return false;
+        }
+
+        CapturedWindow? activeMember = (group.ActiveIndex >= 0 && group.ActiveIndex < group.Members.Count)
+            ? group.Members[group.ActiveIndex]
+            : null;
+
+        int targetIndex;
+        if (pinned)
+        {
+            member.IsPinned = true;
+            // End of the pinned prefix: pinnedBefore is the count of previously
+            // pinned members (which already sit in [0..pinnedBefore-1]).
+            targetIndex = Math.Clamp(pinnedBefore, 0, group.Members.Count - 1);
+            if (currentIndex < targetIndex)
+                targetIndex = Math.Clamp(pinnedBefore - 1, 0, group.Members.Count - 1);
+        }
+        else
+        {
+            member.IsPinned = false;
+            // First unpinned slot after the remaining pinned tabs.
+            int remainingPinned = Math.Max(0, pinnedBefore - 1);
+            targetIndex = Math.Clamp(remainingPinned, 0, group.Members.Count - 1);
+        }
+
+        if (currentIndex != targetIndex)
+            group.Members.Move(currentIndex, targetIndex);
+
+        if (activeMember != null)
+        {
+            int newActiveIndex = group.Members.IndexOf(activeMember);
+            if (newActiveIndex >= 0)
+                group.ActiveIndex = newActiveIndex;
+        }
+
+        _log.Log($"{(pinned ? "Pinned" : "Unpinned")} tab 0x{member.Hwnd.ToInt64():X} ({currentIndex}->{targetIndex}) in group {group.Id}");
+        DiagnosticRuntime.Record("tab.pin", guest: member.Hwnd, group: group.Id.ToString("N"),
+            action: pinned ? "pin" : "unpin", result: "success");
+        TabPinnedChanged?.Invoke(this, new TabPinnedChangedEventArgs(group, member, currentIndex, targetIndex, pinned));
+        RequestDurableSave(pinned ? "tab-pinned" : "tab-unpinned");
+        return true;
+    }
+
+    /// <summary>
+    /// Transactionally transfers a live captured guest between workspaces without
+    /// releasing its capture token or flashing it on the desktop. Enforces
+    /// single-live-owner semantics, verifies identity, exits any source split,
+    /// hides the guest via Shepherd if visible (failing closed on
+    /// <see cref="WindowHideOutcome.RecoveryPending"/> or stale identity), and
+    /// rolls back completely on any pre-commit or presentation failure.
+    /// </summary>
+    public TabTransferOutcome TransferTab(
+        Group source,
+        Group target,
+        CapturedWindow member,
+        int? targetIndex = null,
+        Func<CapturedWindow, bool>? prepareSourceSplitExit = null,
+        Func<CapturedWindow, bool>? isVisibleInSource = null,
+        Action<Group, CapturedWindow>? activateInTarget = null)
+    {
+        if (source == null || target == null || member == null || ReferenceEquals(source, target))
+            return TabTransferOutcome.RejectedInvalidTarget;
+        if (!Groups.Contains(source) || !Groups.Contains(target))
+            return TabTransferOutcome.RejectedInvalidTarget;
+        if (target.Members.Contains(member))
+            return TabTransferOutcome.RejectedInvalidTarget;
+
+        int sourceIndex = source.Members.IndexOf(member);
+        if (sourceIndex < 0)
+            return TabTransferOutcome.RejectedNotMember;
+
+        if (!_shepherd.IsCurrentCapturedWindow(member))
+        {
+            _log.Log($"TransferTab rejected 0x{member.Hwnd.ToInt64():X}: stale or unverifiable identity.");
+            DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: source.Id.ToString("N"), action: "transfer", result: "stale-identity");
+            return TabTransferOutcome.RejectedStaleIdentity;
+        }
+
+        if (prepareSourceSplitExit != null)
+        {
+            try
+            {
+                if (!prepareSourceSplitExit(member))
+                {
+                    _log.Log($"TransferTab aborted 0x{member.Hwnd.ToInt64():X}: source split exit refused.");
+                    return TabTransferOutcome.RolledBackOnError;
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.LogException($"TransferTab source split exit failed for 0x{member.Hwnd.ToInt64():X}", ex);
+                return TabTransferOutcome.RolledBackOnError;
+            }
+        }
+
+        bool shouldHide = isVisibleInSource?.Invoke(member) ?? _shepherd.IsWindowVisible(member);
+        if (shouldHide)
+        {
+            WindowHideOutcome hideOutcome = _shepherd.Hide(member);
+            if (hideOutcome == WindowHideOutcome.RecoveryPending)
+            {
+                _log.Log($"TransferTab refused 0x{member.Hwnd.ToInt64():X}: Hide returned RecoveryPending; source retains exclusive ownership.");
+                DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: source.Id.ToString("N"), action: "transfer", result: "recovery-pending");
+                return TabTransferOutcome.RejectedRecoveryPending;
+            }
+            if (hideOutcome == WindowHideOutcome.TargetGoneOrRecycled)
+            {
+                _log.Log($"TransferTab refused 0x{member.Hwnd.ToInt64():X}: Hide reported stale/recycled identity.");
+                DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: source.Id.ToString("N"), action: "transfer", result: "stale-identity");
+                return TabTransferOutcome.RejectedStaleIdentity;
+            }
+        }
+
+        // Re-check source index in case split-exit adjusted membership.
+        sourceIndex = source.Members.IndexOf(member);
+        if (sourceIndex < 0)
+            return TabTransferOutcome.RejectedNotMember;
+
+        CapturedWindow? sourceActiveMember = (source.ActiveIndex >= 0 && source.ActiveIndex < source.Members.Count)
+            ? source.Members[source.ActiveIndex]
+            : null;
+        CapturedWindow? targetActiveMember = (target.ActiveIndex >= 0 && target.ActiveIndex < target.Members.Count)
+            ? target.Members[target.ActiveIndex]
+            : null;
+
+        int targetPinnedCount = CountPinned(target);
+        int insertIndex = member.IsPinned
+            ? Math.Clamp(targetIndex ?? targetPinnedCount, 0, targetPinnedCount)
+            : Math.Clamp(targetIndex ?? target.Members.Count, targetPinnedCount, target.Members.Count);
+
+        bool removedFromSource = false;
+        bool insertedIntoTarget = false;
+
+        try
+        {
+            source.Members.RemoveAt(sourceIndex);
+            removedFromSource = true;
+
+            if (source.Members.Count == 0)
+            {
+                source.ActiveIndex = -1;
+            }
+            else if (sourceActiveMember != null && !ReferenceEquals(sourceActiveMember, member))
+            {
+                int idx = source.Members.IndexOf(sourceActiveMember);
+                source.ActiveIndex = idx >= 0 ? idx : Math.Min(sourceIndex, source.Members.Count - 1);
+            }
+            else
+            {
+                source.ActiveIndex = Math.Min(sourceIndex, source.Members.Count - 1);
+            }
+
+            target.Members.Insert(insertIndex, member);
+            insertedIntoTarget = true;
+            target.ActiveIndex = insertIndex;
+
+            TabTransferred?.Invoke(this, new TabTransferredEventArgs(source, target, member, sourceIndex, insertIndex));
+            activateInTarget?.Invoke(target, member);
+        }
+        catch (Exception ex)
+        {
+            _log.LogException($"TransferTab rolled back for 0x{member.Hwnd.ToInt64():X}", ex);
+
+            if (insertedIntoTarget && target.Members.Contains(member))
+                target.Members.Remove(member);
+
+            if (targetActiveMember != null)
+            {
+                int tIdx = target.Members.IndexOf(targetActiveMember);
+                target.ActiveIndex = tIdx >= 0 ? tIdx : Math.Min(target.ActiveIndex, target.Members.Count - 1);
+            }
+            else if (target.Members.Count == 0)
+            {
+                target.ActiveIndex = -1;
+            }
+
+            if (removedFromSource && !source.Members.Contains(member))
+            {
+                int restoreIndex = Math.Clamp(sourceIndex, 0, source.Members.Count);
+                source.Members.Insert(restoreIndex, member);
+            }
+
+            if (sourceActiveMember != null)
+            {
+                int sIdx = source.Members.IndexOf(sourceActiveMember);
+                if (sIdx >= 0)
+                    source.ActiveIndex = sIdx;
+            }
+
+            DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: source.Id.ToString("N"), action: "transfer", result: "rolled-back");
+            return TabTransferOutcome.RolledBackOnError;
+        }
+
+        _log.Log($"Transferred tab 0x{member.Hwnd.ToInt64():X} from group {source.Id} to group {target.Id} at index {insertIndex}");
+        DiagnosticRuntime.Record("tab.transfer", guest: member.Hwnd, group: target.Id.ToString("N"), action: "transfer", result: "success");
+        RequestDurableSave("tab-transferred");
+        return TabTransferOutcome.Succeeded;
+    }
+
+    public static int CountPinned(Group group)
+    {
+        int count = 0;
+        foreach (CapturedWindow member in group.Members)
+        {
+            if (member.IsPinned)
+                count++;
+        }
+        return count;
     }
 
     public void CommitReorder(string reason = "reorder-completed")
@@ -594,9 +888,12 @@ public sealed class GroupManager
         {
             group.PersistedTabs.Add(new PersistedTabMetadata
             {
+                TabId = member.TabId,
+                IsPinned = member.IsPinned,
                 ExePath = member.ExePath,
                 OriginalTitle = member.OriginalTitle,
                 CustomLabel = member.CustomLabel,
+                TemplateSlotId = member.TemplateSlotId,
                 Left = member.OriginalBounds.left,
                 Top = member.OriginalBounds.top,
                 Right = member.OriginalBounds.right,
@@ -607,4 +904,62 @@ public sealed class GroupManager
         group.PersistedActiveIndex = group.ActiveIndex;
         group.HasEmergencyLayoutSnapshot = true;
     }
+}
+
+public enum TabTransferOutcome
+{
+    Succeeded,
+    RejectedInvalidTarget,
+    RejectedNotMember,
+    RejectedStaleIdentity,
+    RejectedRecoveryPending,
+    RolledBackOnError,
+}
+
+public sealed class TabCustomLabelChangedEventArgs : EventArgs
+{
+    public TabCustomLabelChangedEventArgs(Group group, CapturedWindow member)
+    {
+        Group = group;
+        Member = member;
+    }
+
+    public Group Group { get; }
+    public CapturedWindow Member { get; }
+}
+
+public sealed class TabPinnedChangedEventArgs : EventArgs
+{
+    public TabPinnedChangedEventArgs(Group group, CapturedWindow member, int oldIndex, int newIndex, bool isPinned)
+    {
+        Group = group;
+        Member = member;
+        OldIndex = oldIndex;
+        NewIndex = newIndex;
+        IsPinned = isPinned;
+    }
+
+    public Group Group { get; }
+    public CapturedWindow Member { get; }
+    public int OldIndex { get; }
+    public int NewIndex { get; }
+    public bool IsPinned { get; }
+}
+
+public sealed class TabTransferredEventArgs : EventArgs
+{
+    public TabTransferredEventArgs(Group source, Group target, CapturedWindow member, int sourceIndex, int targetIndex)
+    {
+        Source = source;
+        Target = target;
+        Member = member;
+        SourceIndex = sourceIndex;
+        TargetIndex = targetIndex;
+    }
+
+    public Group Source { get; }
+    public Group Target { get; }
+    public CapturedWindow Member { get; }
+    public int SourceIndex { get; }
+    public int TargetIndex { get; }
 }

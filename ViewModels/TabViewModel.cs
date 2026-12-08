@@ -9,14 +9,22 @@ namespace TabDock.ViewModels;
 public sealed class TabViewModel : ViewModelBase
 {
     private bool _isActive;
+    private bool _isRenaming;
     private ImageSource? _icon;
 
     public CapturedWindow Model { get; }
 
     public string Title => Model.DisplayLabel;
 
+    public bool IsPinned => Model.IsPinned;
+
+    public bool HasCustomLabel => !string.IsNullOrWhiteSpace(Model.CustomLabel);
+
     /// <summary>Target-specific accessible name for the tab-strip item.</summary>
     public string AutomationName => $"Tab {Title}";
+
+    /// <summary>Target-specific accessible name for the inline pop-out button.</summary>
+    public string CloseButtonAutomationName => $"Pop out {Title}";
 
     /// <summary>
     /// Stable UI Automation identifier for an ordinary tab-strip item. The
@@ -29,6 +37,12 @@ public sealed class TabViewModel : ViewModelBase
     {
         get => _isActive;
         set => SetProperty(ref _isActive, value);
+    }
+
+    public bool IsRenaming
+    {
+        get => _isRenaming;
+        set => SetProperty(ref _isRenaming, value);
     }
 
     public ImageSource? Icon
@@ -54,5 +68,12 @@ public sealed class TabViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(AutomationName));
+        OnPropertyChanged(nameof(CloseButtonAutomationName));
+        OnPropertyChanged(nameof(HasCustomLabel));
+    }
+
+    public void RefreshPinnedState()
+    {
+        OnPropertyChanged(nameof(IsPinned));
     }
 }

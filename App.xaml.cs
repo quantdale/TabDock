@@ -817,6 +817,8 @@ _shepherd.HideProvenance = hideProvenance;
             {
                 registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
                 registered.NewGroupRequested -= OnContainerNewGroupRequested;
+                registered.TabTransferRequested -= OnContainerTabTransferRequested;
+                registered.TabActivationRequested -= OnContainerTabActivationRequested;
                 _containers.Remove(group.Id);
             }
             _log.LogException("OpenContainer for new group", ex);
@@ -839,6 +841,62 @@ _shepherd.HideProvenance = hideProvenance;
         catch (Exception ex)
         {
             _log.LogException($"OpenContainer for selected group {e.Group.Id}", ex);
+        }
+    }
+
+    private void OnContainerTabTransferRequested(object? sender, ContainerWindow.TabTransferRequestedEventArgs e)
+    {
+        Group targetGroup = e.TargetGroup ?? _groups.CreateGroup();
+        bool createdGroup = e.TargetGroup == null;
+        bool hadExistingContainer = _containers.ContainsKey(targetGroup.Id);
+        ContainerWindow? targetContainer = null;
+
+        try
+        {
+            targetContainer = OpenContainer(targetGroup);
+            ContainerWindow? sourceContainer = sender as ContainerWindow;
+
+            TabTransferOutcome outcome = _groups.TransferTab(
+                e.SourceGroup,
+                targetGroup,
+                e.Member,
+                targetIndex: null,
+                prepareSourceSplitExit: sourceContainer != null ? sourceContainer.PrepareMemberForTransfer : null,
+                isVisibleInSource: sourceContainer != null ? sourceContainer.IsMemberVisibleInPresentation : null,
+                activateInTarget: (_, _) => targetContainer.Activate());
+
+            if (outcome != TabTransferOutcome.Succeeded)
+            {
+                _log.Log($"Tab transfer from {e.SourceGroup.Id} to {targetGroup.Id} did not succeed: {outcome}");
+                if (createdGroup && targetGroup.Members.Count == 0)
+                {
+                    if (!hadExistingContainer)
+                        targetContainer.Close();
+                    _groups.RemoveGroup(targetGroup);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.LogException($"OnContainerTabTransferRequested failed for {e.Member.Hwnd.ToInt64():X}", ex);
+            if (createdGroup && targetGroup.Members.Count == 0)
+            {
+                try { targetContainer?.Close(); } catch { }
+                _groups.RemoveGroup(targetGroup);
+            }
+        }
+    }
+
+    private void OnContainerTabActivationRequested(object? sender, ContainerWindow.TabActivationRequestedEventArgs e)
+    {
+        try
+        {
+            ContainerWindow targetContainer = OpenContainer(e.TargetGroup);
+            targetContainer.ActivateMemberFromExternal(e.TargetMember);
+        }
+        catch (Exception ex)
+        {
+            _log.LogException($"OnContainerTabActivationRequested failed for group {e.TargetGroup.Id}", ex);
         }
     }
 
@@ -1188,10 +1246,12 @@ _shepherd.HideProvenance = hideProvenance;
         ContainerWindow? window = null;
         try
         {
-            window = new ContainerWindow(vm, _groups, _shepherd, _log, _icons);
+            window = new ContainerWindow(vm, _groups, _shepherd, _log, _icons, _settings);
             vm.AddWindowsRequested += (_, _) => window.OpenCapturePanel();
             window.GroupSelectedRequested += OnContainerGroupSelectedRequested;
             window.NewGroupRequested += OnContainerNewGroupRequested;
+            window.TabTransferRequested += OnContainerTabTransferRequested;
+            window.TabActivationRequested += OnContainerTabActivationRequested;
             window.Closed += (_, _) => OnContainerClosed(group.Id, window);
             // Register before Show: WPF can synchronously raise lifecycle
             // events while a window is being shown. A Closed callback must see
@@ -1220,6 +1280,8 @@ _shepherd.HideProvenance = hideProvenance;
             {
                 registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
                 registered.NewGroupRequested -= OnContainerNewGroupRequested;
+                registered.TabTransferRequested -= OnContainerTabTransferRequested;
+                registered.TabActivationRequested -= OnContainerTabActivationRequested;
                 _containers.Remove(group.Id);
             }
             vm.Detach();

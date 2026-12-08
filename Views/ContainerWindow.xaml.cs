@@ -33,12 +33,43 @@ public partial class ContainerWindow : Window
         public Group Group { get; }
     }
 
+    public sealed class TabTransferRequestedEventArgs : EventArgs
+    {
+        public TabTransferRequestedEventArgs(Group sourceGroup, Group? targetGroup, CapturedWindow member)
+        {
+            SourceGroup = sourceGroup;
+            TargetGroup = targetGroup;
+            Member = member;
+        }
+
+        public Group SourceGroup { get; }
+        public Group? TargetGroup { get; }
+        public CapturedWindow Member { get; }
+    }
+
+    public sealed class TabActivationRequestedEventArgs : EventArgs
+    {
+        public TabActivationRequestedEventArgs(Group targetGroup, CapturedWindow targetMember)
+        {
+            TargetGroup = targetGroup;
+            TargetMember = targetMember;
+        }
+
+        public Group TargetGroup { get; }
+        public CapturedWindow TargetMember { get; }
+    }
+
     private readonly GroupViewModel _viewModel;
     private readonly GroupManager _manager;
     private readonly WindowShepherdService _shepherd;
     private readonly LoggingService _log;
     private readonly IconService _icons;
+    private readonly SettingsService? _settings;
     private CapturePickerViewModel? _capturePicker;
+    private readonly Dictionary<CapturedWindow, long> _tabMruTicks = new();
+    private QuickSwitcherViewModel? _quickSwitcherVm;
+    private IInputElement? _preQuickSwitcherFocus;
+    private TabViewModel? _renamingTab;
     internal SplitPresentationController SplitController => _splitController;
 
     // The shepherded active guest is OWNED by SplitPresentationController
@@ -177,6 +208,8 @@ public partial class ContainerWindow : Window
 
     public event EventHandler<GroupSelectionEventArgs>? GroupSelectedRequested;
     public event EventHandler? NewGroupRequested;
+    public event EventHandler<TabTransferRequestedEventArgs>? TabTransferRequested;
+    public event EventHandler<TabActivationRequestedEventArgs>? TabActivationRequested;
 
     /// <summary>
     /// The underlying group model.
@@ -301,13 +334,13 @@ public partial class ContainerWindow : Window
     private static string DiagnosticMemberKey(CapturedWindow member)
         => $"pid:{member.ProcessId}/hwnd:0x{member.Hwnd.ToInt64():X}";
 
-    public ContainerWindow(GroupViewModel viewModel, GroupManager manager, WindowShepherdService shepherd, LoggingService log, IconService icons)
-        : this(viewModel, manager, shepherd, log, icons, null)
+    public ContainerWindow(GroupViewModel viewModel, GroupManager manager, WindowShepherdService shepherd, LoggingService log, IconService icons, SettingsService? settings = null)
+        : this(viewModel, manager, shepherd, log, icons, null, settings)
     {
     }
 
     internal ContainerWindow(GroupViewModel viewModel, GroupManager manager, WindowShepherdService shepherd,
-        LoggingService log, IconService icons, ResourceDictionary? fixtureResources)
+        LoggingService log, IconService icons, ResourceDictionary? fixtureResources, SettingsService? settings = null)
     {
         if (fixtureResources != null)
             Resources = fixtureResources;
@@ -316,6 +349,7 @@ public partial class ContainerWindow : Window
         _shepherd = shepherd;
         _log = log;
         _icons = icons;
+        _settings = settings;
         // Field initializers cannot reference 'this', so the runtime-authority
         // controller (wired to the production WindowShepherdService via the
         // ShepherdPresentationOps shim) is constructed here, after _shepherd is
@@ -347,6 +381,9 @@ public partial class ContainerWindow : Window
         ColorContextMenu.Closed += ColorContextMenu_Closed;
         ColorContextMenu.Opened += ChromeContextMenu_Opened;
         GroupContextMenu.Opened += ChromeContextMenu_Opened;
+        TabOverflowContextMenu.Opened += ChromeContextMenu_Opened;
+        QuickSwitcherOverlay.Opened += QuickSwitcherOverlay_Opened;
+        QuickSwitcherOverlay.Closed += QuickSwitcherOverlay_Closed;
     }
 
     private void ContainerWindow_ContentRendered(object? sender, EventArgs e)
@@ -480,6 +517,8 @@ public partial class ContainerWindow : Window
             // cannot see or click. Skipped mid-drag, where the strip's own drag
             // projection owns the layout.
             TabViewModel? activeTab = _viewModel.ActiveTab;
+            if (activeTab != null)
+                _tabMruTicks[activeTab.Model] = Environment.TickCount64;
             if (!_tabDrag.IsDragging && activeTab != null && TabsListBox.Items.Contains(activeTab))
                 TabsListBox.ScrollIntoView(activeTab);
         }
@@ -720,6 +759,7 @@ public partial class ContainerWindow : Window
         TabsListBox.PreviewMouseDown += TabsListBox_PreviewMouseDown;
         TabsListBox.MouseMove += TabsListBox_MouseMove;
         TabsListBox.PreviewMouseLeftButtonUp += TabsListBox_PreviewMouseLeftButtonUp;
+        TabsListBox.PreviewMouseWheel += TabsListBox_PreviewMouseWheel;
 
         PreviewKeyDown += ContainerWindow_PreviewKeyDown;
 
@@ -832,14 +872,51 @@ public partial class ContainerWindow : Window
 
     private void ContainerWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && IsCapturePanelOpen && !_viewModel.IsRenaming)
+        if (e.Key == Key.Escape)
         {
-            CloseCapturePanel();
-            e.Handled = true;
-            return;
+            if (QuickSwitcherOverlay.IsOpen)
+            {
+                CloseQuickSwitcher();
+                e.Handled = true;
+                return;
+            }
+            if (IsCapturePanelOpen && !_viewModel.IsRenaming)
+            {
+                CloseCapturePanel();
+                e.Handled = true;
+                return;
+            }
         }
+
+        if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (HandleF2Rename())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if ((Keyboard.Modifiers & ModifierKeys.Control) != ModifierKeys.Control)
             return;
+
+        if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.None
+            && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.None)
+        {
+            if (e.Key == Key.K)
+            {
+                OpenQuickSwitcher();
+                e.Handled = true;
+                return;
+            }
+
+            if (TryGetDigitShortcutIndex(e.Key, out int visibleIndex))
+            {
+                e.Handled = ActivateVisibleTabAt(visibleIndex);
+                return;
+            }
+        }
+
         if (e.Key != Key.Tab)
             return;
         e.Handled = NavigateTabs(
@@ -1101,6 +1178,7 @@ public partial class ContainerWindow : Window
         try { TabsListBox.PreviewMouseDown -= TabsListBox_PreviewMouseDown; } catch { }
         try { TabsListBox.MouseMove -= TabsListBox_MouseMove; } catch { }
         try { TabsListBox.PreviewMouseLeftButtonUp -= TabsListBox_PreviewMouseLeftButtonUp; } catch { }
+        try { TabsListBox.PreviewMouseWheel -= TabsListBox_PreviewMouseWheel; } catch { }
         try { PreviewKeyDown -= ContainerWindow_PreviewKeyDown; } catch { }
         try { LocationChanged -= ContainerWindow_LocationChanged; } catch { }
         try { SizeChanged -= ContainerWindow_SizeChanged; } catch { }
@@ -1115,6 +1193,11 @@ public partial class ContainerWindow : Window
         ColorContextMenu.Closed -= ColorContextMenu_Closed;
         ColorContextMenu.Opened -= ChromeContextMenu_Opened;
         GroupContextMenu.Opened -= ChromeContextMenu_Opened;
+        TabOverflowContextMenu.Opened -= ChromeContextMenu_Opened;
+        TabOverflowContextMenu.IsOpen = false;
+        QuickSwitcherOverlay.Opened -= QuickSwitcherOverlay_Opened;
+        QuickSwitcherOverlay.Closed -= QuickSwitcherOverlay_Closed;
+        CloseQuickSwitcher(restoreFocus: false);
         foreach (ContextMenu menu in _chromePopups.ClearAll())
         {
             menu.Opened -= ChromeContextMenu_Opened;
@@ -1363,6 +1446,7 @@ public partial class ContainerWindow : Window
 
         e.Handled = true;
         ConfigureSplitMenuItems(menu, initiatingTab);
+        ConfigureTabMenuItems(menu, initiatingTab);
         // Open on a dispatcher callback rather than inline: a context menu
         // opened synchronously inside a mouse-down handler (while the right
         // button is still held) can fail to display or close immediately —
@@ -1652,8 +1736,11 @@ public partial class ContainerWindow : Window
         if (_splitAffordanceContextMenu is { IsOpen: true }) return true;
         if (ColorContextMenu.IsOpen) return true;
         if (GroupContextMenu.IsOpen) return true;
+        if (TabOverflowContextMenu.IsOpen) return true;
+        if (QuickSwitcherOverlay.IsOpen) return true;
         if (IsCapturePanelOpen) return true;
         if (_viewModel.IsRenaming) return true;
+        if (_renamingTab != null) return true;
         // The close-group/delete-group confirm dialog is an owned modal over the
         // container: the 120ms WM_ACTIVATE reassert would otherwise raise the
         // docked guest ABOVE it and cover its buttons (observed live: clicking
@@ -2069,13 +2156,6 @@ public partial class ContainerWindow : Window
         e.Handled = true;
     }
 
-    private void TabClose_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (TryGetTabFromButton(sender, out TabViewModel tab))
-            PopOutTab(tab);
-        e.Handled = true;
-    }
-
     /// <summary>
     /// LEFT/RIGHT half click on the composite split tab: focus/activate that
     /// member while keeping split mode and BOTH panes visible. The partner must
@@ -2142,7 +2222,7 @@ public partial class ContainerWindow : Window
             return;
         e.Handled = true;
         EndDrag();
-        _viewModel.ReleaseTab(side == "LEFT" ? composite.Left : composite.Right);
+        HandleMiddleClickTab(side == "LEFT" ? composite.Left : composite.Right);
     }
 
     /// <summary>
@@ -2164,13 +2244,6 @@ public partial class ContainerWindow : Window
     }
 
     private void SplitHalfClose_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button button)
-            PopOutSplitHalf(button);
-        e.Handled = true;
-    }
-
-    private void SplitHalfClose_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is Button button)
             PopOutSplitHalf(button);
@@ -2284,6 +2357,7 @@ public partial class ContainerWindow : Window
         }
 
         ConfigureSplitMenuItems(menu, tab);
+        ConfigureTabMenuItems(menu, tab);
         _chromePopups.SetOpenTabContextMenu(menu);
         menu.Opened -= ChromeContextMenu_Opened;
         menu.Opened += ChromeContextMenu_Opened;
@@ -3918,15 +3992,23 @@ public partial class ContainerWindow : Window
         if (item?.DataContext is not TabViewModel tab)
             return;
 
-        // Middle-click is a browser-style Pop out. Handle it at the tab strip so
-        // it cannot become a left-drag/reorder gesture or a guest close request.
+        // Honor UserSettings.TabBehavior.MiddleClickAction (Detach default | Close | None).
         e.Handled = true;
         EndDrag();
-        _viewModel.ReleaseTab(tab);
+        HandleMiddleClickTab(tab);
     }
 
     private void TabsListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        for (DependencyObject? cur = e.OriginalSource as DependencyObject; cur != null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is Button or TextBox)
+            {
+                _tabDrag.Cancel();
+                return;
+            }
+        }
+
         ListBoxItem? draggedItem = FindListBoxItem(e.OriginalSource);
         if (draggedItem == null)
         {
@@ -4018,7 +4100,9 @@ public partial class ContainerWindow : Window
             int? targetIndex = TabStripDragProjection.AdjustForDraggedItem(
                 boundaryIndex,
                 currentIndex,
-                _viewModel.Tabs.Count);
+                _viewModel.Tabs.Count,
+                _viewModel.PinnedCount,
+                _tabDrag.DraggedTab.IsPinned);
             if (targetIndex.HasValue && targetIndex.Value != currentIndex)
                 _viewModel.ReorderTabs(currentIndex, targetIndex.Value);
         }
