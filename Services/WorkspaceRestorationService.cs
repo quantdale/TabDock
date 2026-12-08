@@ -165,13 +165,13 @@ internal sealed class NativeProcessLaunchRuntime : IProcessLaunchRuntime
                 }
 
                 Task delay = Task.Delay(150, cancellationToken);
-                Task completed = await Task.WhenAny(tcs.Task, delay).ConfigureAwait(false);
+                Task completed = await Task.WhenAny(tcs.Task, delay);
                 if (completed == tcs.Task)
                     break;
             }
 
             if (tcs.Task.IsCompletedSuccessfully)
-                return await tcs.Task.ConfigureAwait(false);
+                return await tcs.Task;
 
             return null;
         }
@@ -325,9 +325,9 @@ public sealed class WorkspaceRestorationService
 
     /// <summary>
     /// Validates a structured executable launch request before calling
-    /// Process.Start(UseShellExecute = false). Refuses relative paths, device
-    /// namespaces, missing files, directories, non-.exe files, and reparse
-    /// points.
+    /// Process.Start(UseShellExecute = false). Refuses relative paths, UNC/network
+    /// paths, device namespaces, missing files, directories, non-.exe files, and
+    /// reparse points.
     /// </summary>
     public LaunchValidationResult ValidateLaunchTarget(WorkspaceTemplateSlot slot, bool globalAllowLaunch)
     {
@@ -341,6 +341,9 @@ public sealed class WorkspaceRestorationService
             return new LaunchValidationResult(false, null, null, "Slot has no executable path.");
 
         string rawExe = slot.ExePath.Trim();
+        if (IsUncOrNetworkPrefix(rawExe))
+            return new LaunchValidationResult(false, null, null, "UNC/network executable paths are not permitted.");
+
         if (ProductStorage.HasUnsupportedNamespace(rawExe))
             return new LaunchValidationResult(false, null, null, "Executable path uses an unsupported namespace.");
 
@@ -356,6 +359,9 @@ public sealed class WorkspaceRestorationService
         {
             return new LaunchValidationResult(false, null, null, "Executable path is malformed.");
         }
+
+        if (!HasLocalDriveRoot(canonicalExe))
+            return new LaunchValidationResult(false, null, null, "Executable path must be a local drive-letter path.");
 
         if (!string.Equals(Path.GetExtension(canonicalExe), ".exe", StringComparison.OrdinalIgnoreCase))
             return new LaunchValidationResult(false, null, null, "Only .exe binaries are permitted for structured launching.");
@@ -382,6 +388,9 @@ public sealed class WorkspaceRestorationService
         if (!string.IsNullOrWhiteSpace(slot.WorkingDirectory))
         {
             string rawDir = slot.WorkingDirectory.Trim();
+            if (IsUncOrNetworkPrefix(rawDir))
+                return new LaunchValidationResult(false, null, null, "UNC/network working directories are not permitted.");
+
             if (ProductStorage.HasUnsupportedNamespace(rawDir) || !Path.IsPathFullyQualified(rawDir))
                 return new LaunchValidationResult(false, null, null, "Working directory must be a fully qualified local path.");
 
@@ -394,6 +403,9 @@ public sealed class WorkspaceRestorationService
             {
                 return new LaunchValidationResult(false, null, null, "Working directory path is malformed.");
             }
+
+            if (!HasLocalDriveRoot(canonicalDir))
+                return new LaunchValidationResult(false, null, null, "Working directory must be a local drive-letter path.");
 
             if (!_launchRuntime.DirectoryExists(canonicalDir))
                 return new LaunchValidationResult(false, null, null, "Working directory does not exist.");
@@ -535,7 +547,7 @@ public sealed class WorkspaceRestorationService
                     validation.CanonicalExePath,
                     item.Slot.WindowClass,
                     pid => FindEligibleWindowForPid(pid, item.Slot.WindowClass, attachedHwnds),
-                    launchBudgetCts.Token).ConfigureAwait(false);
+                    launchBudgetCts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -572,6 +584,17 @@ public sealed class WorkspaceRestorationService
 
         return new RestoreBatchResult(results, wasCanceled);
     }
+
+    private static bool IsUncOrNetworkPrefix(string path)
+        => path.Length >= 2
+            && (path[0] == '\\' || path[0] == '/')
+            && (path[1] == '\\' || path[1] == '/');
+
+    private static bool HasLocalDriveRoot(string canonicalPath)
+        => canonicalPath.Length >= 3
+            && char.IsAsciiLetter(canonicalPath[0])
+            && canonicalPath[1] == ':'
+            && canonicalPath[2] == '\\';
 
     private WindowCaptureTarget? FindEligibleWindowForPid(uint pid, string expectedWindowClass, HashSet<IntPtr> alreadyAttached)
     {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -442,6 +443,155 @@ public sealed class T4IntelligentWorkspacesTests : IDisposable
         Assert.Equal(0, fakeLaunch.KillCalls);
     }
 
+    [Fact]
+    public void RestorationService_ExecuteRestoreAsync_PreservesCallerSynchronizationContext()
+    {
+        var fakeLaunch = new FakeLaunchRuntime();
+        string validExe = Path.Combine(_root, "app.exe");
+        fakeLaunch.ExistingFiles.Add(validExe);
+        fakeLaunch.Attributes[validExe] = FileAttributes.Normal;
+        fakeLaunch.CompleteWaitOnBackgroundThread = true;
+        fakeLaunch.ReturnAppearedWindow = pid => new WindowCaptureTarget(new IntPtr(700 + pid), pid, "AppWnd", "App", validExe);
+
+        var service = new WorkspaceRestorationService(
+            _groups,
+            _icons,
+            _log,
+            fakeLaunch,
+            candidateSnapshotOverride: () => Array.Empty<WindowCaptureTarget>(),
+            launchTimeout: TimeSpan.FromSeconds(5));
+
+        var slot1 = new WorkspaceTemplateSlot { ExePath = validExe, WindowClass = "AppWnd", AllowLaunch = true };
+        var slot2 = new WorkspaceTemplateSlot { ExePath = validExe, WindowClass = "AppWnd", AllowLaunch = true };
+        var requests = new[]
+        {
+            new RestoreItemRequest(slot1, null, IsSelected: true, LaunchIfMissing: true, WorkspaceMatchTier.Missing),
+            new RestoreItemRequest(slot2, null, IsSelected: true, LaunchIfMissing: true, WorkspaceMatchTier.Missing),
+        };
+
+        var captureThreadIds = new List<int>();
+        var captureSyncContexts = new List<SynchronizationContext?>();
+        var startProcessThreadIds = new List<int>();
+        var waitEntryThreadIds = new List<int>();
+        fakeLaunch.OnStartProcess = () => startProcessThreadIds.Add(Environment.CurrentManagedThreadId);
+        fakeLaunch.OnWaitEntry = () => waitEntryThreadIds.Add(Environment.CurrentManagedThreadId);
+
+        int expectedThreadId = -1;
+        SingleThreadSynchronizationContext? expectedSyncCtx = null;
+        RestoreBatchResult? batch = null;
+        Exception? failure = null;
+
+        using var done = new ManualResetEventSlim(false);
+        var uiThread = new Thread(() =>
+        {
+            expectedThreadId = Environment.CurrentManagedThreadId;
+            using var syncCtx = new SingleThreadSynchronizationContext();
+            expectedSyncCtx = syncCtx;
+            SynchronizationContext.SetSynchronizationContext(syncCtx);
+
+            try
+            {
+                Task<RestoreBatchResult> task = service.ExecuteRestoreAsync(
+                    requests,
+                    globalAllowTemplateAppLaunch: true,
+                    _ =>
+                    {
+                        captureThreadIds.Add(Environment.CurrentManagedThreadId);
+                        captureSyncContexts.Add(SynchronizationContext.Current);
+                        return (true, null);
+                    });
+
+                task.ContinueWith(_ => syncCtx.Complete(), TaskScheduler.Default);
+                syncCtx.RunPump();
+                batch = task.GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(null);
+                done.Set();
+            }
+        });
+        uiThread.IsBackground = true;
+        uiThread.Start();
+
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "Single-thread SynchronizationContext pump timed out.");
+        if (failure != null)
+            throw failure;
+
+        Assert.NotNull(batch);
+        Assert.Equal(2, batch!.AttachedCount);
+        Assert.Equal(2, captureThreadIds.Count);
+        Assert.All(captureThreadIds, tid => Assert.Equal(expectedThreadId, tid));
+        Assert.All(captureSyncContexts, ctx => Assert.Same(expectedSyncCtx, ctx));
+        Assert.Equal(2, startProcessThreadIds.Count);
+        Assert.All(startProcessThreadIds, tid => Assert.Equal(expectedThreadId, tid));
+        Assert.Equal(2, waitEntryThreadIds.Count);
+        Assert.All(waitEntryThreadIds, tid => Assert.Equal(expectedThreadId, tid));
+    }
+
+    [Fact]
+    public void RestorationService_ValidateLaunchTarget_RejectsUncPathsWithoutFilesystemProbes()
+    {
+        var fakeLaunch = new FakeLaunchRuntime();
+        string validExe = Path.Combine(_root, "app.exe");
+        fakeLaunch.ExistingFiles.Add(validExe);
+        fakeLaunch.Attributes[validExe] = FileAttributes.Normal;
+
+        var service = new WorkspaceRestorationService(
+            _groups,
+            _icons,
+            _log,
+            fakeLaunch,
+            candidateSnapshotOverride: () => Array.Empty<WindowCaptureTarget>());
+
+        // 1. UNC ExePath (backslash and forward-slash forms) must be refused before any filesystem probe.
+        LaunchValidationResult uncBackslashExe = service.ValidateLaunchTarget(
+            new WorkspaceTemplateSlot { ExePath = @"\\attacker\share\evil.exe", AllowLaunch = true },
+            globalAllowLaunch: true);
+        Assert.False(uncBackslashExe.IsValid);
+        Assert.False(string.IsNullOrWhiteSpace(uncBackslashExe.RefusalReason));
+        Assert.Empty(fakeLaunch.FilesystemProbePaths);
+
+        LaunchValidationResult uncForwardSlashExe = service.ValidateLaunchTarget(
+            new WorkspaceTemplateSlot { ExePath = "//attacker/share/evil.exe", AllowLaunch = true },
+            globalAllowLaunch: true);
+        Assert.False(uncForwardSlashExe.IsValid);
+        Assert.False(string.IsNullOrWhiteSpace(uncForwardSlashExe.RefusalReason));
+        Assert.Empty(fakeLaunch.FilesystemProbePaths);
+
+        // 2. Valid local .exe with UNC WorkingDirectory (backslash and forward-slash forms) must be refused
+        //    without probing the UNC working directory on the filesystem.
+        LaunchValidationResult uncBackslashDir = service.ValidateLaunchTarget(
+            new WorkspaceTemplateSlot
+            {
+                ExePath = validExe,
+                WorkingDirectory = @"\\attacker\share\dir",
+                AllowLaunch = true,
+            },
+            globalAllowLaunch: true);
+        Assert.False(uncBackslashDir.IsValid);
+        Assert.False(string.IsNullOrWhiteSpace(uncBackslashDir.RefusalReason));
+        Assert.Equal(0, fakeLaunch.DirectoryExistsCalls);
+        Assert.DoesNotContain(fakeLaunch.FilesystemProbePaths, p => p.StartsWith(@"\\", StringComparison.Ordinal) || p.StartsWith("//", StringComparison.Ordinal));
+
+        LaunchValidationResult uncForwardSlashDir = service.ValidateLaunchTarget(
+            new WorkspaceTemplateSlot
+            {
+                ExePath = validExe,
+                WorkingDirectory = "//attacker/share/dir",
+                AllowLaunch = true,
+            },
+            globalAllowLaunch: true);
+        Assert.False(uncForwardSlashDir.IsValid);
+        Assert.False(string.IsNullOrWhiteSpace(uncForwardSlashDir.RefusalReason));
+        Assert.Equal(0, fakeLaunch.DirectoryExistsCalls);
+        Assert.DoesNotContain(fakeLaunch.FilesystemProbePaths, p => p.StartsWith(@"\\", StringComparison.Ordinal) || p.StartsWith("//", StringComparison.Ordinal));
+    }
+
     // -------------------------------------------------------------------------
     // Task 3.2: WorkspaceRuleEngine & StartupRegistrationService
     // -------------------------------------------------------------------------
@@ -688,23 +838,69 @@ public sealed class T4IntelligentWorkspacesTests : IDisposable
             throw failure;
     }
 
+    private sealed class SingleThreadSynchronizationContext : SynchronizationContext, IDisposable
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            try
+            {
+                _queue.Add((d, state));
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        public void RunPump()
+        {
+            foreach ((SendOrPostCallback callback, object? state) in _queue.GetConsumingEnumerable())
+                callback(state);
+        }
+
+        public void Complete() => _queue.CompleteAdding();
+
+        public void Dispose() => _queue.Dispose();
+    }
+
     private sealed class FakeLaunchRuntime : IProcessLaunchRuntime
     {
         public HashSet<string> ExistingFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> ExistingDirectories { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, FileAttributes> Attributes { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<string> FilesystemProbePaths { get; } = new();
+        public int DirectoryExistsCalls { get; private set; }
         public int SpawnCalls { get; set; }
         public int KillCalls { get; set; }
         public bool SimulateTimeout { get; set; }
+        public bool CompleteWaitOnBackgroundThread { get; set; }
+        public Action? OnStartProcess { get; set; }
+        public Action? OnWaitEntry { get; set; }
         public Func<uint, WindowCaptureTarget?>? ReturnAppearedWindow { get; set; }
 
-        public bool FileExists(string path) => ExistingFiles.Contains(path);
-        public bool DirectoryExists(string path) => ExistingDirectories.Contains(path);
+        public bool FileExists(string path)
+        {
+            FilesystemProbePaths.Add(path);
+            return ExistingFiles.Contains(path);
+        }
+
+        public bool DirectoryExists(string path)
+        {
+            DirectoryExistsCalls++;
+            FilesystemProbePaths.Add(path);
+            return ExistingDirectories.Contains(path);
+        }
+
         public FileAttributes GetAttributes(string path)
-            => Attributes.TryGetValue(path, out FileAttributes attrs) ? attrs : FileAttributes.Directory;
+        {
+            FilesystemProbePaths.Add(path);
+            return Attributes.TryGetValue(path, out FileAttributes attrs) ? attrs : FileAttributes.Directory;
+        }
 
         public uint StartProcess(string canonicalExePath, IReadOnlyList<string> arguments, string? workingDirectory)
         {
+            OnStartProcess?.Invoke();
             SpawnCalls++;
             return (uint)(6000 + SpawnCalls);
         }
@@ -716,10 +912,19 @@ public sealed class T4IntelligentWorkspacesTests : IDisposable
             Func<uint, WindowCaptureTarget?> probeExistingWindow,
             CancellationToken cancellationToken)
         {
+            OnWaitEntry?.Invoke();
             if (SimulateTimeout)
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
                 return null;
+            }
+            if (CompleteWaitOnBackgroundThread)
+            {
+                return await Task.Run(async () =>
+                {
+                    await Task.Delay(10, cancellationToken).ConfigureAwait(false);
+                    return ReturnAppearedWindow?.Invoke(processId);
+                }, cancellationToken).ConfigureAwait(false);
             }
             await Task.Yield();
             return ReturnAppearedWindow?.Invoke(processId);
