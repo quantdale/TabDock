@@ -432,14 +432,14 @@ public sealed class RuntimeTelemetry
         if (string.IsNullOrWhiteSpace(path))
             return false;
 
-        RuntimeTelemetrySnapshot snapshot = GetSnapshot();
-        string json = JsonSerializer.Serialize(snapshot, RuntimeTelemetryJsonContext.Default.RuntimeTelemetrySnapshot);
         string tempPath = path + "." + Environment.ProcessId + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
         lock (_persistGate)
         {
             try
             {
+                RuntimeTelemetrySnapshot snapshot = GetSnapshot();
+                string json = JsonSerializer.Serialize(snapshot, RuntimeTelemetryJsonContext.Default.RuntimeTelemetrySnapshot);
                 string? dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrWhiteSpace(dir))
                     Directory.CreateDirectory(dir);
