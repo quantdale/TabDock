@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Threading;
 using System.Windows;
 using TabDock.Models;
 using TabDock.Services;
@@ -141,5 +144,182 @@ public sealed class PerformanceAndStartupFastPathTests
         Assert.True(complete >= firstPaint);
         Assert.NotNull(StartupMetrics.FirstPaintMs);
         Assert.NotNull(StartupMetrics.StartupCompleteMs);
+    }
+
+    [Fact]
+    public void PersistedGuiTelemetrySnapshot_IsReadByCliDoctorAndSupportBundle_WithZeroPiiOrPaths()
+    {
+        bool previousEnabled = RuntimeTelemetry.Enabled;
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"TabDock-telemetry-export-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        string bundlePath = Path.Combine(tempRoot, "support-bundle.zip");
+        ProductStorage redirectedStorage = ProductStorage.Resolve(null, null, string.Empty, tempRoot);
+
+        try
+        {
+            using IDisposable storageScope = ProductStorage.OverrideForTests(redirectedStorage);
+
+            // Simulate running GUI process recording real telemetry and persisting snapshot.
+            // Use a dedicated RuntimeTelemetry instance so parallel unit tests calling
+            // GroupManager.SaveState() cannot skew our exact counter assertions.
+            var guiTelemetry = new RuntimeTelemetry();
+            RuntimeTelemetry.Enabled = true;
+            try
+            {
+                guiTelemetry.RecordStartup(142.25, 168.50);
+                guiTelemetry.RecordTabSwitch(0.45);
+                guiTelemetry.RecordTabSwitch(0.85);
+                guiTelemetry.RecordWorkspaceSwitch(1.75);
+                guiTelemetry.RecordLayoutAdjust(0.60);
+                guiTelemetry.RecordShowWindow();
+                guiTelemetry.RecordSetWindowPos();
+                guiTelemetry.RecordDeferBatch();
+                guiTelemetry.RecordSetForeground();
+                guiTelemetry.RecordJournalCommit();
+                guiTelemetry.RecordStateJsonCommit();
+                guiTelemetry.RecordRequestRelayout();
+                guiTelemetry.RecordRelayoutGuests();
+
+                Assert.True(guiTelemetry.PersistSnapshot());
+            }
+            finally
+            {
+                RuntimeTelemetry.Enabled = false;
+                RuntimeTelemetry.Instance.Reset();
+            }
+
+            string expectedSnapshotPath = Path.Combine(redirectedStorage.LogsDirectory, RuntimeTelemetry.SnapshotFileName);
+            Assert.True(File.Exists(expectedSnapshotPath));
+
+            // Persisted JSON must contain only numeric aggregates & booleans — zero PII, paths, or usernames.
+            string persistedJson = File.ReadAllText(expectedSnapshotPath);
+            Assert.DoesNotContain(tempRoot, persistedJson, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(":\\", persistedJson, StringComparison.Ordinal);
+            Assert.DoesNotContain(Environment.UserName, persistedJson, StringComparison.OrdinalIgnoreCase);
+
+            // Simulate a fresh short-lived CLI process (--doctor / --support-bundle) with empty in-process telemetry.
+            Assert.False(RuntimeTelemetry.Instance.GetSnapshot().HasData);
+
+            // Verify --doctor report surfaces the persisted GUI telemetry.
+            DiagnosticReport report = DiagnosticReportService.CreateReport(includeHash: false);
+            Assert.NotNull(report.Telemetry);
+            Assert.True(report.Telemetry.Enabled);
+            Assert.Equal(142.25, report.Telemetry.FirstPaintMs);
+            Assert.Equal(168.50, report.Telemetry.StartupCompleteMs);
+            Assert.Equal(2, report.Telemetry.TabSwitch.Count);
+            Assert.Equal(1, report.Telemetry.WorkspaceSwitch.Count);
+            Assert.Equal(1, report.Telemetry.LayoutAdjust.Count);
+            Assert.Equal(1, report.Telemetry.ShowWindowCount);
+            Assert.Equal(1, report.Telemetry.SetWindowPosCount);
+            Assert.Equal(1, report.Telemetry.DeferBatchCount);
+            Assert.Equal(1, report.Telemetry.SetForegroundCount);
+            Assert.Equal(1, report.Telemetry.JournalCommitCount);
+            Assert.Equal(1, report.Telemetry.StateJsonCommitCount);
+            Assert.Equal(1, report.Telemetry.RequestRelayoutCount);
+            Assert.Equal(1, report.Telemetry.RelayoutGuestsCount);
+
+            string doctorText = DiagnosticReportService.FormatDoctor(report);
+            Assert.Contains("enabled=True", doctorText, StringComparison.Ordinal);
+            Assert.Contains("startup=firstPaintMs=142.25 startupCompleteMs=168.50", doctorText, StringComparison.Ordinal);
+            Assert.Contains("tabSwitch=count=2", doctorText, StringComparison.Ordinal);
+            Assert.Contains("workspaceSwitch=count=1", doctorText, StringComparison.Ordinal);
+            Assert.Contains("layoutAdjust=count=1", doctorText, StringComparison.Ordinal);
+            Assert.Contains("nativeCalls=showWindow=1 setWindowPos=1 deferBatch=1 setForeground=1 journalCommit=1 stateJsonCommit=1 requestRelayout=1 relayoutGuests=1", doctorText, StringComparison.Ordinal);
+
+            // Verify --support-bundle ZIP also exports the persisted GUI telemetry.
+            string exportedZip = DiagnosticReportService.ExportBundle(bundlePath);
+            Assert.True(File.Exists(exportedZip));
+            using (ZipArchive archive = ZipFile.OpenRead(exportedZip))
+            {
+                ZipArchiveEntry? doctorEntry = archive.GetEntry("doctor.txt");
+                Assert.NotNull(doctorEntry);
+                using var reader = new StreamReader(doctorEntry!.Open());
+                string zipDoctor = reader.ReadToEnd();
+                Assert.Contains("startup=firstPaintMs=142.25 startupCompleteMs=168.50", zipDoctor, StringComparison.Ordinal);
+                Assert.Contains("tabSwitch=count=2", zipDoctor, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            RuntimeTelemetry.Instance.Reset();
+            RuntimeTelemetry.Enabled = previousEnabled;
+            try
+            {
+                if (Directory.Exists(tempRoot))
+                    Directory.Delete(tempRoot, recursive: true);
+            }
+            catch { }
+        }
+    }
+
+    [Fact]
+    public void StartupFirstPaintTracker_NeverFabricatesFirstPaint_AndRecordsFromRestoredContainerWithoutLateOverwrite()
+    {
+        var telemetry = new RuntimeTelemetry();
+        StartupMetrics.MarkProcessEntry();
+
+        var logs = new List<string>();
+        var tracker = new StartupFirstPaintTracker(telemetry, logs.Add);
+
+        var mainWindowKey = new object();
+        var restoredContainer1Key = new object();
+        var restoredContainer2Key = new object();
+        bool mainWindowUnsubscribed = false;
+        bool container1Unsubscribed = false;
+        bool container2Unsubscribed = false;
+
+        Action mainWindowRendered = tracker.ObserveCustom(mainWindowKey, () => mainWindowUnsubscribed = true);
+        Action container1Rendered = tracker.ObserveCustom(restoredContainer1Key, () => container1Unsubscribed = true);
+        Action container2Rendered = tracker.ObserveCustom(restoredContainer2Key, () => container2Unsubscribed = true);
+
+        // Restored container opens and hides MainWindow before MainWindow renders.
+        tracker.UnobserveKey(mainWindowKey);
+        Assert.True(mainWindowUnsubscribed);
+        Assert.Equal(2, tracker.ActiveObserverCount);
+
+        // Startup completes before any window has actually painted.
+        double completeMs = tracker.MarkStartupComplete();
+        Assert.True(completeMs >= 0);
+
+        // FirstPaintMs must remain null ("unavailable") — NEVER fabricated from StartupCompleteMs.
+        Assert.Null(StartupMetrics.FirstPaintMs);
+        RuntimeTelemetrySnapshot beforePaint = telemetry.GetSnapshot();
+        Assert.Null(beforePaint.FirstPaintMs);
+        Assert.Equal(completeMs, beforePaint.StartupCompleteMs);
+        Assert.Empty(logs);
+
+        string doctorBeforePaint = DiagnosticReportService.FormatDoctor(new DiagnosticReport
+        {
+            Telemetry = beforePaint,
+        });
+        Assert.Contains("startup=firstPaintMs=unavailable startupCompleteMs=", doctorBeforePaint, StringComparison.Ordinal);
+
+        // If MainWindow were shown later before any container painted, its detached handler is a no-op.
+        mainWindowRendered();
+        Assert.Null(StartupMetrics.FirstPaintMs);
+
+        // Now the first restored ContainerWindow actually renders.
+        Thread.Sleep(5);
+        container1Rendered();
+
+        Assert.True(tracker.HasRecordedFirstPaint);
+        Assert.True(container1Unsubscribed);
+        Assert.True(container2Unsubscribed);
+        Assert.Equal(0, tracker.ActiveObserverCount);
+
+        double? recordedFirstPaint = StartupMetrics.FirstPaintMs;
+        Assert.NotNull(recordedFirstPaint);
+        Assert.True(recordedFirstPaint!.Value >= completeMs);
+        Assert.Single(logs);
+        Assert.Contains("PERF[startup] firstPaintMs=", logs[0], StringComparison.Ordinal);
+
+        // Later renders on the second container or MainWindow must NOT overwrite firstPaintMs or re-log.
+        Thread.Sleep(5);
+        container2Rendered();
+        mainWindowRendered();
+
+        Assert.Equal(recordedFirstPaint, StartupMetrics.FirstPaintMs);
+        Assert.Equal(recordedFirstPaint, telemetry.GetSnapshot().FirstPaintMs);
+        Assert.Single(logs);
     }
 }

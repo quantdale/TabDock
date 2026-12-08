@@ -2,6 +2,10 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 
 namespace TabDock.Services;
@@ -37,6 +41,22 @@ public sealed class RuntimeTelemetrySnapshot
     public long StateJsonCommitCount { get; init; }
     public long RequestRelayoutCount { get; init; }
     public long RelayoutGuestsCount { get; init; }
+
+    [JsonIgnore]
+    public bool HasData =>
+        FirstPaintMs.HasValue
+        || StartupCompleteMs.HasValue
+        || TabSwitch.Count > 0
+        || WorkspaceSwitch.Count > 0
+        || LayoutAdjust.Count > 0
+        || ShowWindowCount > 0
+        || SetWindowPosCount > 0
+        || DeferBatchCount > 0
+        || SetForegroundCount > 0
+        || JournalCommitCount > 0
+        || StateJsonCommitCount > 0
+        || RequestRelayoutCount > 0
+        || RelayoutGuestsCount > 0;
 }
 
 /// <summary>
@@ -67,6 +87,22 @@ public sealed class RuntimeTelemetry
 
     /// <summary>Per-metric bounded sample ring capacity.</summary>
     public const int RingCapacity = 256;
+
+    /// <summary>Filename for the persisted privacy-safe telemetry snapshot in ProductStorage logs.</summary>
+    public const string SnapshotFileName = "runtime-telemetry.json";
+
+    private static readonly TimeSpan s_persistThrottleInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Opt-in flag set by the running GUI App after acquiring the single-instance
+    /// lease so hot-path sample recording triggers throttled background snapshot
+    /// writes without affecting unit tests or CLI processes.
+    /// </summary>
+    internal bool AutoPersistEnabled { get; set; }
+
+    private readonly object _persistGate = new();
+    private long _lastPersistTimestamp;
+    private int _persistQueued;
 
     public enum TransitionStage
     {
@@ -224,55 +260,74 @@ public sealed class RuntimeTelemetry
             double ms = Stopwatch.GetElapsedTime(rec.InputDown, rec.Stable).TotalMilliseconds;
             _transitionLatencies.Add(ms);
             _tabSwitchLatencies.Add(ms);
+            MaybeScheduleThrottledPersist();
         }
     }
 
     /// <summary>Records one-shot startup milestones (always stored, zero hot-path overhead).</summary>
-    public void RecordStartup(double firstPaintMs, double startupCompleteMs)
+    public void RecordStartup(double? firstPaintMs, double? startupCompleteMs)
     {
         lock (_startupGate)
         {
-            if (firstPaintMs >= 0 && !double.IsNaN(firstPaintMs) && !double.IsInfinity(firstPaintMs))
-                _firstPaintMs = firstPaintMs;
-            if (startupCompleteMs >= 0 && !double.IsNaN(startupCompleteMs) && !double.IsInfinity(startupCompleteMs))
-                _startupCompleteMs = startupCompleteMs;
+            if (firstPaintMs.HasValue && firstPaintMs.Value >= 0 && !double.IsNaN(firstPaintMs.Value) && !double.IsInfinity(firstPaintMs.Value))
+                _firstPaintMs = firstPaintMs.Value;
+            if (startupCompleteMs.HasValue && startupCompleteMs.Value >= 0 && !double.IsNaN(startupCompleteMs.Value) && !double.IsInfinity(startupCompleteMs.Value))
+                _startupCompleteMs = startupCompleteMs.Value;
         }
     }
 
     public void RecordTabSwitch(double elapsedMs)
     {
         if (Enabled)
+        {
             _tabSwitchLatencies.Add(elapsedMs);
+            MaybeScheduleThrottledPersist();
+        }
     }
 
     public void RecordTabSwitchFrom(long startTimestamp)
     {
         if (Enabled && startTimestamp > 0)
+        {
             _tabSwitchLatencies.Add(Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+            MaybeScheduleThrottledPersist();
+        }
     }
 
     public void RecordWorkspaceSwitch(double elapsedMs)
     {
         if (Enabled)
+        {
             _workspaceSwitchLatencies.Add(elapsedMs);
+            MaybeScheduleThrottledPersist();
+        }
     }
 
     public void RecordWorkspaceSwitchFrom(long startTimestamp)
     {
         if (Enabled && startTimestamp > 0)
+        {
             _workspaceSwitchLatencies.Add(Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+            MaybeScheduleThrottledPersist();
+        }
     }
 
     public void RecordLayoutAdjust(double elapsedMs)
     {
         if (Enabled)
+        {
             _layoutAdjustLatencies.Add(elapsedMs);
+            MaybeScheduleThrottledPersist();
+        }
     }
 
     public void RecordLayoutAdjustFrom(long startTimestamp)
     {
         if (Enabled && startTimestamp > 0)
+        {
             _layoutAdjustLatencies.Add(Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+            MaybeScheduleThrottledPersist();
+        }
     }
 
     public void RecordShowWindow() { if (Enabled) Interlocked.Increment(ref _showWindow); }
@@ -335,6 +390,143 @@ public sealed class RuntimeTelemetry
         };
     }
 
+    /// <summary>
+    /// Returns the in-process snapshot when this process has recorded startup
+    /// milestones, latency samples, or native-call counters; otherwise falls
+    /// back to the persisted GUI telemetry snapshot in ProductStorage logs so
+    /// CLI --doctor and --support-bundle report actual GUI telemetry.
+    /// </summary>
+    public RuntimeTelemetrySnapshot GetEffectiveSnapshot()
+    {
+        RuntimeTelemetrySnapshot inProcess = GetSnapshot();
+        if (inProcess.HasData)
+            return inProcess;
+
+        RuntimeTelemetrySnapshot? persisted = TryReadPersistedSnapshot();
+        if (persisted != null && persisted.HasData)
+            return persisted;
+
+        return inProcess;
+    }
+
+    public static string? TryGetSnapshotPath()
+    {
+        ProductStorage storage = ProductStorage.Current;
+        return storage.IsUsable
+            ? Path.Combine(storage.LogsDirectory, SnapshotFileName)
+            : null;
+    }
+
+    /// <summary>
+    /// Writes the current privacy-safe numeric telemetry snapshot atomically to
+    /// ProductStorage logs. Best-effort: never throws or blocks callers on IO errors.
+    /// </summary>
+    public bool PersistSnapshot(string? explicitPath = null)
+    {
+        string? path = string.IsNullOrWhiteSpace(explicitPath)
+            ? TryGetSnapshotPath()
+            : Path.GetFullPath(explicitPath);
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        RuntimeTelemetrySnapshot snapshot = GetSnapshot();
+        string json = JsonSerializer.Serialize(snapshot, RuntimeTelemetryJsonContext.Default.RuntimeTelemetrySnapshot);
+        string tempPath = path + "." + Environment.ProcessId + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
+        lock (_persistGate)
+        {
+            try
+            {
+                string? dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrWhiteSpace(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                File.Move(tempPath, path, overwrite: true);
+                Volatile.Write(ref _lastPersistTimestamp, Stopwatch.GetTimestamp());
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                }
+                catch (Exception)
+                {
+                    // Best-effort temp cleanup.
+                }
+            }
+        }
+    }
+
+    /// <summary>Queues a best-effort background snapshot flush without blocking the UI thread.</summary>
+    public void PersistSnapshotInBackground()
+    {
+        if (!ProductStorage.Current.IsUsable)
+            return;
+        ThreadPool.QueueUserWorkItem(static state =>
+        {
+            ((RuntimeTelemetry)state!).PersistSnapshot();
+        }, this);
+    }
+
+    /// <summary>
+    /// Reads the last persisted privacy-safe telemetry snapshot from ProductStorage logs.
+    /// Returns null if missing, unreadable, or storage is unusable.
+    /// </summary>
+    public static RuntimeTelemetrySnapshot? TryReadPersistedSnapshot(string? explicitPath = null)
+    {
+        string? path = string.IsNullOrWhiteSpace(explicitPath)
+            ? TryGetSnapshotPath()
+            : Path.GetFullPath(explicitPath);
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        try
+        {
+            if (!File.Exists(path))
+                return null;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            string json = reader.ReadToEnd();
+            return JsonSerializer.Deserialize(json, RuntimeTelemetryJsonContext.Default.RuntimeTelemetrySnapshot);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private void MaybeScheduleThrottledPersist()
+    {
+        if (!AutoPersistEnabled || !Enabled)
+            return;
+        long now = Stopwatch.GetTimestamp();
+        long last = Volatile.Read(ref _lastPersistTimestamp);
+        if (last != 0 && Stopwatch.GetElapsedTime(last, now) < s_persistThrottleInterval)
+            return;
+        if (Interlocked.CompareExchange(ref _persistQueued, 1, 0) != 0)
+            return;
+        Volatile.Write(ref _lastPersistTimestamp, now);
+        ThreadPool.QueueUserWorkItem(static state =>
+        {
+            var self = (RuntimeTelemetry)state!;
+            try
+            {
+                self.PersistSnapshot();
+            }
+            finally
+            {
+                Volatile.Write(ref self._persistQueued, 0);
+            }
+        }, this);
+    }
+
     public static string FormatMetricLine(string name, LatencySummary summary)
     {
         if (summary.Count == 0)
@@ -377,5 +569,14 @@ public sealed class RuntimeTelemetry
         }
         _showWindow = _setWindowPos = _deferBatch = _setForeground = 0;
         _journalCommit = _stateJsonCommit = _requestRelayout = _relayoutGuests = 0;
+        Volatile.Write(ref _lastPersistTimestamp, 0);
+        Volatile.Write(ref _persistQueued, 0);
     }
+}
+
+[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, WriteIndented = true)]
+[JsonSerializable(typeof(RuntimeTelemetrySnapshot))]
+[JsonSerializable(typeof(LatencySummary))]
+internal partial class RuntimeTelemetryJsonContext : JsonSerializerContext
+{
 }

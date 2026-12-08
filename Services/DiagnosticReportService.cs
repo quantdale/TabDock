@@ -38,7 +38,7 @@ public static class DiagnosticReportService
             DisplayAdapters = DiagnosticEnvironmentService.CaptureDisplayAdapters(),
             Persistence = DiagnosticEnvironmentService.InspectPersistence(),
             Trace = DiagnosticRuntime.Trace.Snapshot().ToList(),
-            Telemetry = RuntimeTelemetry.Instance.GetSnapshot(),
+            Telemetry = RuntimeTelemetry.Instance.GetEffectiveSnapshot(),
             RecentLog = DiagnosticEnvironmentService.ReadSanitizedRecentLogText(),
         };
         report.Build.ExecutablePath = DiagnosticEnvironmentService.RedactPath(report.Build.ExecutablePath);

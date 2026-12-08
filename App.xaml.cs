@@ -38,6 +38,8 @@ public partial class App : Application
     private GuestLifecycleService _guestLifecycle = null!;
     private HotkeyService _hotkey = null!;
     private ProductMutationLease? _singleInstanceLease;
+    private StartupFirstPaintTracker? _startupFirstPaintTracker;
+    private bool _isStartupRestoringContainers;
     private MainWindow? _mainWindow;
     private MainViewModel? _mainViewModel;
     private SettingsWindow? _settingsWindow;
@@ -148,6 +150,7 @@ public partial class App : Application
                 Shutdown(0);
                 return;
             }
+            RuntimeTelemetry.Instance.AutoPersistEnabled = true;
 
             // Remove orphaned atomic-write temp files on post-paint background
             // priority below rather than blocking first paint; safety-critical
@@ -222,21 +225,11 @@ _shepherd.HideProvenance = hideProvenance;
                 _mainWindow = null;
             };
             _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
-            bool firstPaintLogged = false;
-            _mainWindow.ContentRendered += (_, _) =>
-            {
-                if (firstPaintLogged)
-                    return;
-                firstPaintLogged = true;
-                double firstPaintMs = StartupMetrics.MarkFirstPaint();
-                double completeMs = StartupMetrics.StartupCompleteMs ?? firstPaintMs;
-                RuntimeTelemetry.Instance.RecordStartup(firstPaintMs, completeMs);
-                _log.Log(string.Format(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    "PERF[startup] firstPaintMs={0:F2} startupCompleteMs={1:F2}",
-                    firstPaintMs,
-                    completeMs));
-            };
+            _startupFirstPaintTracker = new StartupFirstPaintTracker(
+                RuntimeTelemetry.Instance,
+                message => _log.Log(message),
+                () => RuntimeTelemetry.Instance.PersistSnapshotInBackground());
+            _startupFirstPaintTracker.ObserveWindow(_mainWindow);
             _hotkey.HotkeyPressed += (_, _) => OnCaptureRequested(this, EventArgs.Empty);
             _hotkey.DiagnosticHotkeyPressed += (_, _) => ExportDiagnosticsFromHotkey();
             _hotkey.TabNavigationHotkeyPressed += OnTabNavigationHotkeyPressed;
@@ -248,27 +241,32 @@ _shepherd.HideProvenance = hideProvenance;
             // Open containers for groups restored from persistence. Live HWNDs are not
             // restored across reboots, so these groups start empty; the container is kept
             // open so the user can re-populate it.
-            foreach (var group in _groups.Groups.ToList())
+            _isStartupRestoringContainers = true;
+            try
             {
-                try
+                foreach (var group in _groups.Groups.ToList())
                 {
-                    OpenContainer(group);
+                    try
+                    {
+                        OpenContainer(group);
+                    }
+                    catch (Exception ex)
+                    {
+                        // A container that fails to open must not abort startup: the group
+                        // is re-saved on exit, so an unguarded throw here locks the app into
+                        // crashing at every launch until state.json is deleted by hand.
+                        _log.LogException($"OpenContainer for restored group {group.Id}", ex);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    // A container that fails to open must not abort startup: the group
-                    // is re-saved on exit, so an unguarded throw here locks the app into
-                    // crashing at every launch until state.json is deleted by hand.
-                    _log.LogException($"OpenContainer for restored group {group.Id}", ex);
-                }
+            }
+            finally
+            {
+                _isStartupRestoringContainers = false;
             }
 
             ReconcileRestoredContainerZOrder();
             SyncWinEventMonitor();
-            double startupCompleteMs = StartupMetrics.MarkStartupComplete();
-            RuntimeTelemetry.Instance.RecordStartup(
-                StartupMetrics.FirstPaintMs ?? startupCompleteMs,
-                startupCompleteMs);
+            _startupFirstPaintTracker.MarkStartupComplete();
             _log.Log("TabDock startup complete.");
 
             // Defer non-critical post-paint startup tasks so first paint and
@@ -490,6 +488,9 @@ _shepherd.HideProvenance = hideProvenance;
             _winEventMonitorDisposed = true;
             _hotkey?.Dispose();
             _theme?.Dispose();
+            _startupFirstPaintTracker?.DetachAll();
+            RuntimeTelemetry.Instance.AutoPersistEnabled = false;
+            RuntimeTelemetry.Instance.PersistSnapshot();
             _singleInstanceLease?.Dispose();
             DiagnosticRuntime.LogicalSnapshotProvider = null;
             _log?.Dispose();
@@ -1736,8 +1737,17 @@ _shepherd.HideProvenance = hideProvenance;
             // the same instance in the registry, or a just-closed window can
             // be inserted into _containers after its callback has already run.
             _containers[group.Id] = window;
+            if (_isStartupRestoringContainers)
+                _startupFirstPaintTracker?.ObserveWindow(window);
             window.Show();
-            _mainWindow?.Hide();
+            if (_mainWindow != null)
+            {
+                // Detach the launcher's startup first-paint observer if it is
+                // hidden before rendering so showing the dashboard much later
+                // cannot record a bogus late firstPaintMs.
+                _startupFirstPaintTracker?.UnobserveWindow(_mainWindow);
+                _mainWindow.Hide();
+            }
             RuntimeTelemetry.Instance.RecordWorkspaceSwitchFrom(workspaceSwitchStart);
         }
         catch (Exception ex)

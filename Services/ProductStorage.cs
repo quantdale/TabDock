@@ -78,6 +78,9 @@ internal sealed class ProductStorage
             ?? throw new InvalidOperationException(
                 "product storage is unavailable (" + RefusalReason + "); refusing any default storage fallback");
 
+    /// <summary>Canonical logs directory under the effective product directory.</summary>
+    internal string LogsDirectory => Path.Combine(EffectiveDirectory, "logs");
+
     internal bool IsValidationRoot { get; }
 
     internal string? RunId { get; }
