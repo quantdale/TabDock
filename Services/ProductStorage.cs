@@ -46,6 +46,7 @@ internal sealed class ProductStorage
     {
         "state", "backup", "temp", "journal", "pending", "sidecar-ledger",
         "logs", "startup-hygiene", "diagnostic-inspection",
+        "settings", "templates",
     };
 
     private static readonly object CurrentGate = new();

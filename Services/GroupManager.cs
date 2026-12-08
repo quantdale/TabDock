@@ -177,19 +177,18 @@ public sealed class GroupManager
         if (hwnd == IntPtr.Zero)
             return false;
 
+        // Own-process check outside _lock: GetWindowThreadProcessId is a cheap
+        // read-only syscall and every container HWND belongs to this process.
+        NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == NativeMethods.CurrentProcessId)
+            return true;
+
+        IntPtr root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
         lock (_lock)
         {
             if (_ownContainerHwnds.Contains(hwnd))
                 return true;
 
-            // Own-process check before the ancestor walk: it is the broader of
-            // the two (every container HWND is in this process anyway), and the
-            // picker runs this for every top-level window on the desktop.
-            NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == NativeMethods.CurrentProcessId)
-                return true;
-
-            IntPtr root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
             return root != IntPtr.Zero && _ownContainerHwnds.Contains(root);
         }
     }

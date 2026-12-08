@@ -111,11 +111,9 @@ public partial class ContainerWindow : Window
     // genuine guest-foregrounding intent. Cleared on the menu's Closed event and on
     // container teardown; a destroyed menu reports IsOpen == false so a stale reference
     // is harmless.
-    private ContextMenu? _openTabContextMenu;
-    private readonly HashSet<ContextMenu> _trackedTabContextMenus = new();
+    private readonly ChromePopupCoordinator _chromePopups = new();
     private ContextMenu? _splitAffordanceContextMenu;
-    private int _popupChromeDepth;
-    private bool IsPopupChromeActive => _popupChromeDepth > 0;
+    private bool IsPopupChromeActive => _chromePopups.IsPopupActive;
 
     // Coalesces the several per-frame reposition triggers (native
     // WM_WINDOWPOSCHANGED, LocationChanged, SizeChanged, LayoutUpdated) into a
@@ -137,10 +135,7 @@ public partial class ContainerWindow : Window
     private bool _inNativeMoveLoop;
 
     // Drag state (tab-strip reorder / explicit tab-strip pop-out)
-    private TabViewModel? _draggedTab;
-    private Point _dragStart;
-    private ListBoxItem? _draggedItem;
-    private bool _isDragging;
+    private readonly TabDragCoordinator _tabDrag = new();
     /// <summary>Minimum pointer movement in pixels before drag gesture is recognized (avoids flaky tab activation on clicks).</summary>
     private const double DragThreshold = 4;
 
@@ -167,8 +162,7 @@ public partial class ContainerWindow : Window
     // Re-entrancy guard for the close-confirm modal. The MessageBox pumps a
     // nested dispatcher loop, so a guest destroying itself mid-prompt can fire
     // EmptiedByPopOut and re-enter Close() on a window already inside Closing.
-    private bool _closePromptOpen;
-    private bool _closePending;
+    private readonly ModalElevationCoordinator _modalElevation = new();
     private readonly ReplaceableDispatcherTimer _closePromptRaiseTimer = new();
 
     /// <summary>
@@ -202,7 +196,7 @@ public partial class ContainerWindow : Window
     /// True while the close-confirm MessageBox is open. Used by App to defer
     /// capture-picker requests until the prompt returns.
     /// </summary>
-    public bool IsClosePromptOpen => _closePromptOpen;
+    public bool IsClosePromptOpen => _modalElevation.IsModalOpen;
 
     /// <summary>
     /// Global tab navigation may use this container only while it is still a
@@ -214,7 +208,7 @@ public partial class ContainerWindow : Window
         => !IsAppShuttingDown
             && _containerHwnd != IntPtr.Zero
             && IsLoaded
-            && !_closePromptOpen
+            && !_modalElevation.IsModalOpen
             && !IsContainerChromeInteractionActive();
 
     /// <summary>
@@ -376,11 +370,10 @@ public partial class ContainerWindow : Window
 
     private void ViewModel_EmptiedByPopOut(object? sender, EventArgs e)
     {
-        if (_closePromptOpen)
+        if (_modalElevation.TryDeferEmptyClose())
         {
             // The close-confirm prompt is already asking the user what to do with
             // the group. Defer the empty-container close until the prompt returns.
-            _closePending = true;
             return;
         }
         Close();
@@ -388,17 +381,14 @@ public partial class ContainerWindow : Window
 
     private void ViewModel_DeleteGroupRequested(object? sender, EventArgs e)
     {
-        if (_closePromptOpen)
+        if (_modalElevation.IsModalOpen)
             return;
 
         // Guard and elevate the modal the same way ContainerWindow_Closing does:
         // independent top-level Shepherd guests sit above the container, so
         // without elevation the MessageBox can spawn behind the active guest.
         MessageBoxResult result = MessageBoxResult.Cancel;
-        _closePromptOpen = true;
-        if (_containerHwnd != IntPtr.Zero)
-            _shepherd.RaiseContainerForChrome(_containerHwnd, useTopmostBand: true);
-        ArmClosePromptRaise();
+        _modalElevation.BeginElevatedModal(_containerHwnd, _shepherd.RaiseContainerForChrome, ArmClosePromptRaise);
         try
         {
             result = MessageBox.Show(
@@ -410,10 +400,7 @@ public partial class ContainerWindow : Window
         }
         finally
         {
-            _closePromptOpen = false;
-            _closePromptRaiseTimer.Cancel();
-            if (_containerHwnd != IntPtr.Zero)
-                _shepherd.RestoreContainerFromChrome(_containerHwnd);
+            _modalElevation.EndElevatedModal(_containerHwnd, _closePromptRaiseTimer.Cancel, _shepherd.RestoreContainerFromChrome);
         }
         if (result != MessageBoxResult.OK)
         {
@@ -450,20 +437,14 @@ public partial class ContainerWindow : Window
         MessageBoxButton button,
         MessageBoxImage icon)
     {
-        _closePromptOpen = true;
-        if (_containerHwnd != IntPtr.Zero)
-            _shepherd.RaiseContainerForChrome(_containerHwnd, useTopmostBand: true);
-        ArmClosePromptRaise();
+        _modalElevation.BeginElevatedModal(_containerHwnd, _shepherd.RaiseContainerForChrome, ArmClosePromptRaise);
         try
         {
             return MessageBox.Show(this, messageBoxText, caption, button, icon);
         }
         finally
         {
-            _closePromptOpen = false;
-            _closePromptRaiseTimer.Cancel();
-            if (_containerHwnd != IntPtr.Zero)
-                _shepherd.RestoreContainerFromChrome(_containerHwnd);
+            _modalElevation.EndElevatedModal(_containerHwnd, _closePromptRaiseTimer.Cancel, _shepherd.RestoreContainerFromChrome);
             ReconcileAfterTransientChromeClosed();
         }
     }
@@ -489,7 +470,7 @@ public partial class ContainerWindow : Window
             // on an inactive tab (press -> select -> ActiveTab changed ->
             // EndDrag), disarming the drag before the first MouseMove and
             // swallowing every drag that starts on a non-active tab.
-            if (_isDragging && (_draggedTab == null || !_viewModel.Tabs.Contains(_draggedTab)))
+            if (_tabDrag.IsDragging && (_tabDrag.DraggedTab == null || !_viewModel.Tabs.Contains(_tabDrag.DraggedTab)))
                 EndDrag();
             SyncShepherdActiveWindow();
 
@@ -499,7 +480,7 @@ public partial class ContainerWindow : Window
             // cannot see or click. Skipped mid-drag, where the strip's own drag
             // projection owns the layout.
             TabViewModel? activeTab = _viewModel.ActiveTab;
-            if (!_isDragging && activeTab != null && TabsListBox.Items.Contains(activeTab))
+            if (!_tabDrag.IsDragging && activeTab != null && TabsListBox.Items.Contains(activeTab))
                 TabsListBox.ScrollIntoView(activeTab);
         }
     }
@@ -555,7 +536,7 @@ public partial class ContainerWindow : Window
                     if (ShepherdActiveWindow == activeWindow
                         && !NativeMethods.IsIconic(activeWindow.Hwnd)
                         && NativeMethods.IsWindowVisible(activeWindow.Hwnd)
-                        && !_inNativeMoveLoop && !_isDragging && !IsContainerChromeInteractionActive()
+                        && !_inNativeMoveLoop && !_tabDrag.IsDragging && !IsContainerChromeInteractionActive()
                         && IsWorkspaceForegroundForReassert(activeWindow))
                     {
                         if (IsSplitPresented && IsSplitMember(activeWindow))
@@ -907,11 +888,8 @@ public partial class ContainerWindow : Window
             return;
 
         MessageBoxResult result = MessageBoxResult.Cancel;
-        _closePromptOpen = true;
         IntPtr containerHwnd = _containerHwnd;
-        if (containerHwnd != IntPtr.Zero)
-            _shepherd.RaiseContainerForChrome(containerHwnd, useTopmostBand: true);
-        ArmClosePromptRaise();
+        _modalElevation.BeginElevatedModal(containerHwnd, _shepherd.RaiseContainerForChrome, ArmClosePromptRaise);
         try
         {
             result = MessageBox.Show(
@@ -923,8 +901,7 @@ public partial class ContainerWindow : Window
         }
         finally
         {
-            _closePromptOpen = false;
-            _closePromptRaiseTimer.Cancel();
+            _modalElevation.EndElevatedModal(containerHwnd, _closePromptRaiseTimer.Cancel);
             // MessageBox is an owned popup, but the guests are independent
             // top-level windows and can already sit above the owner. Reconcile
             // after the modal closes so Cancel leaves the guest stack healthy;
@@ -941,9 +918,8 @@ public partial class ContainerWindow : Window
                 else
                     LayoutShepherdActiveWindow(forceZOrder: true);
             }));
-            if (_closePending)
+            if (_modalElevation.ConsumePendingClose())
             {
-                _closePending = false;
                 if (result == MessageBoxResult.Cancel)
                     Dispatcher.BeginInvoke(new Action(() => Close()));
             }
@@ -1029,7 +1005,7 @@ public partial class ContainerWindow : Window
     {
         _closePromptRaiseTimer.Schedule(TimeSpan.FromMilliseconds(50), () =>
         {
-            if (!_closePromptOpen)
+            if (!_modalElevation.IsModalOpen)
                 return;
 
             IntPtr dialogHwnd = FindOwnedClosePrompt();
@@ -1129,7 +1105,6 @@ public partial class ContainerWindow : Window
         try { LocationChanged -= ContainerWindow_LocationChanged; } catch { }
         try { SizeChanged -= ContainerWindow_SizeChanged; } catch { }
         try { LayoutUpdated -= ContainerWindow_LayoutUpdated; } catch { }
-        _openTabContextMenu = null;
         if (_splitAffordanceContextMenu != null)
         {
             _splitAffordanceContextMenu.Closed -= SplitAffordanceContextMenu_Closed;
@@ -1140,13 +1115,11 @@ public partial class ContainerWindow : Window
         ColorContextMenu.Closed -= ColorContextMenu_Closed;
         ColorContextMenu.Opened -= ChromeContextMenu_Opened;
         GroupContextMenu.Opened -= ChromeContextMenu_Opened;
-        foreach (ContextMenu menu in _trackedTabContextMenus)
+        foreach (ContextMenu menu in _chromePopups.ClearAll())
         {
             menu.Opened -= ChromeContextMenu_Opened;
             menu.Closed -= TabContextMenu_Closed;
         }
-        _trackedTabContextMenus.Clear();
-        _popupChromeDepth = 0;
 
         // Unregister the HWNDs cached at Loaded time — live reads return
         // IntPtr.Zero by now, which would no-op and leak the stale values.
@@ -1405,8 +1378,8 @@ public partial class ContainerWindow : Window
                 // see it before the 120ms timer fires (a context menu opened
                 // by right-clicking a tab must not be closed by a reassert
                 // that steals foreground to the guest).
-                _openTabContextMenu = menu;
-                if (_trackedTabContextMenus.Add(menu))
+                _chromePopups.SetOpenTabContextMenu(menu);
+                if (_chromePopups.TrackMenu(menu))
                     menu.Closed += TabContextMenu_Closed;
                 menu.Opened -= ChromeContextMenu_Opened;
                 menu.Opened += ChromeContextMenu_Opened;
@@ -1422,15 +1395,10 @@ public partial class ContainerWindow : Window
     private void TabContextMenu_Closed(object? sender, RoutedEventArgs e)
     {
         _log.Log("CHROME[tab-menu-closed]");
-        if (ReferenceEquals(_openTabContextMenu, sender))
-            _openTabContextMenu = null;
-        // Stop tracking a closed menu now rather than retaining it (and the
-        // TabViewModel its items root) until container close.
-        if (sender is ContextMenu closedMenu)
+        if (_chromePopups.UntrackClosedMenu(sender, out ContextMenu? closedMenu) && closedMenu != null)
         {
             closedMenu.Opened -= ChromeContextMenu_Opened;
             closedMenu.Closed -= TabContextMenu_Closed;
-            _trackedTabContextMenus.Remove(closedMenu);
         }
         EndChromePopup();
     }
@@ -1532,7 +1500,7 @@ public partial class ContainerWindow : Window
     /// </summary>
     private void SplitAffordance_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not UIElement placementTarget || _closePromptOpen)
+        if (sender is not UIElement placementTarget || _modalElevation.IsModalOpen)
             return;
 
         var tabs = _viewModel.Tabs.Select(t => t.Model).ToArray();
@@ -1680,7 +1648,7 @@ public partial class ContainerWindow : Window
     /// </summary>
     private bool IsContainerChromeInteractionActive()
     {
-        if (_openTabContextMenu is { IsOpen: true }) return true;
+        if (_chromePopups.IsOpenTabContextMenuVisible) return true;
         if (_splitAffordanceContextMenu is { IsOpen: true }) return true;
         if (ColorContextMenu.IsOpen) return true;
         if (GroupContextMenu.IsOpen) return true;
@@ -1691,7 +1659,7 @@ public partial class ContainerWindow : Window
         // docked guest ABOVE it and cover its buttons (observed live: clicking
         // the container's × opens the prompt, the reassert fires 120ms later,
         // WindowFromPoint at the Yes button resolves to the guest).
-        if (_closePromptOpen) return true;
+        if (_modalElevation.IsModalOpen) return true;
         return false;
     }
 
@@ -1934,8 +1902,8 @@ public partial class ContainerWindow : Window
 
     private void ReassertChromePopupPresentation(ContextMenu menu)
     {
-        if (_popupChromeDepth <= 0
-            || _closePromptOpen
+        if (!_chromePopups.IsPopupActive
+            || _modalElevation.IsModalOpen
             || _containerHwnd == IntPtr.Zero
             || !menu.IsOpen)
             return;
@@ -1978,17 +1946,13 @@ public partial class ContainerWindow : Window
 
     private void BeginChromePopup()
     {
-        if (_popupChromeDepth == 0)
+        if (_chromePopups.BeginPopup())
             _log.Log("CHROME[popup-open]");
-        _popupChromeDepth++;
     }
 
     private void EndChromePopup()
     {
-        if (_popupChromeDepth <= 0)
-            return;
-        _popupChromeDepth--;
-        if (_popupChromeDepth != 0)
+        if (!_chromePopups.EndPopup())
             return;
         _log.Log("CHROME[popup-closed-restore-request]");
         // Let WPF finish destroying/closing the popup HWND before reconciling the
@@ -1998,7 +1962,7 @@ public partial class ContainerWindow : Window
 
     private void ReconcileAfterTransientChromeClosed()
     {
-        if (_popupChromeDepth != 0 || _closePromptOpen || _containerHwnd == IntPtr.Zero)
+        if (_chromePopups.IsPopupActive || _modalElevation.IsModalOpen || _containerHwnd == IntPtr.Zero)
             return;
 
         // The popup can close because the user clicked another application. In
@@ -2071,7 +2035,7 @@ public partial class ContainerWindow : Window
         // Toggle the inline capture surface: a second click on the same button
         // closes it, matching the behaviour of the other chrome popups. The
         // close-confirm prompt still takes precedence.
-        if (_closePromptOpen || !_manager.CaptureAllowed)
+        if (_modalElevation.IsModalOpen || !_manager.CaptureAllowed)
             return;
         if (IsCapturePanelOpen)
             CloseCapturePanel();
@@ -2238,8 +2202,9 @@ public partial class ContainerWindow : Window
         // selected target, keep the successes, then ONE owner-modal summary —
         // per-failure modals would disable the container once per failing
         // target while an admitted guest sits visible above it.
+        var candidates = _capturePicker.Windows.Where(w => w.IsSelected).ToList();
         var failures = new List<CaptureFailureReport.Failure>();
-        foreach (var candidate in _capturePicker.Windows.Where(w => w.IsSelected).ToList())
+        foreach (var candidate in candidates)
         {
             string? error = CaptureWindow(candidate.ToCaptureTarget());
             if (error != null)
@@ -2253,7 +2218,7 @@ public partial class ContainerWindow : Window
         if (failures.Count > 0)
         {
             ShowElevatedContainerMessageBox(
-                CaptureFailureReport.Build(failures),
+                CaptureFailureReport.Build(failures, candidates.Count),
                 "Capture results",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -2273,7 +2238,7 @@ public partial class ContainerWindow : Window
         System.Windows.Automation.AutomationProperties.SetAutomationId(closeWindow, "CloseWindow");
         menu.Items.Add(popOut);
         menu.Items.Add(closeWindow);
-        _trackedTabContextMenus.Add(menu);
+        _chromePopups.TrackMenu(menu);
         menu.Closed += TabContextMenu_Closed;
         return menu;
     }
@@ -2310,7 +2275,7 @@ public partial class ContainerWindow : Window
             tab = ordinaryTab;
             placementTarget = owner;
             menu = existing;
-            if (_trackedTabContextMenus.Add(menu))
+            if (_chromePopups.TrackMenu(menu))
                 menu.Closed += TabContextMenu_Closed;
         }
         else
@@ -2319,7 +2284,7 @@ public partial class ContainerWindow : Window
         }
 
         ConfigureSplitMenuItems(menu, tab);
-        _openTabContextMenu = menu;
+        _chromePopups.SetOpenTabContextMenu(menu);
         menu.Opened -= ChromeContextMenu_Opened;
         menu.Opened += ChromeContextMenu_Opened;
         BeginChromePopup();
@@ -2989,7 +2954,7 @@ public partial class ContainerWindow : Window
                 // modal and is reconciled on close. Ordinary popups keep the
                 // guest above the opaque content host; the popup HWND itself
                 // provides the elevation, not the container.
-                if (_closePromptOpen)
+                if (_modalElevation.IsModalOpen)
                     return;
                 // Verify the local pairing invariant before declaring the
                 // guest glued: the container must sit BELOW the guest (the
@@ -3103,7 +3068,7 @@ public partial class ContainerWindow : Window
         // does not raise the opaque container) has no such conflict and ordinary
         // ContextMenu popups are owned HWNDs above the guest without container
         // elevation.
-        if (_closePromptOpen)
+        if (_modalElevation.IsModalOpen)
             return;
         if (IsSplitPresented)
         {
@@ -3237,7 +3202,7 @@ public partial class ContainerWindow : Window
         // guests (it is topmost while open); do not re-glue underneath it.
         // Ordinary ContextMenu popups are separate HWNDs above the guest and do
         // not require container elevation, so split layout remains active.
-        if (_closePromptOpen)
+        if (_modalElevation.IsModalOpen)
             return;
 
         IntPtr containerHwnd = _containerHwnd;
@@ -3867,7 +3832,7 @@ public partial class ContainerWindow : Window
     {
         if (!_shepherd.IsCurrentCapturedWindow(window))
             return;
-        if (_guestMoveSizeActive || _closePromptOpen)
+        if (_guestMoveSizeActive || _modalElevation.IsModalOpen)
             return;
         if (WindowState == WindowState.Minimized)
             return;
@@ -3962,9 +3927,12 @@ public partial class ContainerWindow : Window
 
     private void TabsListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        _draggedItem = FindListBoxItem(e.OriginalSource);
-        if (_draggedItem == null)
+        ListBoxItem? draggedItem = FindListBoxItem(e.OriginalSource);
+        if (draggedItem == null)
+        {
+            _tabDrag.Cancel();
             return;
+        }
         // While a pair is PRESENTED the strip holds the composite as the
         // selected tab-strip unit: swallow presses on ordinary tab items so a
         // NON-member click cannot select itself and trigger the revert/
@@ -3973,7 +3941,7 @@ public partial class ContainerWindow : Window
         // ordinary tabs remains available while the pair is merely DORMANT.
         if (IsSplitPresented)
         {
-            if (_draggedItem.DataContext is TabViewModel)
+            if (draggedItem.DataContext is TabViewModel)
             {
                 for (DependencyObject? cur = e.OriginalSource as DependencyObject; cur != null; cur = VisualTreeHelper.GetParent(cur))
                 {
@@ -3982,7 +3950,7 @@ public partial class ContainerWindow : Window
                 }
                 e.Handled = true;
             }
-            _draggedItem = null;
+            _tabDrag.Cancel();
             return;
         }
 
@@ -3990,14 +3958,12 @@ public partial class ContainerWindow : Window
         // state (documented contract: the pair is reference-identified by the
         // controller; its halves own their own click/focus/close semantics).
         // Drop targeting may still place other tabs AROUND the composite slot.
-        _draggedTab = _draggedItem.DataContext as TabViewModel;
-        if (_draggedTab == null)
+        if (draggedItem.DataContext is not TabViewModel draggedTab)
         {
-            _draggedItem = null;
+            _tabDrag.Cancel();
             return;
         }
-        _dragStart = e.GetPosition(TabsListBox);
-        _isDragging = false;
+        _tabDrag.BeginPotentialDrag(draggedTab, draggedItem, e.GetPosition(TabsListBox));
         // Do NOT take mouse capture here. Capturing during the tunneling event
         // makes WPF route the subsequent bubbling MouseLeftButtonDown to the
         // ListBox (the capture holder) instead of the ListBoxItem, so the item's
@@ -4008,7 +3974,7 @@ public partial class ContainerWindow : Window
 
     private void TabsListBox_MouseMove(object sender, MouseEventArgs e)
     {
-        if (_draggedTab == null || _draggedItem == null)
+        if (_tabDrag.DraggedTab == null || _tabDrag.DraggedItem == null)
             return;
         if (e.LeftButton != MouseButtonState.Pressed)
         {
@@ -4017,16 +3983,14 @@ public partial class ContainerWindow : Window
         }
 
         Point pos = e.GetPosition(TabsListBox);
-        Vector delta = pos - _dragStart;
-        if (!_isDragging && (Math.Abs(delta.X) > DragThreshold || Math.Abs(delta.Y) > DragThreshold))
+        bool wasDragging = _tabDrag.IsDragging;
+        if (!_tabDrag.UpdateDragPosition(pos, DragThreshold))
+            return;
+        if (!wasDragging)
         {
-            _isDragging = true;
             Mouse.Capture(TabsListBox);
             SnapshotDragSlots();
         }
-
-        if (!_isDragging)
-            return;
 
         // Dragged outside the container window => release (pop out).
         // Compare in device-independent units relative to this window;
@@ -4036,9 +4000,10 @@ public partial class ContainerWindow : Window
         if (posInWindow.X < 0 || posInWindow.Y < 0 ||
             posInWindow.X > ActualWidth || posInWindow.Y > ActualHeight)
         {
-            var tab = _draggedTab;
+            TabViewModel? tab = _tabDrag.DraggedTab;
             EndDrag();
-            _viewModel.ReleaseTab(tab);
+            if (tab != null)
+                _viewModel.ReleaseTab(tab);
             return;
         }
 
@@ -4047,9 +4012,9 @@ public partial class ContainerWindow : Window
         // pointer on one side of a neighbor from toggling A->B->A as live
         // authoritative indexes change after the first move.
         int? boundaryIndex = GetDropIndex(pos);
-        if (boundaryIndex.HasValue)
+        if (boundaryIndex.HasValue && _tabDrag.DraggedTab != null)
         {
-            int currentIndex = _viewModel.Tabs.IndexOf(_draggedTab);
+            int currentIndex = _viewModel.Tabs.IndexOf(_tabDrag.DraggedTab);
             int? targetIndex = TabStripDragProjection.AdjustForDraggedItem(
                 boundaryIndex,
                 currentIndex,
@@ -4066,11 +4031,8 @@ public partial class ContainerWindow : Window
 
     private void EndDrag()
     {
-        bool committedReorder = _isDragging;
+        bool committedReorder = _tabDrag.CompleteDrag();
         Mouse.Capture(null);
-        _draggedTab = null;
-        _draggedItem = null;
-        _isDragging = false;
         _dragSlots = null;
         _dragSlotCount = 0;
         _dragSlotsValid = false;

@@ -135,6 +135,9 @@ public static class DiagnosticReportService
         builder.AppendLine($"state={report.Persistence.StateStatus} schemaVersion={report.Persistence.SchemaVersion?.ToString() ?? "unavailable"} groupCount={report.Persistence.GroupCount} persistedMemberMetadataCount={report.Persistence.PersistedMemberMetadataCount}");
         builder.AppendLine($"journal={report.Persistence.JournalStatus} journalEntryCount={report.Persistence.JournalEntryCount?.ToString() ?? "unavailable"} logExists={report.Persistence.LogExists}");
         builder.AppendLine($"pendingJournal={report.Persistence.PendingJournalStatus} pendingJournalFileCount={report.Persistence.PendingJournalFileCount}");
+        builder.AppendLine($"settings={report.Persistence.SettingsStatus} ({report.Persistence.SettingsSummary})");
+        string hotkeySummary = DiagnosticRuntime.HotkeySummaryProvider?.Invoke() ?? "unavailable (command-line mode)";
+        builder.AppendLine($"hotkeys={hotkeySummary}");
         if (report.Persistence.PendingJournalFileCount > 0)
         {
             builder.AppendLine("pendingRecovery=run TabDock.exe --pending-recovery (read-only), then TabDock.exe --recover-pending from a supervised terminal to select one live target");

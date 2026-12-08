@@ -84,6 +84,8 @@ public sealed class PersistenceSnapshot
     public string PendingJournalStatus { get; set; } = "absent";
     public int PendingJournalFileCount { get; set; }
     public bool LogExists { get; set; }
+    public string SettingsStatus { get; set; } = "absent";
+    public string SettingsSummary { get; set; } = "default";
     public string? ErrorCategory { get; set; }
 }
 

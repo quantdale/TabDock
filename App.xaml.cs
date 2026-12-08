@@ -26,6 +26,7 @@ public partial class App : Application
     private IconService _icons = null!;
     private WindowShepherdService _shepherd = null!;
     private PersistenceService _persistence = null!;
+    private SettingsService _settings = null!;
     private GroupManager _groups = null!;
     private WinEventMonitor _events = null!;
     private GuestLifecycleService _guestLifecycle = null!;
@@ -148,9 +149,14 @@ public partial class App : Application
             _icons = new IconService(_log);
             _shepherd = new WindowShepherdService(_log);
             _persistence = new PersistenceService(_log);
+            _settings = new SettingsService(_log);
+            _settings.Load();
             _groups = new GroupManager(_shepherd, _persistence, _log);
             _events = new WinEventMonitor(_groups.GetCapturedWindow, _log);
             _hotkey = new HotkeyService(_log);
+            _hotkey.ApplyBindings(_settings.Current.Shortcuts);
+            _settings.SettingsChanged += (_, updated) => ApplyUpdatedSettings(updated);
+            DiagnosticRuntime.HotkeySummaryProvider = () => _hotkey.FormatDiagnosticSummary();
             DiagnosticRuntime.LogicalSnapshotProvider = () => Dispatcher.CheckAccess()
                 ? System.Threading.Tasks.Task.FromResult(CaptureLogicalSnapshots())
                 : Dispatcher.InvokeAsync(CaptureLogicalSnapshots).Task;
@@ -204,8 +210,7 @@ _shepherd.HideProvenance = hideProvenance;
             // Do not advertise the shortcut when another process owns it: the
             // launcher's Capture button drops the "(Ctrl+Alt+G)" hint while
             // remaining the always-available fallback path.
-            _mainViewModel.GlobalHotkeyAvailable = _hotkey.GlobalHotkeyRegistered;
-            _mainViewModel.GlobalTabNavigationHotkeysAvailable = _hotkey.TabNavigationHotkeysRegistered;
+            _mainViewModel.UpdateHotkeyBindings(_hotkey.BindingResults);
             _hotkey.HotkeyPressed += (_, _) => OnCaptureRequested(this, EventArgs.Empty);
             _hotkey.DiagnosticHotkeyPressed += (_, _) => ExportDiagnosticsFromHotkey();
             _hotkey.TabNavigationHotkeyPressed += OnTabNavigationHotkeyPressed;
@@ -756,6 +761,21 @@ _shepherd.HideProvenance = hideProvenance;
         }
     }
 
+    private void ApplyUpdatedSettings(UserSettings updated)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            return;
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => ApplyUpdatedSettings(updated)));
+            return;
+        }
+
+        _hotkey.ApplyBindings(updated.Shortcuts);
+        _mainViewModel?.UpdateHotkeyBindings(_hotkey.BindingResults);
+    }
+
     private void OnNewGroupRequested(object? sender, EventArgs e)
     {
         CreateAndOpenGroup(sender as Window);
@@ -1076,7 +1096,7 @@ _shepherd.HideProvenance = hideProvenance;
             if (failures.Count > 0)
             {
                 container.ShowElevatedContainerMessageBox(
-                    CaptureFailureReport.Build(failures),
+                    CaptureFailureReport.Build(failures, picker.Result.SelectedTargets.Count),
                     "Capture results",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);

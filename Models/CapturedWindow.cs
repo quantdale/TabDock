@@ -14,6 +14,15 @@ namespace TabDock.Models;
 /// </summary>
 public sealed class CapturedWindow
 {
+    /// <summary>Stable logical tab identity across in-session reorders, splits, and v3 persistence.</summary>
+    public Guid TabId { get; set; } = Guid.NewGuid();
+
+    /// <summary>Whether the tab is pinned (schema v3+; behavior wired in T3).</summary>
+    public bool IsPinned { get; set; }
+
+    /// <summary>Optional workspace template slot association (schema v3+; matching wired in T4).</summary>
+    public string? TemplateSlotId { get; set; }
+
     public IntPtr Hwnd { get; set; }
 
     public uint ProcessId { get; set; }

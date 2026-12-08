@@ -669,7 +669,16 @@ public static partial class NativeMethods
     public const uint VK_D = 0x44;
     public const uint VK_PRIOR = 0x21;
     public const uint VK_NEXT = 0x22;
+    public const uint VK_END = 0x23;
+    public const uint VK_HOME = 0x24;
+    public const uint VK_LEFT = 0x25;
+    public const uint VK_UP = 0x26;
+    public const uint VK_RIGHT = 0x27;
+    public const uint VK_DOWN = 0x28;
+    public const uint VK_INSERT = 0x2D;
+    public const uint VK_DELETE = 0x2E;
     public const uint VK_MENU = 0x12;
+    public const int ERROR_HOTKEY_ALREADY_REGISTERED = 1409;
     public const int ASFW_ANY = -1;
     public const uint ATTACH_PARENT_PROCESS = 0xFFFFFFFF;
 

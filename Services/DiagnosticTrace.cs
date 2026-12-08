@@ -110,6 +110,8 @@ public static class DiagnosticRuntime
 
     public static Func<System.Threading.Tasks.Task<LogicalSnapshotCapture>>? LogicalSnapshotProvider { get; set; }
 
+    public static Func<string>? HotkeySummaryProvider { get; set; }
+
     public static void Record(string kind, IntPtr container = default, IntPtr guest = default,
         IntPtr foreground = default, string? group = null, string? action = null,
         string? result = null, IReadOnlyDictionary<string, string>? data = null)

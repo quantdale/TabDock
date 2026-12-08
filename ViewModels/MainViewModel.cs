@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Linq;
@@ -18,6 +19,9 @@ public sealed class MainViewModel : ViewModelBase
     private Group? _selectedGroup;
     private bool _globalHotkeyAvailable = true;
     private bool _globalTabNavigationHotkeysAvailable = true;
+    private string _captureShortcutLabel = "Ctrl+Alt+G";
+    private string _previousTabShortcutLabel = "Ctrl+Alt+PageUp";
+    private string _nextTabShortcutLabel = "Ctrl+Alt+PageDown";
     private PendingRecoveryAttention _pendingRecoveryAttention;
 
     public ObservableCollection<Group> Groups => _manager.Groups;
@@ -79,20 +83,52 @@ public sealed class MainViewModel : ViewModelBase
         => !CaptureAllowed
             ? "Capture unavailable"
             : GlobalHotkeyAvailable
-                ? "Capture windows (Ctrl+Alt+G)"
+                ? $"Capture windows ({_captureShortcutLabel})"
                 : "Capture windows (shortcut unavailable)";
 
     public string CaptureButtonToolTip
         => !CaptureAllowed
             ? $"Capture is unavailable: {CaptureAdmissionReason}"
             : GlobalHotkeyAvailable
-                ? "Open the capture picker. The global shortcut is Ctrl+Alt+G."
+                ? $"Open the capture picker. The global shortcut is {_captureShortcutLabel}."
                 : "The global capture shortcut is unavailable; use this button to capture windows.";
 
     public string TabNavigationAvailabilityText
         => GlobalTabNavigationHotkeysAvailable
-            ? "Global tab navigation: Ctrl+Alt+PageUp / Ctrl+Alt+PageDown"
+            ? $"Global tab navigation: {_previousTabShortcutLabel} / {_nextTabShortcutLabel}"
             : "Global tab navigation is unavailable; local Ctrl+Tab remains available.";
+
+    public void UpdateHotkeyBindings(IReadOnlyDictionary<HotkeyAction, HotkeyBindingResult> results)
+    {
+        if (results.TryGetValue(HotkeyAction.CaptureWindow, out HotkeyBindingResult? capture)
+            && capture.Status == HotkeyRegistrationStatus.Registered
+            && capture.Gesture.HasValue)
+        {
+            _captureShortcutLabel = capture.Gesture.Value.ToCanonicalString();
+        }
+        if (results.TryGetValue(HotkeyAction.PreviousTab, out HotkeyBindingResult? prev)
+            && prev.Status == HotkeyRegistrationStatus.Registered
+            && prev.Gesture.HasValue)
+        {
+            _previousTabShortcutLabel = prev.Gesture.Value.ToCanonicalString();
+        }
+        if (results.TryGetValue(HotkeyAction.NextTab, out HotkeyBindingResult? next)
+            && next.Status == HotkeyRegistrationStatus.Registered
+            && next.Gesture.HasValue)
+        {
+            _nextTabShortcutLabel = next.Gesture.Value.ToCanonicalString();
+        }
+
+        GlobalHotkeyAvailable = results.TryGetValue(HotkeyAction.CaptureWindow, out HotkeyBindingResult? capRes)
+            && capRes.Status == HotkeyRegistrationStatus.Registered;
+        GlobalTabNavigationHotkeysAvailable = HotkeyRegistrationPolicy.IsTabNavigationPairAvailable(
+            results.TryGetValue(HotkeyAction.PreviousTab, out HotkeyBindingResult? p) && p.Status == HotkeyRegistrationStatus.Registered,
+            results.TryGetValue(HotkeyAction.NextTab, out HotkeyBindingResult? n) && n.Status == HotkeyRegistrationStatus.Registered);
+
+        OnPropertyChanged(nameof(CaptureButtonText));
+        OnPropertyChanged(nameof(CaptureButtonToolTip));
+        OnPropertyChanged(nameof(TabNavigationAvailabilityText));
+    }
 
     public event EventHandler? NewGroupRequested;
     public event EventHandler? CaptureRequested;

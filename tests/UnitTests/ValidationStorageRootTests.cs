@@ -386,6 +386,8 @@ public sealed class ValidationStorageRootTests : IDisposable
         Assert.Equal(Path.GetFullPath(_productDir), proof["EffectiveRoot"]!.GetValue<string>(), ignoreCase: true);
         Assert.Equal(RunId, proof["RunId"]!.GetValue<string>());
         Assert.Contains("diagnostic-inspection", output, StringComparison.Ordinal);
+        Assert.Contains("settings", output, StringComparison.Ordinal);
+        Assert.Contains("templates", output, StringComparison.Ordinal);
         AssertSnapshotUnchanged(before, _root);
     }
 

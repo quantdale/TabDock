@@ -178,6 +178,7 @@ public static class DiagnosticEnvironmentService
 
         InspectJsonFile(statePath, isState: true, result);
         InspectJsonFile(journalPath, isState: false, result);
+        InspectSettingsFile(Path.Combine(directory, "settings.json"), result);
         try
         {
             PendingRecoveryCatalog pending = PendingRecoveryService.Discover(directory);
@@ -721,4 +722,70 @@ public static class DiagnosticEnvironmentService
             IOException => "io-error",
             _ => "probe-failed",
         };
+
+    private static void InspectSettingsFile(string path, PersistenceSnapshot result)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                result.SettingsStatus = "absent";
+                result.SettingsSummary = "defaults";
+                return;
+            }
+
+            string json = File.ReadAllText(path);
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                result.SettingsStatus = "corrupt";
+                result.SettingsSummary = "invalid-root";
+                return;
+            }
+
+            if (StateSchemaVersionPolicy.TryGetPropertyIgnoreCase(doc.RootElement, "Version", out JsonElement versionEl))
+            {
+                if (versionEl.ValueKind != JsonValueKind.Number || !versionEl.TryGetInt32(out int v) || v < 1)
+                {
+                    result.SettingsStatus = "corrupt";
+                    result.SettingsSummary = "invalid-version";
+                    return;
+                }
+                if (v > UserSettings.CurrentVersion)
+                {
+                    result.SettingsStatus = $"unsupported-future-v{v}";
+                    result.SettingsSummary = $"schema=v{v} (read-only defaults)";
+                    return;
+                }
+            }
+
+            UserSettings? parsed = JsonSerializer.Deserialize(json, TabDockJsonContext.Default.UserSettings);
+            if (parsed == null)
+            {
+                result.SettingsStatus = "corrupt";
+                result.SettingsSummary = "null-payload";
+                return;
+            }
+            parsed.NormalizeInPlace();
+            result.SettingsStatus = $"valid-v{parsed.Version}";
+            result.SettingsSummary = $"theme={parsed.Appearance.ThemeMode}, density={parsed.Appearance.DensityMode}, "
+                + $"middleClick={parsed.TabBehavior.MiddleClickAction}, restore={parsed.Intelligence.StartupRestoreMode}, "
+                + $"allowLaunch={parsed.Intelligence.AllowTemplateAppLaunch}, autoGroup={parsed.Intelligence.EnableAutoGroupRules}";
+        }
+        catch (JsonException)
+        {
+            result.SettingsStatus = "corrupt";
+            result.SettingsSummary = "malformed-json";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            result.SettingsStatus = "unreadable (access-denied)";
+            result.SettingsSummary = "unavailable";
+        }
+        catch (IOException)
+        {
+            result.SettingsStatus = "unreadable (io-error)";
+            result.SettingsSummary = "unavailable";
+        }
+    }
 }

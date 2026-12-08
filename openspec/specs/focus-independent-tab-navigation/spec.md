@@ -5,14 +5,10 @@
 Provides reliable previous/next TabDock tab navigation when keyboard focus is
 inside an independent shepherded guest window, without becoming a desktop-wide
 application switcher.
-
 ## Requirements
-
 ### Requirement: Global tab navigation SHALL use the reserved PageUp/PageDown shortcuts
 
-TabDock SHALL register `Ctrl+Alt+PageUp` for previous TabDock-tab navigation
-and `Ctrl+Alt+PageDown` for next TabDock-tab navigation, with repeated-key
-suppression. It SHALL retain local `Ctrl+Tab` and `Ctrl+Shift+Tab` behavior.
+TabDock SHALL default global previous/next TabDock-tab navigation to `Ctrl+Alt+PageUp` and `Ctrl+Alt+PageDown` (with repeated-key suppression `MOD_NOREPEAT`), retain local `Ctrl+Tab` and `Ctrl+Shift+Tab` behavior, and support user-configurable `HotkeyAction` and `HotkeyGesture` bindings via `HotkeyService` and `HotkeyRegistrationPolicy` with live `ApplyBindings(...)` rebinding over the existing message-only `HwndSource`, per-action registration status (`Registered`, `ExternalConflict`, `InternalConflict`, `InvalidGesture`, `Disabled`, `Win32Error`), duplicate internal binding rejection, and graphics-driver collision protection for `Ctrl+Alt+Left`/`Ctrl+Alt+Right`.
 
 #### Scenario: Global next and previous navigate in the shared tab order
 - **WHEN** a scoped global next or previous shortcut is received for a group with multiple tabs
@@ -25,6 +21,14 @@ suppression. It SHALL retain local `Ctrl+Tab` and `Ctrl+Shift+Tab` behavior.
 #### Scenario: Dormant split preserves relationship semantics
 - **WHEN** global navigation is received while a split relationship is dormant
 - **THEN** navigation follows the ordinary authoritative tab order and any member activation uses the existing dormant-resume path
+
+#### Scenario: Live rebinding updates a shortcut without restarting TabDock
+- **WHEN** a user changes the capture shortcut from `Ctrl+Alt+G` to `Ctrl+Alt+K` and applies settings
+- **THEN** `HotkeyService` unregisters the previous binding, registers `Ctrl+Alt+K` on the live `HwndSource`, and reports `Registered`
+
+#### Scenario: Duplicate internal binding is rejected before Win32 registration
+- **WHEN** two `HotkeyAction` entries are assigned the same `HotkeyGesture`
+- **THEN** `HotkeyRegistrationPolicy` classifies the conflict as `InternalConflict` and preserves the prior valid registrations
 
 ### Requirement: Global navigation SHALL be scoped to proven TabDock foreground context
 
@@ -78,3 +82,4 @@ split presentation semantics.
 #### Scenario: One-tab group remains unchanged
 - **WHEN** either local or scoped global navigation is requested for a one-tab group
 - **THEN** no tab or presentation state changes
+

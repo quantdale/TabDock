@@ -19,7 +19,7 @@ internal static class CaptureFailureReport
     public static string LogLine(Failure failure)
         => $"0x{failure.Hwnd.ToInt64():X}: {failure.Error}";
 
-    public static string Build(IReadOnlyList<Failure> failures)
+    public static string Build(IReadOnlyList<Failure> failures, int totalAttempted = -1)
     {
         if (failures.Count == 0)
             throw new ArgumentOutOfRangeException(nameof(failures), "a report requires at least one failure");
@@ -28,6 +28,10 @@ internal static class CaptureFailureReport
         if (failures.Count == 1)
         {
             body.Append("Could not capture the selected window.");
+        }
+        else if (totalAttempted > 0 && totalAttempted == failures.Count)
+        {
+            body.Append($"Could not capture any of the {failures.Count} selected windows.");
         }
         else
         {
