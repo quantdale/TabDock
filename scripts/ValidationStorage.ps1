@@ -1,4 +1,4 @@
-# A02 validation-storage proof and cleanup semantics for process qualification.
+﻿# A02 validation-storage proof and cleanup semantics for process qualification.
 # Dot-sourced by scripts/validate.ps1 and by the maintained script-level safety
 # tests (scripts/tests/ValidationStorageSafety.Tests.ps1). All helpers are fail
 # closed: a mutating launch requires the COMPLETE supported proof contract, and
@@ -60,7 +60,8 @@ function Test-ReparsePointComponent {
 function Get-ValidationRequiredRoles {
     return @(
         'state', 'backup', 'temp', 'journal', 'pending', 'sidecar-ledger',
-        'logs', 'startup-hygiene', 'diagnostic-inspection')
+        'logs', 'startup-hygiene', 'diagnostic-inspection',
+        'settings', 'templates')
 }
 
 function Test-ValidationProof {

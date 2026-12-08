@@ -11,10 +11,28 @@ namespace TabDock.Models;
 /// </summary>
 public sealed class PersistedState
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public int Version { get; set; } = CurrentVersion;
     public List<PersistedGroup> Groups { get; set; } = new();
+}
+
+public sealed class PersistedLayoutState
+{
+    public string Mode { get; set; } = "Single";
+    public string Orientation { get; set; } = "Vertical";
+    public double SplitRatio { get; set; } = 0.5;
+    public int DividerThicknessDip { get; set; } = 4;
+    public List<Guid> MemberTabIds { get; set; } = new();
+
+    public PersistedLayoutState Clone() => new()
+    {
+        Mode = Mode,
+        Orientation = Orientation,
+        SplitRatio = SplitRatio,
+        DividerThicknessDip = DividerThicknessDip,
+        MemberTabIds = MemberTabIds != null ? new List<Guid>(MemberTabIds) : new List<Guid>(),
+    };
 }
 
 public sealed class PersistedGroup
@@ -23,14 +41,22 @@ public sealed class PersistedGroup
     public string Name { get; set; } = string.Empty;
     public string AccentColor { get; set; } = string.Empty;
     public int ActiveIndex { get; set; }
+    public Guid? TemplateId { get; set; }
+    public PersistedLayoutState? Layout { get; set; }
+    public DateTimeOffset? LastActiveUtc { get; set; }
     public List<PersistedTab> Tabs { get; set; } = new();
 }
 
 public sealed class PersistedTab
 {
+    public Guid TabId { get; set; }
+    public bool IsPinned { get; set; }
     public string ExePath { get; set; } = string.Empty;
+    public string WindowClass { get; set; } = string.Empty;
     public string OriginalTitle { get; set; } = string.Empty;
+    public string MatchTitleHint { get; set; } = string.Empty;
     public string CustomLabel { get; set; } = string.Empty;
+    public string? TemplateSlotId { get; set; }
     public int Left { get; set; }
     public int Top { get; set; }
     public int Right { get; set; }
@@ -104,9 +130,11 @@ public sealed class HiddenWindowJournalFile
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, WriteIndented = true)]
 [JsonSerializable(typeof(PersistedState))]
+[JsonSerializable(typeof(PersistedLayoutState))]
 [JsonSerializable(typeof(PersistedGroup))]
 [JsonSerializable(typeof(PersistedTab))]
 [JsonSerializable(typeof(HiddenWindowJournalFile))]
+[JsonSerializable(typeof(UserSettings))]
 public partial class TabDockJsonContext : JsonSerializerContext
 {
 }

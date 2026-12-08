@@ -99,7 +99,7 @@ public class PersistenceServiceClassificationTests : IDisposable
 
         recovered.Save(new[] { new Group { Name = "Recovered" } });
         Assert.True(File.Exists(malformedPrimary));
-        Assert.Contains("\"Version\": 2", File.ReadAllText(malformedPrimary), StringComparison.Ordinal);
+        Assert.Contains($"\"Version\": {PersistedState.CurrentVersion}", File.ReadAllText(malformedPrimary), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -220,7 +220,7 @@ public class PersistenceServiceClassificationTests : IDisposable
 
         Assert.Equal("Migrated", v1.Load().Single().Name);
         v1.Save(v1.Load());
-        Assert.Contains("\"Version\": 2", File.ReadAllText(v1Path), StringComparison.Ordinal);
+        Assert.Contains($"\"Version\": {PersistedState.CurrentVersion}", File.ReadAllText(v1Path), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -434,7 +434,7 @@ public class PersistenceServiceClassificationTests : IDisposable
     public void MixedCaseFutureVersion_IsPreservedAndBlocksLaterSaves()
     {
         string path = Path.Combine(_root, "mixed-case-future.json");
-        const string mixedCaseFuture = "{\"vErSiOn\":3,\"gRoUpS\":[]}";
+        string mixedCaseFuture = $"{{\"vErSiOn\":{PersistedState.CurrentVersion + 1},\"gRoUpS\":[]}}";
         File.WriteAllText(path, mixedCaseFuture);
         var service = new PersistenceService(_log, path);
 

@@ -16,7 +16,7 @@ public class PersistenceTests
     [Fact]
     public void PersistedState_VersionConstantIsCurrent()
     {
-        Assert.Equal(2, PersistedState.CurrentVersion);
+        Assert.Equal(3, PersistedState.CurrentVersion);
     }
 
     [Fact]

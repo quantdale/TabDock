@@ -57,4 +57,19 @@ public class CaptureFailureReportTests
         Assert.Throws<ArgumentOutOfRangeException>(
             () => CaptureFailureReport.Build(Array.Empty<CaptureFailureReport.Failure>()));
     }
+
+    [Fact]
+    public void Build_AllSelectedWindowsFailed_UsesTotalFailureWording()
+    {
+        string report = CaptureFailureReport.Build(
+            new[]
+            {
+                F("Notepad", 0x1234, "window is elevated"),
+                F("Terminal", 0x5678, "window closed"),
+            },
+            totalAttempted: 2);
+
+        Assert.Contains("Could not capture any of the 2 selected windows.", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("the others were captured", report, StringComparison.Ordinal);
+    }
 }

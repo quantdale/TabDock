@@ -141,12 +141,8 @@ public sealed class GroupViewModel : ViewModelBase
         }
     }
 
-    public ICommand StartRenameCommand { get; }
-    public ICommand FinishRenameCommand { get; }
-    public ICommand CloseGroupCommand { get; }
     public ICommand DeleteGroupCommand { get; }
 
-    public event EventHandler? CloseRequested;
     public event EventHandler? AddWindowsRequested;
     public event EventHandler? DeleteGroupRequested;
 
@@ -155,10 +151,7 @@ public sealed class GroupViewModel : ViewModelBase
     /// The destroy/hide WinEvent paths (GuestLifecycleService.RemoveDeadMember)
     /// already close an emptied container automatically; pop-out via drag-out or
     /// the context menu was the one path that left an empty container open
-    /// indefinitely (finding L11). Distinct from CloseRequested (raised by
-    /// CloseGroup, itself invoked from inside ContainerWindow's own Closing
-    /// handler) to avoid re-entering Window.Close from within its own Closing
-    /// event.
+    /// indefinitely (finding L11).
     /// </summary>
     public event EventHandler? EmptiedByPopOut;
 
@@ -195,9 +188,6 @@ public sealed class GroupViewModel : ViewModelBase
         else if (Tabs.Count > 0)
             ActiveTab = Tabs[0];
 
-        StartRenameCommand = new RelayCommand(_ => IsRenaming = true);
-        FinishRenameCommand = new RelayCommand(_ => IsRenaming = false);
-        CloseGroupCommand = new RelayCommand(_ => CloseRequested?.Invoke(this, EventArgs.Empty));
         DeleteGroupCommand = new RelayCommand(_ => DeleteGroupRequested?.Invoke(this, EventArgs.Empty));
     }
 
@@ -511,7 +501,6 @@ public sealed class GroupViewModel : ViewModelBase
 
         Tabs.Clear();
         ActiveTab = null;
-        CloseRequested?.Invoke(this, EventArgs.Empty);
         return true;
     }
 

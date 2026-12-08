@@ -83,7 +83,7 @@ public sealed class ProductTrustInteractionIntegrationTests
 
         Assert.Contains("RefreshLauncherRecoveryAttention", app, StringComparison.Ordinal);
         Assert.Contains("CanReceiveGlobalTabNavigation", app, StringComparison.Ordinal);
-        Assert.Contains("!_closePromptOpen", container, StringComparison.Ordinal);
+        Assert.Contains("!_modalElevation.IsModalOpen", container, StringComparison.Ordinal);
         Assert.Contains("IsContainerChromeInteractionActive()", container, StringComparison.Ordinal);
         Assert.Contains("IsCapturePanelOpen", container, StringComparison.Ordinal);
         Assert.Contains("IsRenaming", container, StringComparison.Ordinal);
@@ -102,7 +102,7 @@ public sealed class ProductTrustInteractionIntegrationTests
 
         Assert.Contains("if (!_groups.CaptureAllowed)", app, StringComparison.Ordinal);
         Assert.Contains("Capture request ignored because admission is blocked", app, StringComparison.Ordinal);
-        Assert.Contains("if (_closePromptOpen || !_manager.CaptureAllowed)", container, StringComparison.Ordinal);
+        Assert.Contains("if (_modalElevation.IsModalOpen || !_manager.CaptureAllowed)", container, StringComparison.Ordinal);
         Assert.Contains("if (_capturePicker != null || !_manager.CaptureAllowed)", container, StringComparison.Ordinal);
         Assert.Contains("IsEnabled=\"{Binding CaptureAllowed}\"", main, StringComparison.Ordinal);
         Assert.Contains("IsEnabled=\"{Binding CaptureAllowed}\"", chrome, StringComparison.Ordinal);
@@ -128,7 +128,7 @@ public sealed class ProductTrustInteractionIntegrationTests
         Assert.Contains("if (_splitAffordanceContextMenu is { IsOpen: true }) return true;", container, StringComparison.Ordinal);
         Assert.Contains("if (IsCapturePanelOpen) return true;", container, StringComparison.Ordinal);
         Assert.Contains("if (_viewModel.IsRenaming) return true;", container, StringComparison.Ordinal);
-        Assert.Contains("if (_closePromptOpen) return true;", container, StringComparison.Ordinal);
+        Assert.Contains("if (_modalElevation.IsModalOpen) return true;", container, StringComparison.Ordinal);
     }
 
     private static string FindRepoRoot()

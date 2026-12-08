@@ -152,12 +152,17 @@ public sealed class HotkeyRegistrationPolicyTests
     [Fact]
     public void RegistrationUsesPageKeysNoRepeatAndDoesNotAdvertiseArrowKeys()
     {
-        string source = File.ReadAllText(Path.Combine(FindRepoRoot(), "Services", "HotkeyService.cs"));
-        Assert.Contains("MOD_NOREPEAT", source, StringComparison.Ordinal);
-        Assert.Contains("VK_PRIOR", source, StringComparison.Ordinal);
-        Assert.Contains("VK_NEXT", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("VK_LEFT", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("VK_RIGHT", source, StringComparison.Ordinal);
+        string serviceSource = File.ReadAllText(Path.Combine(FindRepoRoot(), "Services", "HotkeyService.cs"));
+        string policySource = File.ReadAllText(Path.Combine(FindRepoRoot(), "Services", "HotkeyRegistrationPolicy.cs"));
+        Assert.Contains("MOD_NOREPEAT", serviceSource, StringComparison.Ordinal);
+        Assert.Contains("VK_PRIOR", policySource, StringComparison.Ordinal);
+        Assert.Contains("VK_NEXT", policySource, StringComparison.Ordinal);
+        Assert.DoesNotContain("VK_LEFT", serviceSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("VK_RIGHT", serviceSource, StringComparison.Ordinal);
+
+        var defaults = HotkeyRegistrationPolicy.CreateDefaultBindings();
+        Assert.Equal(NativeMethods.VK_PRIOR, defaults[HotkeyAction.PreviousTab]?.VirtualKey);
+        Assert.Equal(NativeMethods.VK_NEXT, defaults[HotkeyAction.NextTab]?.VirtualKey);
     }
 
     private static string FindRepoRoot()

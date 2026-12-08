@@ -81,6 +81,15 @@ public sealed class Group : INotifyPropertyChanged
     /// </summary>
     public int PersistedActiveIndex { get; set; }
 
+    /// <summary>Optional template blueprint association (schema v3+).</summary>
+    public Guid? TemplateId { get; set; }
+
+    /// <summary>Optional persisted layout intent (schema v3+).</summary>
+    public PersistedLayoutState? PersistedLayout { get; set; }
+
+    /// <summary>Last active timestamp for workspace metadata (schema v3+).</summary>
+    public DateTimeOffset? LastActiveUtc { get; set; }
+
     /// <summary>
     /// During emergency teardown, PersistedTabs holds the complete pre-release
     /// layout. A remaining RecoveryPending subset must not replace that intent.
@@ -105,9 +114,14 @@ public sealed class Group : INotifyPropertyChanged
 /// </summary>
 public sealed class PersistedTabMetadata
 {
+    public Guid TabId { get; set; }
+    public bool IsPinned { get; set; }
     public string ExePath { get; set; } = string.Empty;
+    public string WindowClass { get; set; } = string.Empty;
     public string OriginalTitle { get; set; } = string.Empty;
+    public string MatchTitleHint { get; set; } = string.Empty;
     public string CustomLabel { get; set; } = string.Empty;
+    public string? TemplateSlotId { get; set; }
     public int Left { get; set; }
     public int Top { get; set; }
     public int Right { get; set; }

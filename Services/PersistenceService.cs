@@ -22,53 +22,13 @@ public sealed class PersistenceService
         Unreadable,
     }
 
-    private enum PathKind
-    {
-        Missing,
-        File,
-        Directory,
-        Unreadable,
-    }
-
     private readonly LoggingService _log;
-    private readonly string _statePath;
-    private readonly bool _storageAvailable;
-    private readonly string? _storageFailureReason;
-    private readonly Func<string, FileAttributes> _getAttributes;
-    private readonly Func<string, string> _readAllText;
-    private readonly Func<string, byte[]> _readAllBytes;
-    private readonly Action<string, byte[]> _writeDurableBytes;
-    private readonly Action<string, string> _writeDurableText;
-    private readonly Action<string, string> _atomicMove;
-
-    // The exact JSON last written to disk, so an unchanged save can skip the
-    // write + atomic-rename round trip entirely.
-    private volatile string? _lastSavedJson;
+    private readonly AtomicJsonFileStore _store;
 
     // A read/access failure or unsupported future file is not evidence that the
     // user's state is empty. Block later saves in that process.
     private volatile bool _stateLoadFailed;
-
-    // Single-writer gate. Every state.json disk mutation (backup copy, temp
-    // write, atomic rename) happens only inside this lock, so the synchronous
-    // safety-boundary path and the off-thread debounced path can never interleave
-    // and produce a torn .tmp/.bak/.json set.
-    private readonly object _writeGate = new();
-
-    // Monotonic save generation. Every Save/SaveAsync attempt claims the next
-    // generation and is the only one permitted to touch disk when its generation
-    // is still the most-recently-attempted one. A delayed/stale async snapshot
-    // can therefore never overwrite a newer attempted save.
-    private long _lastAttemptedGeneration = -1;
-
-    // Handle to the highest-generation enqueued off-thread write, so a
-    // graceful shutdown (or a deterministic test) can await the single-writer
-    // drain. SaveAsync callers can arrive concurrently and acquire the task
-    // bookkeeping gate out of generation order; never let an older caller
-    // replace the barrier for a newer snapshot.
-    private System.Threading.Tasks.Task? _lastWriteTask;
-    private long _lastWriteGeneration = -1;
-    private readonly object _writeTaskGate = new();
+    private volatile bool _needsPreUpgradeV2Backup;
 
     public PersistenceService(LoggingService log, string? statePath = null)
         : this(log, statePath, path => File.GetAttributes(path), path => File.ReadAllText(path))
@@ -86,58 +46,30 @@ public sealed class PersistenceService
         Action<string, string>? atomicMove = null)
     {
         _log = log;
-        _getAttributes = getAttributes;
-        _readAllText = readAllText;
-        // Fault-injection seams for the backup/primary transaction stages.
-        // Production resolves them to the real operations; deterministic tests
-        // substitute throwing delegates per path to prove each failure window.
-        _readAllBytes = readAllBytes ?? File.ReadAllBytes;
-        _writeDurableBytes = writeDurableBytes ?? WriteDurableBytes;
-        _writeDurableText = writeDurableText ?? WriteDurableText;
-        _atomicMove = atomicMove ?? ((sourcePath, destinationPath) => File.Move(sourcePath, destinationPath, overwrite: true));
-        if (string.IsNullOrWhiteSpace(statePath))
-        {
-            // A02: the default state location is the one resolved product
-            // directory. A refused or unusable root fails closed instead of
-            // relocating durable state to a process-relative (CWD-dependent)
-            // location or falling back to production storage.
-            string root = ProductStorage.Current.EffectiveDirectory;
-            if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
-            {
-                _statePath = Path.Combine("TabDock", "state.json");
-                _storageAvailable = false;
-                _storageFailureReason = "The product storage folder path is unavailable; refusing to persist to a process-relative location.";
-                return;
-            }
-            _statePath = Path.Combine(root, "state.json");
-        }
-        else
-        {
-            _statePath = Path.GetFullPath(statePath);
-        }
-
-        try
-        {
-            string directory = Path.GetDirectoryName(_statePath)!;
-            Directory.CreateDirectory(directory);
-            _storageAvailable = true;
-            _storageFailureReason = null;
-        }
-        catch (Exception ex)
-        {
-            _storageAvailable = false;
-            _storageFailureReason = ex.GetType().Name + ": " + ex.Message;
-            _log.LogException("PersistenceService storage unavailable", ex);
-        }
+        _store = new AtomicJsonFileStore(
+            log,
+            ownerName: nameof(PersistenceService),
+            fileName: "state.json",
+            explicitPath: statePath,
+            getAttributes: getAttributes,
+            readAllText: readAllText,
+            readAllBytes: readAllBytes,
+            writeDurableBytes: writeDurableBytes,
+            writeDurableText: writeDurableText,
+            atomicMove: atomicMove);
     }
 
-    public string StatePath => _statePath;
+    public string StatePath => _store.FilePath;
 
-    public string BackupPath => _statePath + ".bak";
+    public string BackupPath => _store.BackupPath;
 
-    public bool IsStorageAvailable => _storageAvailable;
+    public string PreUpgradeV2BackupPath => Path.Combine(
+        Path.GetDirectoryName(StatePath) ?? string.Empty,
+        Path.GetFileNameWithoutExtension(StatePath) + ".v2.pre-upgrade.bak");
 
-    public string? StorageFailureReason => _storageFailureReason;
+    public bool IsStorageAvailable => _store.IsStorageAvailable;
+
+    public string? StorageFailureReason => _store.StorageFailureReason;
 
     internal bool StateLoadFailed => _stateLoadFailed;
 
@@ -147,10 +79,7 @@ public sealed class PersistenceService
     /// serializes the writes, so coalescing is preserved.
     /// </summary>
     public System.Threading.Tasks.Task WhenWritesSettledAsync()
-    {
-        lock (_writeTaskGate)
-            return _lastWriteTask ?? System.Threading.Tasks.Task.CompletedTask;
-    }
+        => _store.WhenWritesSettledAsync();
 
     /// <summary>
     /// Safety-boundary save (capture, release, group mutation, rescue). Runs the
@@ -163,35 +92,29 @@ public sealed class PersistenceService
         string? json = BuildStateJson(groups);
         if (json == null)
             return;
-        long generation = System.Threading.Interlocked.Increment(ref _lastAttemptedGeneration);
-        CommitJson(json, generation);
+        _store.SaveSync(
+            json,
+            beforeCommitHook: EnsurePreUpgradeV2BackupIfNeeded,
+            successLogMessage: $"Saved state to {DiagnosticEnvironmentService.RedactPath(StatePath)} (schema={PersistedState.CurrentVersion})");
     }
 
-    /// <summary>
-    /// Debounced / high-frequency save path. Builds the immutable JSON snapshot
-    /// on the calling (UI) thread, claims the next monotonic generation, then
-    /// performs the blocking WriteThrough + fsync + atomic rename off-thread so a
-    /// rapid tab switch or container drag never pays synchronous disk I/O on the
-    /// input/render turn. Rapid bursts coalesce: only the most-recently-attempted
-    /// generation is permitted to write, so a newer switch always wins even if an
-    /// older async snapshot is still queued. Safety-critical boundaries (capture,
-    /// release, group mutation) use <see cref="Save"/> instead and stay synchronous.
-    /// </summary>
     public void SaveAsync(IEnumerable<Group> groups)
     {
         string? json = BuildStateJson(groups);
         if (json == null)
             return;
-        long generation = System.Threading.Interlocked.Increment(ref _lastAttemptedGeneration);
-        System.Threading.Tasks.Task writeTask = System.Threading.Tasks.Task.Run(() => CommitJson(json, generation));
-        lock (_writeTaskGate)
-        {
-            if (generation > _lastWriteGeneration)
-            {
-                _lastWriteGeneration = generation;
-                _lastWriteTask = writeTask;
-            }
-        }
+        _store.SaveAsync(
+            json,
+            beforeCommitHook: EnsurePreUpgradeV2BackupIfNeeded,
+            successLogMessage: $"Saved state to {DiagnosticEnvironmentService.RedactPath(StatePath)} (schema={PersistedState.CurrentVersion})");
+    }
+
+    private void EnsurePreUpgradeV2BackupIfNeeded()
+    {
+        if (!_needsPreUpgradeV2Backup)
+            return;
+        if (_store.TryCreateOneShotBackupCopy(PreUpgradeV2BackupPath))
+            _needsPreUpgradeV2Backup = false;
     }
 
     /// <summary>
@@ -204,7 +127,7 @@ public sealed class PersistenceService
     /// </summary>
     private string? BuildStateJson(IEnumerable<Group> groups)
     {
-        if (!_storageAvailable)
+        if (!IsStorageAvailable)
         {
             _log.Log("PersistenceService.Save skipped because durable state storage is unavailable.");
             return null;
@@ -239,6 +162,9 @@ public sealed class PersistenceService
                 // saved active intent rather than the clamped or partial live
                 // index left by release.
                 ActiveIndex = useLiveMembers ? g.ActiveIndex : g.PersistedActiveIndex,
+                TemplateId = g.TemplateId,
+                Layout = g.PersistedLayout?.Clone(),
+                LastActiveUtc = g.LastActiveUtc,
             };
 
             if (useLiveMembers)
@@ -256,80 +182,14 @@ public sealed class PersistenceService
 
         string json = JsonSerializer.Serialize(state, TabDockJsonContext.Default.PersistedState);
 
-        PathKind currentPath = ClassifyPath(_statePath, out string currentReason);
-        if (currentPath == PathKind.Directory || currentPath == PathKind.Unreadable)
+        AtomicFilePathKind currentPath = _store.ClassifyPath(StatePath, out string currentReason);
+        if (currentPath == AtomicFilePathKind.Directory || currentPath == AtomicFilePathKind.Unreadable)
         {
             _log.Log($"PersistenceService.Save skipped because the primary state path is not safely writable ({currentReason}).");
             return null;
         }
 
         return json;
-    }
-
-    /// <summary>
-    /// Performs the durable, atomic state write. Shared by the synchronous
-    /// <see cref="Save"/> (safety boundaries) and the off-thread
-    /// <see cref="SaveAsync"/> (debounced preference writes). This is the ONLY
-    /// method that touches state.json / .bak / .tmp; every call is serialized by
-    /// <see cref="_writeGate"/> and gated by <paramref name="generation"/> so a
-    /// stale (older) snapshot can never clobber a newer attempted save.
-    /// </summary>
-    private void CommitJson(string json, long generation)
-    {
-        lock (_writeGate)
-        {
-            // Latest-wins: only the most-recently-requested generation may touch
-            // disk. A delayed async snapshot from an earlier attempt is dropped.
-            if (generation != System.Threading.Interlocked.Read(ref _lastAttemptedGeneration))
-                return;
-
-            // Unchanged suppression belongs here, where every earlier admitted
-            // write has already settled and the completed-content marker is
-            // authoritative. Comparing in BuildStateJson let a newer request
-            // equal to the old disk content vanish while a different write was
-            // still in flight, leaving that stale snapshot on disk.
-            if (string.Equals(json, _lastSavedJson, StringComparison.Ordinal) && File.Exists(_statePath))
-                return;
-
-            string backupCandidatePath = BackupPath + ".tmp";
-            string tempPath = _statePath + ".tmp";
-            try
-            {
-                // The state directory can disappear externally between the
-                // constructor probe and this write; recreate it so one
-                // deletion does not disable persistence for the session.
-                string? directory = Path.GetDirectoryName(_statePath);
-                if (!string.IsNullOrEmpty(directory))
-                    Directory.CreateDirectory(directory);
-
-                // The backup replacement is itself a durability boundary. A
-                // direct overwrite (File.Copy over the live .bak) truncates
-                // the previous known-good backup before the new primary even
-                // exists, so a failure or power loss mid-copy could destroy
-                // the last recovery evidence. Instead: read the primary once,
-                // durably flush a candidate beside it, then install it with
-                // one atomic move. Every failure below leaves the previous
-                // .bak and the primary untouched; a missing primary skips the
-                // stage entirely so an existing valid backup survives.
-                if (File.Exists(_statePath))
-                {
-                    byte[] primaryBytes = _readAllBytes(_statePath);
-                    _writeDurableBytes(backupCandidatePath, primaryBytes);
-                    _atomicMove(backupCandidatePath, BackupPath);
-                }
-
-                _writeDurableText(tempPath, json);
-                _atomicMove(tempPath, _statePath);
-                _lastSavedJson = json;
-                _log.Log($"Saved state to {DiagnosticEnvironmentService.RedactPath(_statePath)} (schema={PersistedState.CurrentVersion})");
-            }
-            catch (Exception ex)
-            {
-                TryDeleteTempFile(backupCandidatePath);
-                TryDeleteTempFile(tempPath);
-                _log.LogException("PersistenceService.Save", ex);
-            }
-        }
     }
 
     public List<Group> Load()
@@ -353,36 +213,36 @@ public sealed class PersistenceService
 
     private List<Group> LoadCore(List<Group> result)
     {
-        if (!_storageAvailable)
+        if (!IsStorageAvailable)
         {
             _stateLoadFailed = true;
             _log.Log("PersistenceService.Load disabled because durable state storage is unavailable.");
             return result;
         }
 
-        PathKind primaryPath = ClassifyPath(_statePath, out string primaryPathReason);
-        if (primaryPath == PathKind.Directory)
+        AtomicFilePathKind primaryPath = _store.ClassifyPath(StatePath, out string primaryPathReason);
+        if (primaryPath == AtomicFilePathKind.Directory)
         {
             _stateLoadFailed = true;
             _log.Log("PersistenceService.Load primary path is a directory; treating it as unreadable and refusing overwrite.");
             return result;
         }
-        if (primaryPath == PathKind.Unreadable)
+        if (primaryPath == AtomicFilePathKind.Unreadable)
         {
             _stateLoadFailed = true;
             _log.Log($"PersistenceService.Load primary path is unreadable ({primaryPathReason}); preserving it and refusing backup/empty fallback.");
             return result;
         }
 
-        if (primaryPath == PathKind.Missing)
+        if (primaryPath == AtomicFilePathKind.Missing)
         {
-            PathKind backupPath = ClassifyPath(BackupPath, out string backupPathReason);
-            if (backupPath == PathKind.Missing)
+            AtomicFilePathKind backupPath = _store.ClassifyPath(BackupPath, out string backupPathReason);
+            if (backupPath == AtomicFilePathKind.Missing)
             {
                 _log.Log("No persisted state found.");
                 return result;
             }
-            if (backupPath != PathKind.File)
+            if (backupPath != AtomicFilePathKind.File)
             {
                 _stateLoadFailed = true;
                 _log.Log($"PersistenceService.Load backup unavailable ({backupPathReason}); refusing to create an empty primary.");
@@ -402,7 +262,7 @@ public sealed class PersistenceService
             return RestoreGroups(backup, result);
         }
 
-        StateReadKind primaryKind = TryReadStateFile(_statePath, out PersistedState? primary, out string primaryReason);
+        StateReadKind primaryKind = TryReadStateFile(StatePath, out PersistedState? primary, out string primaryReason);
         if (primaryKind == StateReadKind.Valid && primary != null)
             return RestoreGroups(primary, result);
 
@@ -423,13 +283,13 @@ public sealed class PersistenceService
         // Only proven corruption reaches this branch. Quarantine must succeed
         // before a backup can become authoritative; otherwise the unknown
         // primary evidence remains in place and saves are blocked.
-        if (!QuarantineCorruptStateFile())
+        if (!_store.QuarantineCorruptFile())
         {
             _stateLoadFailed = true;
             return result;
         }
 
-        if (ClassifyPath(BackupPath, out string corruptBackupReason) != PathKind.File)
+        if (_store.ClassifyPath(BackupPath, out string corruptBackupReason) != AtomicFilePathKind.File)
         {
             _stateLoadFailed = true;
             _log.Log($"PersistenceService.Load primary was corrupt and quarantined; no usable backup exists ({corruptBackupReason}).");
@@ -448,39 +308,6 @@ public sealed class PersistenceService
         return result;
     }
 
-    private PathKind ClassifyPath(string path, out string reason)
-    {
-        reason = string.Empty;
-        try
-        {
-            FileAttributes attributes = _getAttributes(path);
-            return (attributes & FileAttributes.Directory) != 0 ? PathKind.Directory : PathKind.File;
-        }
-        catch (FileNotFoundException)
-        {
-            return PathKind.Missing;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return PathKind.Missing;
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            reason = "access-denied: " + ex.Message;
-            return PathKind.Unreadable;
-        }
-        catch (IOException ex)
-        {
-            reason = "io-error: " + ex.Message;
-            return PathKind.Unreadable;
-        }
-        catch (Exception ex)
-        {
-            reason = ex.GetType().Name + ": " + ex.Message;
-            return PathKind.Unreadable;
-        }
-    }
-
     private StateReadKind TryReadStateFile(string path, out PersistedState? state, out string reason)
     {
         state = null;
@@ -488,7 +315,7 @@ public sealed class PersistenceService
         string json;
         try
         {
-            json = _readAllText(path);
+            json = _store.ReadAllText(path);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -581,15 +408,17 @@ public sealed class PersistenceService
                     state = null;
                     return StateReadKind.Corrupt;
                 }
-                QuarantinePartialSalvageSource(path, json);
+                _store.QuarantinePartialSalvageSource(path, json);
                 _log.Log($"PersistenceService.Load salvaged valid records; skipped {skippedGroups} group record(s) and {skippedTabs} nested tab record(s).");
             }
 
             if (version < PersistedState.CurrentVersion)
             {
+                if (version == 2 && string.Equals(path, StatePath, StringComparison.OrdinalIgnoreCase))
+                    _needsPreUpgradeV2Backup = true;
                 _log.Log($"PersistenceService.Load migrated schema version {version} to {PersistedState.CurrentVersion} in memory.");
             }
-            state.Version = PersistedState.CurrentVersion;
+            state = StateSchemaMigrator.MigrateToCurrent(state, version);
             return StateReadKind.Valid;
         }
         catch (JsonException ex)
@@ -641,6 +470,32 @@ public sealed class PersistenceService
             && activeElement.TryGetInt32(out int activeIndex))
         {
             restored.ActiveIndex = activeIndex;
+        }
+        if (StateSchemaVersionPolicy.TryGetPropertyIgnoreCase(element, "TemplateId", out JsonElement templateElement)
+            && templateElement.ValueKind == JsonValueKind.String
+            && templateElement.TryGetGuid(out Guid templateId))
+        {
+            restored.TemplateId = templateId;
+        }
+        if (StateSchemaVersionPolicy.TryGetPropertyIgnoreCase(element, "LastActiveUtc", out JsonElement lastActiveElement)
+            && lastActiveElement.ValueKind == JsonValueKind.String
+            && lastActiveElement.TryGetDateTimeOffset(out DateTimeOffset lastActiveUtc))
+        {
+            restored.LastActiveUtc = lastActiveUtc;
+        }
+        if (StateSchemaVersionPolicy.TryGetPropertyIgnoreCase(element, "Layout", out JsonElement layoutElement)
+            && layoutElement.ValueKind == JsonValueKind.Object)
+        {
+            try
+            {
+                restored.Layout = JsonSerializer.Deserialize(
+                    layoutElement.GetRawText(),
+                    TabDockJsonContext.Default.PersistedLayoutState);
+            }
+            catch (JsonException ex)
+            {
+                _log.Log($"PersistenceService.Load ignored malformed layout metadata at group {groupIndex} ({ex.GetType().Name}).");
+            }
         }
 
         if (!StateSchemaVersionPolicy.TryGetPropertyIgnoreCase(element, "Tabs", out JsonElement tabsElement)
@@ -742,6 +597,9 @@ public sealed class PersistenceService
                     Id = groupId,
                     Name = string.IsNullOrWhiteSpace(pg.Name) ? "Group" : pg.Name,
                     AccentColor = accent,
+                    TemplateId = pg.TemplateId,
+                    PersistedLayout = pg.Layout?.Clone(),
+                    LastActiveUtc = pg.LastActiveUtc,
                 };
                 foreach (PersistedTab? pt in pg.Tabs)
                 {
@@ -754,9 +612,14 @@ public sealed class PersistenceService
                     {
                         group.PersistedTabs.Add(new PersistedTabMetadata
                         {
+                            TabId = pt.TabId,
+                            IsPinned = pt.IsPinned,
                             ExePath = pt.ExePath ?? string.Empty,
+                            WindowClass = pt.WindowClass ?? string.Empty,
                             OriginalTitle = pt.OriginalTitle ?? string.Empty,
+                            MatchTitleHint = pt.MatchTitleHint ?? string.Empty,
                             CustomLabel = pt.CustomLabel ?? string.Empty,
+                            TemplateSlotId = pt.TemplateSlotId,
                             Left = pt.Left,
                             Top = pt.Top,
                             Right = pt.Right,
@@ -784,32 +647,21 @@ public sealed class PersistenceService
             }
         }
 
-        _log.Log($"Restored {result.Count} group(s) from {DiagnosticEnvironmentService.RedactPath(_statePath)} (schema={state.Version})");
+        _log.Log($"Restored {result.Count} group(s) from {DiagnosticEnvironmentService.RedactPath(StatePath)} (schema={state.Version})");
         return result;
-    }
-
-    private static void WriteDurableText(string path, string contents)
-        => WriteDurableBytes(path, System.Text.Encoding.UTF8.GetBytes(contents));
-
-    private static void WriteDurableBytes(string path, byte[] bytes)
-    {
-        using var stream = new FileStream(
-            path,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: 4096,
-            options: FileOptions.WriteThrough);
-        stream.Write(bytes, 0, bytes.Length);
-        stream.Flush(flushToDisk: true);
     }
 
     private static PersistedTab ToPersistedTab(CapturedWindow m)
         => new()
         {
+            TabId = m.TabId,
+            IsPinned = m.IsPinned,
             ExePath = m.ExePath,
+            WindowClass = m.OriginalClassName,
             OriginalTitle = m.OriginalTitle,
+            MatchTitleHint = m.OriginalTitle,
             CustomLabel = m.CustomLabel,
+            TemplateSlotId = m.TemplateSlotId,
             Left = m.OriginalBounds.left,
             Top = m.OriginalBounds.top,
             Right = m.OriginalBounds.right,
@@ -820,9 +672,14 @@ public sealed class PersistenceService
     private static PersistedTab ToPersistedTab(PersistedTabMetadata pm)
         => new()
         {
+            TabId = pm.TabId,
+            IsPinned = pm.IsPinned,
             ExePath = pm.ExePath,
+            WindowClass = pm.WindowClass,
             OriginalTitle = pm.OriginalTitle,
+            MatchTitleHint = pm.MatchTitleHint,
             CustomLabel = pm.CustomLabel,
+            TemplateSlotId = pm.TemplateSlotId,
             Left = pm.Left,
             Top = pm.Top,
             Right = pm.Right,
@@ -841,71 +698,6 @@ public sealed class PersistenceService
         catch
         {
             return false;
-        }
-    }
-
-    private bool QuarantineCorruptStateFile()
-    {
-        try
-        {
-            if (!File.Exists(_statePath))
-                return true;
-
-            string corruptPath = GetUniqueCorruptPath();
-            File.Move(_statePath, corruptPath);
-            _log.Log($"Quarantined corrupt state file to {DiagnosticEnvironmentService.RedactPath(corruptPath)}");
-            return true;
-        }
-        catch (Exception quarantineEx)
-        {
-            _log.LogException("PersistenceService.Load quarantine", quarantineEx);
-            return false;
-        }
-    }
-
-    private string GetUniqueCorruptPath() => GetUniqueTaggedPath(_statePath, "corrupt");
-
-    private string GetUniqueTaggedPath(string sourcePath, string tag)
-    {
-        string basePath = $"{sourcePath}.{tag}.{DateTime.Now:yyyyMMddHHmmssfff}";
-        if (!File.Exists(basePath))
-            return basePath;
-        for (int i = 1; i < 1000; i++)
-        {
-            string candidate = $"{basePath}.{i:D3}";
-            if (!File.Exists(candidate))
-                return candidate;
-        }
-        return $"{basePath}.{Guid.NewGuid():N}";
-    }
-
-    private void QuarantinePartialSalvageSource(string sourcePath, string rawJson)
-    {
-        try
-        {
-            string salvagePath = GetUniqueTaggedPath(sourcePath, "salvaged");
-            if (File.Exists(sourcePath))
-                File.Copy(sourcePath, salvagePath, overwrite: false);
-            else
-                WriteDurableText(salvagePath, rawJson);
-            _log.Log($"Quarantined partial-salvage state source to {DiagnosticEnvironmentService.RedactPath(salvagePath)}");
-        }
-        catch (Exception ex)
-        {
-            _log.LogException("PersistenceService.Load partial-salvage quarantine", ex);
-        }
-    }
-
-    private static void TryDeleteTempFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch
-        {
-            // Best-effort cleanup of abandoned staging files.
         }
     }
 }

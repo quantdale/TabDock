@@ -72,9 +72,14 @@ public class PersistenceSoakTortureTests
         {
             pg.Tabs.Add(new PersistedTab
             {
+                TabId = m.TabId,
+                IsPinned = m.IsPinned,
                 ExePath = m.ExePath,
+                WindowClass = m.OriginalClassName,
                 OriginalTitle = m.OriginalTitle,
+                MatchTitleHint = m.OriginalTitle,
                 CustomLabel = m.CustomLabel,
+                TemplateSlotId = m.TemplateSlotId,
                 Left = m.OriginalBounds.left,
                 Top = m.OriginalBounds.top,
                 Right = m.OriginalBounds.right,
