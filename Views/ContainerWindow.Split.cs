@@ -895,6 +895,9 @@ public partial class ContainerWindow
         LayoutSplitPanes(forceZOrder: true);
     }
 
+    internal void TrySplitPair(CapturedWindow source, CapturedWindow target)
+        => CreateDisjointSplitPair(source, target);
+
     private void CreateDisjointSplitPair(CapturedWindow source, CapturedWindow target)
     {
         if (source == null || target == null || ReferenceEquals(source, target))

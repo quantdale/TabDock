@@ -84,7 +84,7 @@ internal static partial class Scenarios
         if (!EnsureClickable(container, groupX, groupY))
             throw new InvalidOperationException("Could not bring the container to the foreground and its Group header was obscured — refusing to click blind.");
         Input.ClickAt(groupX, groupY);
-        AutomationElement? renameItem = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "Rename group", 3000);
+        AutomationElement? renameItem = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "RenameGroup", 3000);
         if (renameItem == null)
             throw new InvalidOperationException("Group menu did not expose 'Rename group' after reattach.");
         (int renameX, int renameY) = Uia.Center(renameItem);

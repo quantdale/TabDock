@@ -25,7 +25,7 @@ public sealed class ReleaseCandidateUiContractTests
         Assert.Contains("ItemsSource=\"{Binding DisplayTabs}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectedItem=\"{Binding ActiveTab, Mode=OneWay}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsSelected\" Value=\"{Binding IsActive, Mode=TwoWay}\"", xaml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Focusable=\"False\"", Slice(xaml, "x:Name=\"TabsListBox\"", "<!-- Inline capture"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Focusable=\"False\"", Slice(xaml, "x:Name=\"TabsListBox\"", "x:Name=\"CapturePanel\""), StringComparison.Ordinal);
 
         foreach (string automationId in new[]
         {
@@ -99,7 +99,7 @@ public sealed class ReleaseCandidateUiContractTests
         Assert.Contains("<Setter Property=\"Background\" Value=\"{DynamicResource TdSurfaceRaisedBrush}\" />", app, StringComparison.Ordinal);
         Assert.DoesNotContain("<Setter Property=\"Background\" Value=\"White\" />", Slice(app, "x:Key=\"TdComboBox\"", "x:Key=\"TdListItem\""), StringComparison.Ordinal);
 
-        string captionStyle = Slice(container, "x:Key=\"CaptionButtonStyle\"", "x:Key=\"ChromePillButtonStyle\"");
+        string captionStyle = Slice(container, "x:Key=\"CaptionButtonStyle\"", "x:Key=\"ChromeToolButtonStyle\"");
         Assert.Contains("BorderBrush=\"{TemplateBinding BorderBrush}\"", captionStyle, StringComparison.Ordinal);
         Assert.Contains("BorderThickness=\"{TemplateBinding BorderThickness}\"", captionStyle, StringComparison.Ordinal);
     }

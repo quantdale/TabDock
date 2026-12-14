@@ -2,14 +2,15 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:infra="clr-namespace:TabDock.Infrastructure"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d"
+        xmlns:local="clr-namespace:TabDock.Views"
         Title="TabDock"
-        Height="640"
-        Width="900"
-        MinWidth="620"
-        MinHeight="500"
+        Icon="pack://application:,,,/TabDock;component/Assets/tabdock-icon.png"
+        Width="1160"
+        Height="740"
+        MinWidth="860"
+        MinHeight="560"
+        WindowStyle="None"
+        ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource TdWindowBackgroundBrush}"
         Foreground="{DynamicResource TdTextBrush}"
@@ -17,299 +18,543 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
 
-    <Grid Margin="20">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="46"
+                      GlassFrameThickness="0"
+                      ResizeBorderThickness="6"
+                      CornerRadius="0" />
+    </WindowChrome.WindowChrome>
 
-        <Grid Grid.Row="0" Margin="2,0,2,12">
+    <Window.Resources>
+        <Style x:Key="StudioCaptionButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TdTextMutedBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="46" />
+            <Setter Property="FontFamily" Value="{StaticResource TdIconFont}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TdSurfaceInteractiveBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StudioCloseButton" TargetType="Button" BasedOn="{StaticResource StudioCaptionButton}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TdDangerSurfaceBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TdDangerBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TdDangerHoverBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RailItemButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TdTextMutedBrush}" />
+            <Setter Property="BorderThickness" Value="2,0,0,0" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="MinHeight" Value="38" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FontFamily" Value="{StaticResource TdUiFont}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="LedgerRow" TargetType="ListViewItem" BasedOn="{StaticResource TdListItem}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <Border x:Name="Row" Background="Transparent"
+                                BorderBrush="{DynamicResource TdBorderBrush}"
+                                BorderThickness="0,0,0,1" SnapsToDevicePixels="True">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="InspectorActionButton" TargetType="Button" BasedOn="{StaticResource TdToolbarButton}">
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="11,7" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Margin" Value="0,0,0,5" />
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="OuterFrame" BorderBrush="{DynamicResource TdBorderBrush}">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="BorderThickness" Value="1" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                        <Setter Property="BorderThickness" Value="0" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+        <Grid>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="202" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal">
-                <Border Width="40" Height="40" CornerRadius="12"
-                        Background="{DynamicResource TdAccentSoftBrush}"
-                        BorderBrush="{DynamicResource TdAccentBrush}"
-                        BorderThickness="1" Margin="0,0,10,0">
-                    <Grid>
-                        <Border Width="13" Height="13" CornerRadius="3"
-                                Background="{DynamicResource TdAccentBrush}"
-                                HorizontalAlignment="Left" VerticalAlignment="Top"
-                                Margin="8,8,0,0" />
-                        <Border Width="13" Height="13" CornerRadius="3"
-                                Background="{DynamicResource TdAccentTextBrush}"
-                                HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                Margin="0,0,8,8" />
-                    </Grid>
-                </Border>
-                <TextBlock Text="TabDock" Style="{StaticResource TdHeading}" FontSize="22" VerticalAlignment="Center" />
-            </StackPanel>
-
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="Workspaces"
-                        Command="{Binding ShowWorkspacesCommand}"
-                        MinHeight="30" Padding="12,4" Margin="0,0,6,0"
-                        AutomationProperties.AutomationId="DashboardWorkspacesTab"
-                        AutomationProperties.Name="Show workspaces">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsWorkspacesView}" Value="True">
-                                    <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Content="Templates"
-                        Command="{Binding ShowTemplatesCommand}"
-                        MinHeight="30" Padding="12,4" Margin="0,0,6,0"
-                        AutomationProperties.AutomationId="DashboardTemplatesTab"
-                        AutomationProperties.Name="Show templates">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsTemplatesView}" Value="True">
-                                    <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-                <Button Style="{StaticResource TdToolbarButton}"
-                        Content="Settings"
-                        Command="{Binding OpenSettingsCommand}"
-                        MinHeight="30" Padding="10,4"
-                        ToolTip="Settings (Ctrl+,)"
-                        AutomationProperties.AutomationId="LauncherSettingsButton"
-                        AutomationProperties.Name="Open settings" />
-            </StackPanel>
-        </Grid>
-
-        <StackPanel Grid.Row="1">
-        <Border Margin="0,0,0,10" Padding="12,10"
-                Background="{DynamicResource TdWarningSurfaceBrush}"
-                BorderBrush="{DynamicResource TdWarningBorderBrush}" BorderThickness="1" CornerRadius="8"
-                AutomationProperties.AutomationId="PendingRecoveryBanner"
-                AutomationProperties.Name="{Binding PendingRecoveryBannerText}"
-                AutomationProperties.LiveSetting="Assertive"
-                AutomationProperties.HelpText="Inspect pending recovery from a terminal; native recovery is supervised and never automatic.">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding HasPendingRecoveryAttention}" Value="True">
-                            <Setter Property="Visibility" Value="Visible" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Width="28" Height="28" CornerRadius="7"
-                        Background="{DynamicResource TdWarningIconSurfaceBrush}" BorderBrush="{DynamicResource TdWarningBorderBrush}" BorderThickness="1"
-                        Margin="0,0,10,0">
-                    <TextBlock Text="!" Foreground="{DynamicResource TdWarningBrush}"
-                               FontWeight="Bold" FontSize="14"
-                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding PendingRecoveryBannerText}"
-                               Foreground="{DynamicResource TdWarningBrush}"
-                               FontWeight="SemiBold" FontSize="12"
-                               TextWrapping="Wrap"
-                               AutomationProperties.AutomationId="PendingRecoverySummary" />
-                    <WrapPanel Margin="0,4,0,0">
-                        <TextBlock Text="Review: TabDock.exe --pending-recovery"
-                                   Margin="0,0,14,0"
-                                   Foreground="{DynamicResource TdTextMutedBrush}"
-                                   FontFamily="{StaticResource TdMonoFont}" FontSize="11"
-                                   AutomationProperties.AutomationId="PendingRecoveryInspectCommand" />
-                        <TextBlock Text="Recover: TabDock.exe --recover-pending"
-                                   Foreground="{DynamicResource TdTextMutedBrush}"
-                                   FontFamily="{StaticResource TdMonoFont}" FontSize="11"
-                                   AutomationProperties.AutomationId="PendingRecoveryRecoverCommand" />
-                    </WrapPanel>
-                </StackPanel>
-                <Button Grid.Column="2" Style="{StaticResource TdToolbarButton}"
-                        Content="{Binding CopyRecoveryButtonText}"
-                        Command="{Binding CopyRecoveryCommand}"
-                        MinHeight="28" Padding="10,4" Margin="10,0,0,0"
-                        VerticalAlignment="Center"
-                        AutomationProperties.AutomationId="PendingRecoveryCopyCommandButton"
-                        AutomationProperties.Name="Copy pending recovery command" />
-            </Grid>
-        </Border>
-
-        <Border Margin="0,0,0,10" Padding="12,8"
-                Background="{DynamicResource TdAccentSoftBrush}"
-                BorderBrush="{DynamicResource TdAccentBrush}" BorderThickness="1" CornerRadius="8"
-                AutomationProperties.AutomationId="RuleSuggestionBanner"
-                AutomationProperties.Name="{Binding RuleSuggestionText}">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding HasRuleSuggestion}" Value="True">
-                            <Setter Property="Visibility" Value="Visible" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0"
-                           Text="{Binding RuleSuggestionText}"
-                           Foreground="{DynamicResource TdTextBrush}"
-                           FontWeight="SemiBold" FontSize="12"
-                           TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center"
-                           AutomationProperties.AutomationId="RuleSuggestionText" />
-                <Button Grid.Column="1" Style="{StaticResource TdPrimaryButton}"
-                        Content="Capture" MinHeight="28" Padding="10,4" Margin="10,0,0,0"
-                        Command="{Binding AcceptRuleSuggestionCommand}"
-                        AutomationProperties.AutomationId="RuleSuggestionCaptureButton" />
-                <Button Grid.Column="2" Style="{StaticResource TdGhostButton}"
-                        Content="Dismiss" MinHeight="28" Padding="8,4" Margin="4,0,0,0"
-                        Command="{Binding DismissRuleSuggestionCommand}"
-                        AutomationProperties.AutomationId="RuleSuggestionDismissButton" />
-            </Grid>
-        </Border>
-        </StackPanel>
-
-        <Border Grid.Row="2" Style="{StaticResource TdCard}" Padding="14">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <Grid Grid.Row="0" Margin="0,0,0,10">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{Binding SectionHeading}" Style="{StaticResource TdHeading}" FontSize="24" />
-                        <Border Grid.Column="1" Style="{StaticResource TdBadge}" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding SectionCountText}"
-                                       FontFamily="{StaticResource TdMonoFont}"
-                                       Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11" />
-                        </Border>
-                    </Grid>
-                    <WrapPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,10,0,0">
-                        <Button Style="{StaticResource TdSecondaryButton}"
-                                Content="New workspace" MinWidth="116" Margin="0,0,8,0"
-                                Command="{Binding NewGroupCommand}"
-                                AutomationProperties.Name="Create a new workspace" />
-                        <Button Style="{StaticResource TdPrimaryButton}"
-                                MinWidth="200" Margin="0,0,8,0"
-                                Command="{Binding CaptureCommand}"
-                                IsEnabled="{Binding CaptureAllowed}"
-                                AutomationProperties.AutomationId="LauncherCaptureButton"
-                                AutomationProperties.Name="{Binding CaptureButtonText}"
-                                AutomationProperties.HelpText="{Binding CaptureButtonToolTip}"
-                                ToolTip="{Binding CaptureButtonToolTip}"
-                                ToolTipService.ShowOnDisabled="True">
-                            <TextBlock Text="{Binding CaptureButtonText}"
-                                       TextWrapping="Wrap"
-                                       TextAlignment="Center"
-                                       MaxWidth="198" />
-                        </Button>
+            <!-- LEFT INSTRUMENT RAIL -->
+            <Border Grid.Column="0" Background="{DynamicResource TdChromeBrush}"
+                    BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,1,0">
+                <DockPanel>
+                    <!-- Brand identity block -->
+                    <Border DockPanel.Dock="Top" Height="46"
+                            BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1"
+                            Padding="14,0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Setter Property="Visibility" Value="Collapsed" />
+                            <Image Source="pack://application:,,,/TabDock;component/Assets/tabdock-icon.png"
+                                   Width="22" Height="22" Margin="0,0,10,0"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="TABDOCK" FontFamily="{StaticResource TdMonoFont}"
+                                           FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TdTextBrush}" />
+                                <TextBlock Text="{Binding RailMetricsText}" FontFamily="{StaticResource TdMonoFont}"
+                                           FontSize="11" Foreground="{DynamicResource TdTextSubtleBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Bottom utility dock -->
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,1,0,0"
+                            Padding="0,6,0,8">
+                        <StackPanel>
+                            <Button Style="{StaticResource RailItemButton}" Click="OpenPalette_Click"
+                                    ToolTip="Open Command Palette (Ctrl+K)"
+                                    AutomationProperties.AutomationId="LauncherPaletteButton"
+                                    AutomationProperties.Name="Command Palette">
+                                <Grid>
+                                    <TextBlock Text="Command Palette" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource TdKeycap}" HorizontalAlignment="Right">
+                                        <TextBlock Text="Ctrl+K" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                                   Foreground="{DynamicResource TdTextMutedBrush}" />
+                                    </Border>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RailItemButton}" Command="{Binding CycleThemeCommand}"
+                                    ToolTip="Switch theme (Obsidian Dark / Drafting Light / Follow System)"
+                                    AutomationProperties.AutomationId="LauncherThemeButton"
+                                    AutomationProperties.Name="{Binding ActiveThemeLabel}">
+                                <Grid>
+                                    <TextBlock Text="{Binding ActiveThemeLabel}" VerticalAlignment="Center" />
+                                    <TextBlock Text="&#xE793;" FontFamily="{StaticResource TdIconFont}" FontSize="11"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TdTextSubtleBrush}" />
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RailItemButton}" Command="{Binding OpenSettingsCommand}"
+                                    ToolTip="Settings (Ctrl+,)"
+                                    AutomationProperties.AutomationId="LauncherSettingsButton"
+                                    AutomationProperties.Name="Settings">
+                                <Grid>
+                                    <TextBlock Text="Settings" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource TdKeycap}" HorizontalAlignment="Right">
+                                        <TextBlock Text="Ctrl+," FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                                   Foreground="{DynamicResource TdTextMutedBrush}" />
+                                    </Border>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource RailItemButton}" Command="{Binding ExitCommand}"
+                                    AutomationProperties.AutomationId="LauncherExitButton"
+                                    AutomationProperties.Name="Exit TabDock">
+                                <TextBlock Text="Exit TabDock" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Primary navigation -->
+                    <StackPanel Margin="0,12,0,0">
+                        <TextBlock Text="INSTRUMENTS" Style="{StaticResource TdEyebrow}" Margin="14,0,14,8" />
+
+                        <Button Command="{Binding ShowWorkspacesCommand}"
+                                AutomationProperties.AutomationId="DashboardWorkspacesTab"
+                                AutomationProperties.Name="Workspaces">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource RailItemButton}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsWorkspacesView}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </StackPanel.Style>
-                            <Button Style="{StaticResource TdGhostButton}"
-                                    Content="Restore" MinHeight="30" Padding="8,4" Margin="0,0,4,0"
-                                    Command="{Binding RestoreGroupCommand}"
-                                    CommandParameter="{Binding SelectedGroup}"
-                                    AutomationProperties.AutomationId="DashboardRestoreSelectedButton" />
-                            <Button Style="{StaticResource TdGhostButton}"
-                                    Content="Rename" MinHeight="30" Padding="8,4" Margin="0,0,4,0"
-                                    Command="{Binding BeginRenameGroupCommand}"
-                                    CommandParameter="{Binding SelectedGroup}"
-                                    AutomationProperties.AutomationId="DashboardRenameSelectedButton" />
-                            <Button Style="{StaticResource TdGhostButton}"
-                                    Content="Save as template" MinHeight="30" Padding="8,4" Margin="0,0,4,0"
-                                    Command="{Binding SaveGroupAsTemplateCommand}"
-                                    CommandParameter="{Binding SelectedGroup}"
-                                    AutomationProperties.AutomationId="DashboardSaveTemplateButton" />
-                            <Button Style="{StaticResource TdGhostButton}"
-                                    Content="Delete" MinHeight="30" Padding="8,4"
-                                    Command="{Binding DeleteGroupCommand}"
-                                    CommandParameter="{Binding SelectedGroup}"
-                                    AutomationProperties.AutomationId="DashboardDeleteSelectedButton" />
-                        </StackPanel>
-                    </WrapPanel>
-                </Grid>
+                            </Button.Style>
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="01" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                               Foreground="{DynamicResource TdTextSubtleBrush}" Margin="0,0,9,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Workspaces" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Groups.Count}" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TdTextSubtleBrush}" />
+                            </Grid>
+                        </Button>
 
-                <!-- Inline rename bar (shown only when renaming a workspace or template) -->
-                <Border Grid.Row="1" Margin="0,0,0,8" Padding="8,6" CornerRadius="6"
-                        Background="{DynamicResource TdSurfaceRaisedBrush}"
-                        BorderBrush="{DynamicResource TdBorderStrongBrush}" BorderThickness="1">
-                    <Border.Style>
-                        <Style TargetType="Border">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsRenaming}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
+                        <Button Command="{Binding ShowDesktopCommand}"
+                                AutomationProperties.AutomationId="DashboardDesktopTab"
+                                AutomationProperties.Name="Live Desktop">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource RailItemButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDesktopView}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="02" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                               Foreground="{DynamicResource TdTextSubtleBrush}" Margin="0,0,9,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Live Desktop" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource TdIconFont}" FontSize="11"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TdTextSubtleBrush}" />
+                            </Grid>
+                        </Button>
+
+                        <Button Command="{Binding ShowTemplatesCommand}"
+                                AutomationProperties.AutomationId="DashboardTemplatesTab"
+                                AutomationProperties.Name="Templates">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource RailItemButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsTemplatesView}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="03" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                               Foreground="{DynamicResource TdTextSubtleBrush}" Margin="0,0,9,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Templates" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Templates.Count}" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TdTextSubtleBrush}" />
+                            </Grid>
+                        </Button>
+
+                        <Button Command="{Binding ShowRulesCommand}"
+                                AutomationProperties.AutomationId="DashboardRulesTab"
+                                AutomationProperties.Name="Rules">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource RailItemButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsRulesView}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="04" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                               Foreground="{DynamicResource TdTextSubtleBrush}" Margin="0,0,9,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Rules" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Rules.Count}" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TdTextSubtleBrush}" />
+                            </Grid>
+                        </Button>
+
+                        <Border Height="1" Background="{DynamicResource TdBorderBrush}" Margin="14,14" />
+
+                        <Button Command="{Binding NewGroupCommand}" Margin="10,0"
+                                Style="{StaticResource TdSecondaryButton}"
+                                HorizontalContentAlignment="Stretch" Padding="10,7"
+                                AutomationProperties.AutomationId="LauncherNewWorkspaceButton"
+                                AutomationProperties.Name="Create a new workspace">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="+ New workspace" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Text="Ctrl+N" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                           Foreground="{DynamicResource TdTextSubtleBrush}" Margin="6,0,0,0"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- RIGHT MAIN STAGE -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="46" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="28" />
+                </Grid.RowDefinitions>
+
+                <!-- TOP INTEGRATED HEADER & CHROME BAR -->
+                <Border Grid.Row="0" Background="{DynamicResource TdChromeBrush}"
+                        BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1">
                     <Grid>
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="DashboardRenameBox" Grid.Column="0"
-                                 Style="{StaticResource TdTextBox}"
-                                 Text="{Binding RenameDraft, UpdateSourceTrigger=PropertyChanged}"
-                                 MinHeight="28" Padding="8,4"
-                                 KeyDown="DashboardRenameBox_KeyDown"
-                                 AutomationProperties.AutomationId="DashboardRenameBox"
-                                 AutomationProperties.Name="New name" />
-                        <Button Grid.Column="1" Style="{StaticResource TdPrimaryButton}"
-                                Content="Save" MinHeight="28" Padding="10,4" Margin="6,0,0,0"
-                                Command="{Binding CommitRenameCommand}" />
-                        <Button Grid.Column="2" Style="{StaticResource TdGhostButton}"
-                                Content="Cancel" MinHeight="28" Padding="8,4" Margin="4,0,0,0"
-                                Command="{Binding CancelRenameCommand}" />
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,8,0">
+                            <TextBlock Text="{Binding SectionEyebrow}" Style="{StaticResource TdEyebrow}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding SectionCountText}" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                       Foreground="{DynamicResource TdTextMutedBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <!-- Integrated instant filter -->
+                        <Grid Grid.Column="1" VerticalAlignment="Center" MaxWidth="240" MinWidth="135" HorizontalAlignment="Stretch" Margin="0,0,8,0"
+                              WindowChrome.IsHitTestVisibleInChrome="True">
+                            <TextBox x:Name="RegisterSearch" Style="{StaticResource TdTextBox}"
+                                     MinHeight="28" Height="28" Padding="8,3,26,3" FontSize="12"
+                                     TextChanged="RegisterSearch_TextChanged"
+                                     AutomationProperties.AutomationId="LauncherSearchBox"
+                                     AutomationProperties.Name="Filter register" />
+                            <TextBlock Text="Filter… (Ctrl+F)" FontSize="11.5"
+                                       Foreground="{DynamicResource TdTextSubtleBrush}"
+                                       Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=RegisterSearch}" Value="">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Button Content="×" Click="ClearFind_Click"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Width="22" Height="22" MinHeight="22" Padding="0" Margin="0,0,3,0"
+                                    ToolTip="Clear filter"
+                                    AutomationProperties.AutomationId="ClearFindButton"
+                                    AutomationProperties.Name="Clear filter">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=RegisterSearch}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </Grid>
+
+                        <!-- Primary Capture CTA -->
+                        <Button Grid.Column="2" Style="{StaticResource TdPrimaryButton}"
+                                Content="{Binding CaptureButtonText}"
+                                Command="{Binding CaptureCommand}"
+                                IsEnabled="{Binding CaptureAllowed}"
+                                ToolTip="{Binding CaptureButtonToolTip}"
+                                ToolTipService.ShowOnDisabled="True"
+                                MinHeight="28" Height="28" Padding="10,0" FontSize="11.5"
+                                VerticalAlignment="Center" Margin="0,0,8,0"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                AutomationProperties.AutomationId="LauncherCaptureButton"
+                                AutomationProperties.Name="{Binding CaptureButtonText}"
+                                AutomationProperties.HelpText="{Binding CaptureButtonToolTip}" />
+
+                        <!-- Window caption controls -->
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Stretch">
+                            <Border Width="1" Background="{DynamicResource TdBorderBrush}" Margin="0,10" />
+                            <Button Style="{StaticResource StudioCaptionButton}" Content="&#xE949;" Click="Minimize_Click" ToolTip="Minimize"
+                                    AutomationProperties.AutomationId="LauncherMinimizeButton"
+                                    AutomationProperties.Name="Minimize TabDock" />
+                            <Button x:Name="MaximizeButton" Style="{StaticResource StudioCaptionButton}" Content="&#xE739;" Click="Maximize_Click" ToolTip="Maximize"
+                                    AutomationProperties.AutomationId="LauncherMaximizeButton"
+                                    AutomationProperties.Name="Maximize or restore TabDock" />
+                            <Button Style="{StaticResource StudioCloseButton}" Content="&#xE106;" Click="Close_Click" ToolTip="Close"
+                                    AutomationProperties.AutomationId="LauncherCloseButton"
+                                    AutomationProperties.Name="Close TabDock" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
-                <!-- Workspaces View -->
+                <!-- REAL SAFETY / CONSENT BANNERS & INLINE RENAME -->
+                <StackPanel Grid.Row="1">
+                    <Border Padding="16,9" Background="{DynamicResource TdWarningSurfaceBrush}"
+                            BorderBrush="{DynamicResource TdWarningBorderBrush}" BorderThickness="3,0,0,1"
+                            AutomationProperties.AutomationId="PendingRecoveryBanner"
+                            AutomationProperties.LiveSetting="Assertive">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasPendingRecoveryAttention}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource TdToolbarButton}"
+                                    Content="{Binding CopyRecoveryButtonText}" Command="{Binding CopyRecoveryCommand}"
+                                    Margin="12,0,0,0" VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="PendingRecoveryCopyCommandButton" />
+                            <StackPanel>
+                                <TextBlock Text="{Binding PendingRecoveryBannerText}" TextWrapping="Wrap"
+                                           FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource TdWarningBrush}"
+                                           AutomationProperties.AutomationId="PendingRecoverySummary" />
+                                <WrapPanel Margin="0,3,0,0">
+                                    <TextBlock Text="TabDock.exe --pending-recovery" Style="{StaticResource TdEyebrow}" Margin="0,0,16,0"
+                                               AutomationProperties.AutomationId="PendingRecoveryInspectCommand" />
+                                    <TextBlock Text="TabDock.exe --recover-pending" Style="{StaticResource TdEyebrow}"
+                                               AutomationProperties.AutomationId="PendingRecoveryRecoverCommand" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Padding="16,8" Background="{DynamicResource TdAccentSoftBrush}"
+                            BorderBrush="{DynamicResource TdAccentBrush}" BorderThickness="3,0,0,1"
+                            AutomationProperties.AutomationId="RuleSuggestionBanner">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasRuleSuggestion}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Dismiss" Style="{StaticResource TdGhostButton}"
+                                    Command="{Binding DismissRuleSuggestionCommand}" MinHeight="26"
+                                    AutomationProperties.AutomationId="RuleSuggestionDismissButton" />
+                            <Button DockPanel.Dock="Right" Content="Capture" Style="{StaticResource TdPrimaryButton}"
+                                    Command="{Binding AcceptRuleSuggestionCommand}" MinHeight="26" Margin="8,0,4,0"
+                                    AutomationProperties.AutomationId="RuleSuggestionCaptureButton" />
+                            <TextBlock Text="{Binding RuleSuggestionText}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="RuleSuggestionText" />
+                        </DockPanel>
+                    </Border>
+
+                    <Border Padding="16,8" Background="{DynamicResource TdSurfaceRaisedBrush}"
+                            BorderBrush="{DynamicResource TdBorderStrongBrush}" BorderThickness="0,0,0,1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsRenaming}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" Text="RENAME" Style="{StaticResource TdEyebrow}"
+                                       VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <Button DockPanel.Dock="Right" Content="Cancel" Style="{StaticResource TdGhostButton}"
+                                    Command="{Binding CancelRenameCommand}" MinHeight="28" Margin="4,0,0,0" />
+                            <Button DockPanel.Dock="Right" Content="Save" Style="{StaticResource TdPrimaryButton}"
+                                    Command="{Binding CommitRenameCommand}" MinHeight="28" Margin="8,0,0,0" />
+                            <TextBox x:Name="DashboardRenameBox" Style="{StaticResource TdTextBox}" MinHeight="28"
+                                     Text="{Binding RenameDraft, UpdateSourceTrigger=PropertyChanged}"
+                                     KeyDown="DashboardRenameBox_KeyDown"
+                                     AutomationProperties.AutomationId="DashboardRenameBox"
+                                     AutomationProperties.Name="New name" />
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- VIEW 01: WORKSPACES MASTER-DETAIL REGISTER -->
                 <Grid Grid.Row="2">
                     <Grid.Style>
                         <Style TargetType="Grid">
@@ -321,76 +566,461 @@
                             </Style.Triggers>
                         </Style>
                     </Grid.Style>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.25*" />
+                        <ColumnDefinition Width="0.85*" MaxWidth="360" />
+                    </Grid.ColumnDefinitions>
 
-                    <ListView x:Name="GroupsListView"
-                              ItemsSource="{Binding Groups}"
-                              SelectedItem="{Binding SelectedGroup}"
-                              AutomationProperties.Name="Workspaces"
-                              AutomationProperties.HelpText="Select a workspace, then press Enter or double-click to open it."
-                              BorderThickness="0"
-                              Background="Transparent"
-                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                              VirtualizingPanel.IsVirtualizing="True"
-                              VirtualizingPanel.VirtualizationMode="Recycling">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem" BasedOn="{StaticResource TdListItem}">
-                                <Setter Property="Padding" Value="12,10" />
-                                <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='Workspace {0}'}" />
-                                <Setter Property="AutomationProperties.HelpText" Value="Press Enter or double-click to open this workspace." />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                    <!-- Left Workspace Ledger -->
+                    <DockPanel Grid.Column="0">
+                        <Border DockPanel.Dock="Top" Padding="20,10" BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1"
+                                Background="{DynamicResource TdSurfaceBrush}">
+                            <Grid>
+                                <TextBlock Text="WORKSPACE" Style="{StaticResource TdEyebrow}" />
+                                <TextBlock Text="ACTION" Style="{StaticResource TdEyebrow}" HorizontalAlignment="Right" Margin="0,0,14,0" />
+                            </Grid>
+                        </Border>
+                        <Grid>
+                            <ListView x:Name="GroupsListView"
+                                      ItemsSource="{Binding Groups}"
+                                      SelectedItem="{Binding SelectedGroup}"
+                                      ItemContainerStyle="{StaticResource LedgerRow}"
+                                      Background="Transparent" BorderThickness="0"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      VirtualizingPanel.IsVirtualizing="True"
+                                      AutomationProperties.Name="Workspaces">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid MinHeight="64">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="3" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Background="{Binding AccentColor, Converter={StaticResource ColorToBrushConverter}}"
+                                                    Margin="0,10" />
+                                            <StackPanel Grid.Column="1" Margin="17,11,12,11" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TdTextBrush}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding WorkspaceStatusSummary}" FontFamily="{StaticResource TdMonoFont}"
+                                                           FontSize="11" Foreground="{DynamicResource TdTextMutedBrush}" Margin="0,3,0,0" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource TdToolbarButton}"
+                                                    Content="Open ↗" MinHeight="28" Padding="10,3" Margin="0,0,16,0"
+                                                    VerticalAlignment="Center"
+                                                    Command="{Binding DataContext.OpenSelectedGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"
+                                                    AutomationProperties.Name="{Binding Name, StringFormat='Open {0} workspace'}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
 
-                                    <Border Grid.Column="0" Width="40" Height="40" CornerRadius="11"
-                                            Background="{Binding AccentColor, Converter={StaticResource ColorToBrushConverter}}"
-                                            Margin="0,0,12,0">
-                                        <TextBlock Text="&#xE8F1;" FontFamily="{StaticResource TdIconFont}" FontSize="18" Foreground="{DynamicResource TdAccentGlyphForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Groups.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="No workspaces yet" FontSize="15" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Foreground="{DynamicResource TdTextMutedBrush}"
+                                           AutomationProperties.AutomationId="LauncherEmptyStateHeading" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                                    <Button Content="+ New workspace" Style="{StaticResource TdPrimaryButton}"
+                                            Command="{Binding NewGroupCommand}" Margin="0,0,8,0" />
+                                    <Button Content="Browse Live Desktop" Style="{StaticResource TdSecondaryButton}"
+                                            Command="{Binding ShowDesktopCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock Text="No workspaces match filter" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TdTextMutedBrush}" FontSize="13.5" FontWeight="SemiBold"
+                                       IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsFilteredGroupsEmpty}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </DockPanel>
 
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TdTextBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding WorkspaceStatusSummary}" Margin="0,2,0,0" FontSize="11"
-                                                   Foreground="{DynamicResource TdTextMutedBrush}" />
+                    <!-- Right Workspace Inspector -->
+                    <Border Grid.Column="1" Background="{DynamicResource TdSurfaceBrush}"
+                            BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1,0,0,0">
+                        <Grid>
+                            <TextBlock Text="Select a workspace" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedGroup}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+
+                            <DockPanel>
+                                <DockPanel.Style>
+                                    <Style TargetType="DockPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedGroup}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DockPanel.Style>
+
+                                <!-- Top Inspector Header + Accent Palette -->
+                                <StackPanel DockPanel.Dock="Top">
+                                    <Border Height="3" Background="{Binding SelectedGroup.AccentColor, Converter={StaticResource ColorToBrushConverter}}" />
+                                    <StackPanel Margin="20,16,20,14">
+                                        <TextBlock Text="INSPECTOR" Style="{StaticResource TdEyebrow}" Margin="0,0,0,6" />
+                                        <TextBlock Text="{Binding SelectedGroup.Name}" FontSize="22" FontWeight="SemiBold"
+                                                   FontFamily="{StaticResource TdDisplayFont}" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding SelectedGroup.WorkspaceStatusSummary}"
+                                                   FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                                   Foreground="{DynamicResource TdTextMutedBrush}" Margin="0,4,0,12" />
+
+                                        <!-- Curated studio accent swatches -->
+                                        <ItemsControl ItemsSource="{Binding AccentSwatches}" Margin="0,0,0,14">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Width="22" Height="22" MinHeight="22" Padding="0" Margin="0,0,4,0"
+                                                            Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                                            ToolTip="{Binding Name}"
+                                                            AutomationProperties.Name="{Binding Name, StringFormat='Set workspace accent to {0}'}"
+                                                            Command="{Binding DataContext.SetGroupAccentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}">
+                                                        <Button.Template>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border x:Name="Ring" Width="22" Height="22" Padding="2" CornerRadius="3"
+                                                                        Background="Transparent" BorderThickness="1.5">
+                                                                    <Border.Style>
+                                                                        <Style TargetType="Border">
+                                                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdTextBrush}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Border.Style>
+                                                                    <Border x:Name="Swatch" CornerRadius="2"
+                                                                            Background="{Binding Hex, Converter={StaticResource ColorToBrushConverter}}"
+                                                                            BorderBrush="{DynamicResource TdBorderStrongBrush}" BorderThickness="1" />
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="Swatch" Property="BorderBrush" Value="{DynamicResource TdTextBrush}" />
+                                                                    </Trigger>
+                                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                        <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Button.Template>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <Button Content="Open workspace ↗" Style="{StaticResource TdPrimaryButton}"
+                                                Command="{Binding OpenSelectedGroupCommand}"
+                                                CommandParameter="{Binding SelectedGroup}" />
                                     </StackPanel>
+                                    <Border Height="1" Background="{DynamicResource TdBorderBrush}" />
+                                    <TextBlock Text="WINDOWS" Style="{StaticResource TdEyebrow}" Margin="20,10,20,6" />
+                                </StackPanel>
 
-                                    <Button Grid.Column="2" Style="{StaticResource TdToolbarButton}"
-                                            Content="Open ↗" MinWidth="78" Margin="12,0,0,0"
-                                            Command="{Binding DataContext.OpenSelectedGroupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding}"
-                                            AutomationProperties.Name="{Binding Name, StringFormat='Open {0} workspace'}"
-                                            ToolTip="Open this workspace" />
-                                </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+                                <!-- Bottom Action Dock -->
+                                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,1,0,0"
+                                        Padding="20,12">
+                                    <StackPanel>
+                                        <Button Style="{StaticResource InspectorActionButton}" Content="Restore saved windows"
+                                                Command="{Binding RestoreGroupCommand}" CommandParameter="{Binding SelectedGroup}"
+                                                AutomationProperties.AutomationId="DashboardRestoreSelectedButton" />
+                                        <Button Style="{StaticResource InspectorActionButton}" Content="Save as template"
+                                                Command="{Binding SaveGroupAsTemplateCommand}" CommandParameter="{Binding SelectedGroup}"
+                                                AutomationProperties.AutomationId="DashboardSaveTemplateButton" />
+                                        <Grid Margin="0,4,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="6" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource TdGhostButton}" Content="Rename"
+                                                    Command="{Binding BeginRenameGroupCommand}" CommandParameter="{Binding SelectedGroup}"
+                                                    AutomationProperties.AutomationId="DashboardRenameSelectedButton" />
+                                            <Button Grid.Column="2" Style="{StaticResource TdDangerButton}" Content="Delete"
+                                                    MinHeight="30" Padding="8,4"
+                                                    Command="{Binding DeleteGroupCommand}" CommandParameter="{Binding SelectedGroup}"
+                                                    AutomationProperties.AutomationId="DashboardDeleteSelectedButton" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
 
-                    <TextBlock Text="No workspaces yet"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               AutomationProperties.AutomationId="LauncherEmptyStateHeading">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource TdSubheading}">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Groups.Count}" Value="0">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
+                                <!-- Live Members + Saved Tabs List -->
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="20,0">
+                                    <StackPanel>
+                                        <ItemsControl ItemsSource="{Binding SelectedGroupMembers}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1" Padding="0,8">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="24" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid Grid.Column="0" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                <TextBlock Style="{StaticResource TdWindowIconFallback}" FontSize="13" />
+                                                                <Image Source="{Binding Icon}" Width="16" Height="16" />
+                                                            </Grid>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,6,0">
+                                                                <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
+                                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                                                <TextBlock Text="{Binding ExeName}" FontFamily="{StaticResource TdMonoFont}"
+                                                                           FontSize="11" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Button Style="{StaticResource TdGhostButton}" Content="↗" ToolTip="Focus window"
+                                                                        MinHeight="24" Width="26" Padding="0" FontSize="11"
+                                                                        AutomationProperties.Name="{Binding Title, StringFormat='Focus {0}'}"
+                                                                        Command="{Binding DataContext.FocusMemberCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}" />
+                                                                <Button Style="{StaticResource TdGhostButton}" Content="×" ToolTip="Pop out"
+                                                                        MinHeight="24" Width="24" Padding="0" FontSize="13"
+                                                                        AutomationProperties.Name="{Binding Title, StringFormat='Pop out {0}'}"
+                                                                        Command="{Binding DataContext.PopOutMemberCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- Saved restorable tabs preview when no live windows -->
+                                        <StackPanel Margin="0,10,0,0">
+                                            <StackPanel.Style>
+                                                <Style TargetType="StackPanel">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasSelectedGroupSavedTabs}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
+                                            <TextBlock Text="SAVED FOR RESTORE" Style="{StaticResource TdEyebrow}" Margin="0,0,0,6" />
+                                            <ItemsControl ItemsSource="{Binding SelectedGroupSavedTabs}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1" Padding="0,7">
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding OriginalTitle}" FontSize="11.5"
+                                                                           Foreground="{DynamicResource TdTextMutedBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{Binding ExePath}" FontFamily="{StaticResource TdMonoFont}"
+                                                                           FontSize="11" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Grid>
+                    </Border>
                 </Grid>
 
-                <!-- Templates View -->
+                <!-- VIEW 02: LIVE DESKTOP WINDOW RADAR -->
+                <Grid Grid.Row="2">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDesktopView}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.25*" />
+                        <ColumnDefinition Width="0.8*" MaxWidth="330" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Live Windows Radar -->
+                    <DockPanel Grid.Column="0">
+                        <Border DockPanel.Dock="Top" Padding="20,8" Background="{DynamicResource TdSurfaceBrush}"
+                                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource TdToolbarButton}" Content="Refresh" MinHeight="26" Padding="10,2"
+                                            Command="{Binding RefreshDesktopRadarCommand}" Margin="0,0,6,0"
+                                            AutomationProperties.AutomationId="DesktopRadarRefreshButton"
+                                            AutomationProperties.Name="Refresh open desktop windows" />
+                                    <Button Style="{StaticResource TdGhostButton}" Content="Select visible" MinHeight="26" Padding="8,2"
+                                            Command="{Binding DesktopRadar.SelectAllVisibleCommand}" Margin="0,0,4,0"
+                                            AutomationProperties.Name="Select all visible desktop windows" />
+                                    <Button Style="{StaticResource TdGhostButton}" Content="Clear" MinHeight="26" Padding="8,2"
+                                            Command="{Binding DesktopRadar.ClearSelectionCommand}"
+                                            AutomationProperties.Name="Clear desktop window selection" />
+                                </StackPanel>
+                                <TextBlock Text="OPEN DESKTOP WINDOWS" Style="{StaticResource TdEyebrow}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+
+                        <Grid>
+                        <ListBox x:Name="DesktopRadarList"
+                                 ItemsSource="{Binding DesktopRadar.FilteredWindows}"
+                                 infra:CaptureSelection.EnableRowKeyboard="True"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling"
+                                 AutomationProperties.AutomationId="DesktopRadarList"
+                                 AutomationProperties.Name="Open desktop windows">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1" Padding="20,9">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="28" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox Grid.Column="0" Style="{StaticResource TdCheckBox}"
+                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                      VerticalAlignment="Center" Margin="0,0,12,0"
+                                                      AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}" />
+                                            <Grid Grid.Column="1" Width="20" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource TdWindowIconFallback}" FontSize="14" />
+                                                <Image Source="{Binding Icon}" Width="18" Height="18" />
+                                            </Grid>
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,0,0">
+                                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                                <TextBlock Text="{Binding ExePath}" FontFamily="{StaticResource TdMonoFont}"
+                                                           FontSize="11" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                           TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding ExePath}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DesktopRadar.HasFilteredWindows}" Value="False">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="{Binding DesktopRadar.EmptyFilterHeading}" HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TdTextMutedBrush}" FontSize="14" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding DesktopRadar.EmptyFilterText}" HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource TdTextSubtleBrush}" FontSize="11.5" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </DockPanel>
+
+                    <!-- Right Docking Bay -->
+                    <Border Grid.Column="1" Background="{DynamicResource TdSurfaceBrush}"
+                            BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1,0,0,0" Padding="20,16">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top">
+                                <TextBlock Text="DOCKING BAY" Style="{StaticResource TdEyebrow}" Margin="0,0,0,6" />
+                                <TextBlock Text="Route Windows" FontSize="20" FontWeight="SemiBold"
+                                           FontFamily="{StaticResource TdDisplayFont}" Margin="0,0,0,16" />
+
+                                <TextBlock Text="DESTINATION WORKSPACE" Style="{StaticResource TdEyebrow}" Margin="0,0,0,6" />
+                                <ComboBox Style="{StaticResource TdComboBox}"
+                                          ItemsSource="{Binding DesktopRadar.Groups}"
+                                          SelectedItem="{Binding DesktopRadar.SelectedGroupOption, Mode=TwoWay}"
+                                          Margin="0,0,0,16"
+                                          AutomationProperties.AutomationId="DesktopRadarDestinationCombo"
+                                          AutomationProperties.Name="Destination workspace">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+
+                                <CheckBox Style="{StaticResource TdCheckBox}"
+                                          Content="Open side-by-side split (2+ windows)"
+                                          IsChecked="{Binding DockAsSplit, Mode=TwoWay}"
+                                          FontSize="12.5" Margin="0,0,0,20" />
+                            </StackPanel>
+
+                            <StackPanel DockPanel.Dock="Bottom">
+                                <TextBlock Text="{Binding DesktopRadar.SelectionSummary}"
+                                           FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                           Foreground="{DynamicResource TdTextMutedBrush}" Margin="0,0,0,10" />
+                                <Button Content="Dock selected →" Style="{StaticResource TdPrimaryButton}"
+                                        Command="{Binding DockDesktopSelectedCommand}"
+                                        IsEnabled="{Binding CaptureAllowed}" MinHeight="36"
+                                        AutomationProperties.AutomationId="DesktopRadarDockButton"
+                                        AutomationProperties.Name="Dock selected windows" />
+                            </StackPanel>
+                            <Grid />
+                        </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- VIEW 03: TEMPLATES BLUEPRINT LIBRARY -->
                 <Grid Grid.Row="2">
                     <Grid.Style>
                         <Style TargetType="Grid">
@@ -402,127 +1032,382 @@
                             </Style.Triggers>
                         </Style>
                     </Grid.Style>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.25*" />
+                        <ColumnDefinition Width="0.85*" MaxWidth="360" />
+                    </Grid.ColumnDefinitions>
 
-                    <ListView x:Name="TemplatesListView"
-                              ItemsSource="{Binding Templates}"
-                              SelectedItem="{Binding SelectedTemplate}"
-                              AutomationProperties.AutomationId="TemplatesListView"
-                              AutomationProperties.Name="Templates"
-                              BorderThickness="0"
-                              Background="Transparent"
-                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                              VirtualizingPanel.IsVirtualizing="True"
-                              VirtualizingPanel.VirtualizationMode="Recycling">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem" BasedOn="{StaticResource TdListItem}">
-                                <Setter Property="Padding" Value="12,10" />
-                                <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='Template {0}'}" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                    <DockPanel Grid.Column="0">
+                        <Border DockPanel.Dock="Top" Padding="20,10" Background="{DynamicResource TdSurfaceBrush}"
+                                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1">
+                            <TextBlock Text="TEMPLATE / SLOTS" Style="{StaticResource TdEyebrow}" />
+                        </Border>
+                        <Grid>
+                            <ListView x:Name="TemplatesListView"
+                                      ItemsSource="{Binding Templates}"
+                                      SelectedItem="{Binding SelectedTemplate}"
+                                      ItemContainerStyle="{StaticResource LedgerRow}"
+                                      Background="Transparent" BorderThickness="0"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      AutomationProperties.AutomationId="TemplatesListView"
+                                      AutomationProperties.Name="Templates">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid MinHeight="64">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="3" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Background="{Binding AccentColor, Converter={StaticResource ColorToBrushConverter}}" Margin="0,10" />
+                                            <StackPanel Grid.Column="1" Margin="17,11" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SlotCountSummary}" FontFamily="{StaticResource TdMonoFont}"
+                                                           FontSize="11" Foreground="{DynamicResource TdTextMutedBrush}" Margin="0,3,0,0" />
+                                            </StackPanel>
+                                            <Border Grid.Column="2" Style="{StaticResource TdBadge}" VerticalAlignment="Center" Margin="0,0,16,0">
+                                                <TextBlock Text="{Binding PreferredLayoutPreset}" FontFamily="{StaticResource TdMonoFont}"
+                                                           FontSize="11" Foreground="{DynamicResource TdTextMutedBrush}" />
+                                            </Border>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <TextBlock Text="No templates yet" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TdTextMutedBrush}" FontSize="14" FontWeight="SemiBold"
+                                       AutomationProperties.AutomationId="TemplatesEmptyStateHeading">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Templates.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="No templates match filter" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TdTextMutedBrush}" FontSize="13.5" FontWeight="SemiBold"
+                                       IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsFilteredTemplatesEmpty}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </DockPanel>
 
-                                    <Border Grid.Column="0" Width="40" Height="40" CornerRadius="11"
-                                            Background="{Binding AccentColor, Converter={StaticResource ColorToBrushConverter}}"
-                                            Margin="0,0,12,0">
-                                        <TextBlock Text="&#xE8A1;" FontFamily="{StaticResource TdIconFont}" FontSize="18" Foreground="{DynamicResource TdAccentGlyphForegroundBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
+                    <Border Grid.Column="1" Background="{DynamicResource TdSurfaceBrush}"
+                            BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1,0,0,0">
+                        <Grid>
+                            <TextBlock Text="Select a template" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedTemplate}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
 
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TdTextBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding SlotCountSummary}" Margin="0,2,0,0" FontSize="11"
-                                                   Foreground="{DynamicResource TdTextMutedBrush}" />
+                            <DockPanel>
+                                <DockPanel.Style>
+                                    <Style TargetType="DockPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedTemplate}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DockPanel.Style>
+                                <StackPanel DockPanel.Dock="Top">
+                                    <Border Height="3" Background="{Binding SelectedTemplate.AccentColor, Converter={StaticResource ColorToBrushConverter}}" />
+                                    <StackPanel Margin="20,16,20,14">
+                                        <TextBlock Text="BLUEPRINT" Style="{StaticResource TdEyebrow}" Margin="0,0,0,6" />
+                                        <TextBlock Text="{Binding SelectedTemplate.Name}" FontSize="22" FontWeight="SemiBold"
+                                                   FontFamily="{StaticResource TdDisplayFont}" TextWrapping="Wrap" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,14">
+                                            <TextBlock Text="{Binding SelectedTemplate.SlotCountSummary}" FontFamily="{StaticResource TdMonoFont}"
+                                                       FontSize="11" Foreground="{DynamicResource TdTextMutedBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Text=" · " Foreground="{DynamicResource TdTextSubtleBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding SelectedTemplate.PreferredLayoutPreset}" FontFamily="{StaticResource TdMonoFont}"
+                                                       FontSize="11" Foreground="{DynamicResource TdAccentTextBrush}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <Button Content="Restore template ↗" Style="{StaticResource TdPrimaryButton}"
+                                                Command="{Binding RestoreTemplateCommand}" CommandParameter="{Binding SelectedTemplate}" />
                                     </StackPanel>
+                                    <Border Height="1" Background="{DynamicResource TdBorderBrush}" />
+                                    <TextBlock Text="APPLICATION SLOTS" Style="{StaticResource TdEyebrow}" Margin="20,10,20,6" />
+                                </StackPanel>
 
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                        <Button Style="{StaticResource TdSecondaryButton}"
-                                                Content="Restore" MinWidth="68" Margin="0,0,6,0"
-                                                Command="{Binding DataContext.RestoreTemplateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding}"
-                                                AutomationProperties.Name="{Binding Name, StringFormat='Restore {0} template'}" />
-                                        <Button Style="{StaticResource TdGhostButton}"
-                                                Content="Rename" MinHeight="28" Padding="8,4" Margin="0,0,4,0"
-                                                Command="{Binding DataContext.BeginRenameTemplateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding}" />
-                                        <Button Style="{StaticResource TdGhostButton}"
-                                                Content="Delete" MinHeight="28" Padding="8,4"
-                                                Command="{Binding DataContext.DeleteTemplateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding}" />
-                                    </StackPanel>
-                                </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
+                                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,1,0,0" Padding="20,12">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Grid.Column="0" Content="Rename" Style="{StaticResource TdGhostButton}"
+                                                Command="{Binding BeginRenameTemplateCommand}" CommandParameter="{Binding SelectedTemplate}" />
+                                        <Button Grid.Column="2" Content="Delete" Style="{StaticResource TdDangerButton}" MinHeight="30" Padding="8,4"
+                                                Command="{Binding DeleteTemplateCommand}" CommandParameter="{Binding SelectedTemplate}" />
+                                    </Grid>
+                                </Border>
 
-                    <TextBlock Text="No templates yet"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               AutomationProperties.AutomationId="TemplatesEmptyStateHeading">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource TdSubheading}">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Templates.Count}" Value="0">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20,0">
+                                    <ItemsControl ItemsSource="{Binding SelectedTemplate.Slots}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1" Padding="0,8">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding DisplayLabel}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding ExePath}" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                                                   Foreground="{DynamicResource TdTextSubtleBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ExePath}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Grid>
+                    </Border>
                 </Grid>
-            </Grid>
-        </Border>
 
-        <Grid Grid.Row="3" Margin="2,10,2,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <TextBlock Text="{Binding CaptureAdmissionReason}"
-                           Foreground="{DynamicResource TdWarningBrush}"
-                           TextWrapping="Wrap" FontSize="11"
-                           AutomationProperties.AutomationId="CaptureAdmissionStatus"
-                           AutomationProperties.LiveSetting="Polite">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
+                <!-- VIEW 04: AUTOMATION RULES -->
+                <Grid Grid.Row="2">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
                             <Setter Property="Visibility" Value="Collapsed" />
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding CaptureAdmissionBlocked}" Value="True">
+                                <DataTrigger Binding="{Binding IsRulesView}" Value="True">
                                     <Setter Property="Visibility" Value="Visible" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-                <TextBlock Text="{Binding TabNavigationAvailabilityText}"
-                           Foreground="{DynamicResource TdWarningBrush}" FontSize="11"
-                           Margin="0,2,0,0"
-                           AutomationProperties.AutomationId="TabNavigationAvailability">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding GlobalTabNavigationHotkeysAvailable}" Value="False">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </StackPanel>
-            <Button Grid.Column="1" Style="{StaticResource TdGhostButton}"
-                    Content="Exit TabDock" Padding="10,5" MinHeight="30"
-                    Command="{Binding ExitCommand}"
-                    AutomationProperties.Name="Exit TabDock" />
+                    </Grid.Style>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.25*" />
+                        <ColumnDefinition Width="0.85*" MaxWidth="360" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <Border DockPanel.Dock="Top" Padding="20,10" Background="{DynamicResource TdSurfaceBrush}"
+                                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1">
+                            <DockPanel>
+                                <CheckBox DockPanel.Dock="Right" Style="{StaticResource TdCheckBox}"
+                                          Content="Enable rule engine" FontSize="12"
+                                          IsChecked="{Binding EnableAutoGroupRules, Mode=TwoWay}" />
+                                <TextBlock Text="ROUTING RULES" Style="{StaticResource TdEyebrow}" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+
+                        <Grid>
+                            <ListView x:Name="RulesListView" ItemsSource="{Binding Rules}" ItemContainerStyle="{StaticResource LedgerRow}"
+                                      Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      AutomationProperties.AutomationId="RulesListView"
+                                      AutomationProperties.Name="Automation rules">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="20,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Margin="0,0,8,0" />
+                                                    <Border Style="{StaticResource TdBadge}" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Mode}" FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                                                   Foreground="{DynamicResource TdAccentTextBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                                           Foreground="{DynamicResource TdTextSubtleBrush}" Margin="0,3,0,0"
+                                                           TextTrimming="CharacterEllipsis">
+                                                    <Run Text="{Binding ExePath, Mode=OneWay}" />
+                                                    <Run Text=" " />
+                                                    <Run Text="{Binding TitleContains, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Style="{StaticResource TdToolbarButton}" MinHeight="26" Padding="10,2" Margin="10,0,6,0"
+                                                    AutomationProperties.Name="{Binding Name, StringFormat='Toggle rule {0}'}"
+                                                    Command="{Binding DataContext.ToggleRuleEnabledCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}">
+                                                <Button.Content>
+                                                    <TextBlock FontFamily="{StaticResource TdMonoFont}" FontSize="11">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Text" Value="OFF" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource TdTextSubtleBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding Enabled}" Value="True">
+                                                                        <Setter Property="Text" Value="ON" />
+                                                                        <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Button.Content>
+                                            </Button>
+                                            <Button Grid.Column="2" Style="{StaticResource TdGhostButton}" Content="×" MinHeight="26" Width="26" Padding="0"
+                                                    AutomationProperties.Name="{Binding Name, StringFormat='Delete rule {0}'}"
+                                                    Command="{Binding DataContext.DeleteRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" ToolTip="Delete rule" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <TextBlock Text="No rules configured" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TdTextMutedBrush}" FontSize="14" FontWeight="SemiBold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Rules.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="No rules match filter" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TdTextMutedBrush}" FontSize="13.5" FontWeight="SemiBold"
+                                       IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsFilteredRulesEmpty}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </DockPanel>
+
+                    <!-- Right Rule Composer -->
+                    <Border Grid.Column="1" Background="{DynamicResource TdSurfaceBrush}"
+                            BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1,0,0,0" Padding="20,16">
+                        <StackPanel>
+                            <TextBlock Text="NEW RULE" Style="{StaticResource TdEyebrow}" Margin="0,0,0,6" />
+                            <TextBlock Text="Match &amp; Route" FontSize="20" FontWeight="SemiBold"
+                                       FontFamily="{StaticResource TdDisplayFont}" Margin="0,0,0,16" />
+
+                            <TextBlock Text="RULE NAME" Style="{StaticResource TdEyebrow}" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource TdTextBox}" Text="{Binding RuleNameDraft, UpdateSourceTrigger=PropertyChanged}"
+                                     Margin="0,0,0,12" AutomationProperties.AutomationId="RuleNameInput" AutomationProperties.Name="Rule name" />
+
+                            <TextBlock Text="EXECUTABLE NAME OR PATH (E.G. CODE.EXE)" Style="{StaticResource TdEyebrow}" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource TdTextBox}" FontFamily="{StaticResource TdMonoFont}"
+                                     Text="{Binding RuleExeDraft, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12"
+                                     AutomationProperties.AutomationId="RuleExeInput" AutomationProperties.Name="Executable name or path" />
+
+                            <TextBlock Text="TITLE CONTAINS (OPTIONAL)" Style="{StaticResource TdEyebrow}" Margin="0,0,0,5" />
+                            <TextBox Style="{StaticResource TdTextBox}" Text="{Binding RuleTitleDraft, UpdateSourceTrigger=PropertyChanged}"
+                                     Margin="0,0,0,12" AutomationProperties.AutomationId="RuleTitleInput" AutomationProperties.Name="Title contains" />
+
+                            <TextBlock Text="TARGET WORKSPACE" Style="{StaticResource TdEyebrow}" Margin="0,0,0,5" />
+                            <ComboBox Style="{StaticResource TdComboBox}" ItemsSource="{Binding Groups}"
+                                      SelectedItem="{Binding RuleTargetGroup, Mode=TwoWay}" Margin="0,0,0,14"
+                                      AutomationProperties.AutomationId="RuleTargetWorkspaceCombo" AutomationProperties.Name="Target workspace">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <CheckBox Style="{StaticResource TdCheckBox}" Content="Auto-group silently (instead of suggest)"
+                                      IsChecked="{Binding RuleModeIsAuto, Mode=TwoWay}" FontSize="12" Margin="0,0,0,18"
+                                      AutomationProperties.AutomationId="RuleAutoModeCheck" />
+
+                            <Button Content="Add rule" Style="{StaticResource TdPrimaryButton}"
+                                    Command="{Binding AddRuleCommand}" MinHeight="34"
+                                    AutomationProperties.AutomationId="AddRuleButton" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- BOTTOM TELEMETRY BAR -->
+                <Border Grid.Row="3" Background="{DynamicResource TdChromeBrush}"
+                        BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,1,0,0" Padding="16,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0" ClipToBounds="True">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{Binding CaptureAdmissionReason}" Foreground="{DynamicResource TdWarningBrush}"
+                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding CaptureAdmissionReason}"
+                                       AutomationProperties.AutomationId="CaptureAdmissionStatus" AutomationProperties.LiveSetting="Polite">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CaptureAdmissionBlocked}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Grid.Column="1" Text="{Binding TabNavigationAvailabilityText}" Foreground="{DynamicResource TdWarningBrush}"
+                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11" Margin="10,0,0,0"
+                                       TextTrimming="CharacterEllipsis" MaxWidth="220" ToolTip="{Binding TabNavigationAvailabilityText}"
+                                       AutomationProperties.AutomationId="TabNavigationAvailability">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding GlobalTabNavigationHotkeysAvailable}" Value="False">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center"
+                                   FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                   Foreground="{DynamicResource TdTextSubtleBrush}"
+                                   Text="Ctrl+1..4 Views · Ctrl+K Palette · Ctrl+F Filter · Ctrl+N New" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- INLINE COMMAND PALETTE OVERLAY (Ctrl+K) -->
+            <Grid x:Name="PaletteOverlay" Grid.ColumnSpan="2" Visibility="Collapsed"
+                  Background="#99000000" MouseDown="PaletteOverlay_MouseDown"
+                  WindowChrome.IsHitTestVisibleInChrome="True"
+                  KeyboardNavigation.TabNavigation="Cycle">
+                <local:QuickSwitcherPopup x:Name="PaletteControl"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Top"
+                                          Margin="0,84,0,0"
+                                          DataContext="{x:Null}" />
+            </Grid>
         </Grid>
-    </Grid>
+    </Border>
 </Window>

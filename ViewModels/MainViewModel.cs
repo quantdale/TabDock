@@ -2,28 +2,129 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using TabDock.Models;
 using TabDock.Services;
+using ThemeMode = TabDock.Models.ThemeMode;
 
 namespace TabDock.ViewModels;
 
+public enum StudioSection
+{
+    Workspaces,
+    Desktop,
+    Templates,
+    Rules,
+}
+
+public sealed class AccentSwatchOption : ViewModelBase
+{
+    private bool _isSelected;
+
+    public AccentSwatchOption(string hex, string name)
+    {
+        Hex = hex;
+        Name = name;
+    }
+
+    public string Hex { get; }
+    public string Name { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+}
+
+public sealed class InspectorMemberItem : ViewModelBase
+{
+    private ImageSource? _icon;
+    private string _title;
+    private bool _isPinned;
+
+    public InspectorMemberItem(Group group, CapturedWindow member, bool isActive)
+    {
+        Group = group;
+        Member = member;
+        IsActive = isActive;
+        _title = member.DisplayLabel;
+        ExeName = string.IsNullOrWhiteSpace(member.ExePath)
+            ? member.OriginalClassName
+            : Path.GetFileName(member.ExePath);
+        ExePath = member.ExePath;
+        _isPinned = member.IsPinned;
+    }
+
+    public Group Group { get; }
+    public CapturedWindow Member { get; }
+    public string Title
+    {
+        get => _title;
+        private set => SetProperty(ref _title, value);
+    }
+    public string ExeName { get; }
+    public string ExePath { get; }
+    public bool IsPinned
+    {
+        get => _isPinned;
+        private set => SetProperty(ref _isPinned, value);
+    }
+    public bool IsActive { get; }
+
+    public ImageSource? Icon
+    {
+        get => _icon;
+        set => SetProperty(ref _icon, value);
+    }
+
+    public void RefreshFromMember()
+    {
+        Title = Member.DisplayLabel;
+        IsPinned = Member.IsPinned;
+    }
+}
+
+public sealed record DockDesktopTargetsRequest(
+    IReadOnlyList<WindowCaptureTarget> Targets,
+    Guid TargetGroupId,
+    bool DockAsSplit);
+
 /// <summary>
-/// View-model for the application's compact Workspaces &amp; Templates dashboard
-/// (<see cref="Views.MainWindow"/>).
+/// View-model for the TabDock Studio Command Center (<see cref="Views.MainWindow"/>).
 /// </summary>
 public sealed class MainViewModel : ViewModelBase
 {
     public const string PendingRecoveryInspectCommandText = "TabDock.exe --pending-recovery";
 
+    public static IReadOnlyList<(string Hex, string Name)> CuratedAccentSwatches { get; } = new[]
+    {
+        ("#C98A4B", "Signal Brass"),
+        ("#3E8E7E", "Verdigris"),
+        ("#4B7EC2", "Drafting Cobalt"),
+        ("#B85A4B", "Terracotta"),
+        ("#7E6BB8", "Slate Violet"),
+        ("#5E8C61", "Moss"),
+        ("#B57C9E", "Dusty Rose"),
+        ("#6E7D87", "Graphite"),
+    };
+
     private readonly GroupManager _manager;
     private readonly TemplatesService? _templatesService;
+    private readonly SettingsService? _settingsService;
+    private readonly IconService? _iconService;
+    private readonly LoggingService? _log;
     private readonly Action<string> _copyToClipboard;
+    private readonly HashSet<Group> _observedGroups = new();
+
     private Group? _selectedGroup;
     private WorkspaceTemplate? _selectedTemplate;
-    private bool _isTemplatesView;
+    private StudioSection _activeSection = StudioSection.Workspaces;
     private bool _globalHotkeyAvailable = true;
     private bool _globalTabNavigationHotkeysAvailable = true;
     private string _captureShortcutLabel = "Ctrl+Alt+G";
@@ -37,11 +138,55 @@ public sealed class MainViewModel : ViewModelBase
     private WorkspaceTemplate? _renamingTemplate;
     private string _renameDraft = string.Empty;
 
+    // Console filter empty-state projections.
+    private bool _isFilteredGroupsEmpty;
+    private bool _isFilteredTemplatesEmpty;
+    private bool _isFilteredRulesEmpty;
+
+    // Embedded Live Desktop Window Radar state.
+    private CapturePickerViewModel? _desktopRadar;
+    private bool _dockAsSplit;
+
+    // Rule composer draft state.
+    private string _ruleNameDraft = string.Empty;
+    private string _ruleExeDraft = string.Empty;
+    private string _ruleTitleDraft = string.Empty;
+    private Group? _ruleTargetGroup;
+    private bool _ruleModeIsAuto;
+
     // Optional workspace rule suggestion banner state (non-blocking, dismissible).
     private (WorkspaceRule Rule, WindowCaptureTarget Target, string WorkspaceName)? _pendingRuleSuggestion;
 
     public ObservableCollection<Group> Groups => _manager.Groups;
     public ObservableCollection<WorkspaceTemplate> Templates { get; } = new();
+    public ObservableCollection<WorkspaceRule> Rules { get; } = new();
+    public ObservableCollection<InspectorMemberItem> SelectedGroupMembers { get; } = new();
+    public IReadOnlyList<AccentSwatchOption> AccentSwatches { get; }
+
+    public bool IsFilteredGroupsEmpty
+    {
+        get => _isFilteredGroupsEmpty;
+        private set => SetProperty(ref _isFilteredGroupsEmpty, value);
+    }
+
+    public bool IsFilteredTemplatesEmpty
+    {
+        get => _isFilteredTemplatesEmpty;
+        private set => SetProperty(ref _isFilteredTemplatesEmpty, value);
+    }
+
+    public bool IsFilteredRulesEmpty
+    {
+        get => _isFilteredRulesEmpty;
+        private set => SetProperty(ref _isFilteredRulesEmpty, value);
+    }
+
+    public void UpdateFilterEmptyStates(bool groupsEmpty, bool templatesEmpty, bool rulesEmpty)
+    {
+        IsFilteredGroupsEmpty = groupsEmpty && Groups.Count > 0;
+        IsFilteredTemplatesEmpty = templatesEmpty && Templates.Count > 0;
+        IsFilteredRulesEmpty = rulesEmpty && Rules.Count > 0;
+    }
 
     public Group? SelectedGroup
     {
@@ -50,13 +195,24 @@ public sealed class MainViewModel : ViewModelBase
         {
             if (SetProperty(ref _selectedGroup, value))
             {
-                ((RelayCommand)BeginRenameGroupCommand).RaiseCanExecuteChanged();
-                ((RelayCommand)SaveGroupAsTemplateCommand).RaiseCanExecuteChanged();
-                ((RelayCommand)RestoreGroupCommand).RaiseCanExecuteChanged();
-                ((RelayCommand)DeleteGroupCommand).RaiseCanExecuteChanged();
+                RebuildSelectedGroupMembers();
+                UpdateAccentSwatchSelection();
+                OnPropertyChanged(nameof(SelectedGroupSavedTabs));
+                OnPropertyChanged(nameof(HasSelectedGroupLiveMembers));
+                OnPropertyChanged(nameof(HasSelectedGroupSavedTabs));
+                ((RelayCommand?)BeginRenameGroupCommand)?.RaiseCanExecuteChanged();
+                ((RelayCommand?)SaveGroupAsTemplateCommand)?.RaiseCanExecuteChanged();
+                ((RelayCommand?)RestoreGroupCommand)?.RaiseCanExecuteChanged();
+                ((RelayCommand?)DeleteGroupCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
+
+    public IReadOnlyList<PersistedTabMetadata> SelectedGroupSavedTabs
+        => _selectedGroup?.PersistedTabs ?? (IReadOnlyList<PersistedTabMetadata>)Array.Empty<PersistedTabMetadata>();
+
+    public bool HasSelectedGroupLiveMembers => SelectedGroupMembers.Count > 0;
+    public bool HasSelectedGroupSavedTabs => _selectedGroup is { PersistedTabs.Count: > 0 };
 
     public WorkspaceTemplate? SelectedTemplate
     {
@@ -64,23 +220,58 @@ public sealed class MainViewModel : ViewModelBase
         set => SetProperty(ref _selectedTemplate, value);
     }
 
-    public bool IsTemplatesView
+    public StudioSection ActiveSection
     {
-        get => _isTemplatesView;
+        get => _activeSection;
         set
         {
-            if (SetProperty(ref _isTemplatesView, value))
+            if (SetProperty(ref _activeSection, value))
             {
+                if (IsRenaming)
+                    CancelRename();
+
                 OnPropertyChanged(nameof(IsWorkspacesView));
+                OnPropertyChanged(nameof(IsDesktopView));
+                OnPropertyChanged(nameof(IsTemplatesView));
+                OnPropertyChanged(nameof(IsRulesView));
+                OnPropertyChanged(nameof(SectionEyebrow));
                 OnPropertyChanged(nameof(SectionHeading));
                 OnPropertyChanged(nameof(SectionCountText));
+
+                if (value == StudioSection.Desktop)
+                    EnsureDesktopRadarLoaded(refresh: true);
+                else if (value == StudioSection.Rules && RuleTargetGroup == null && Groups.Count > 0)
+                    RuleTargetGroup = Groups[0];
             }
         }
     }
 
-    public bool IsWorkspacesView => !IsTemplatesView;
+    public bool IsWorkspacesView => _activeSection == StudioSection.Workspaces;
+    public bool IsDesktopView => _activeSection == StudioSection.Desktop;
+    public bool IsTemplatesView
+    {
+        get => _activeSection == StudioSection.Templates;
+        set => ActiveSection = value ? StudioSection.Templates : StudioSection.Workspaces;
+    }
+    public bool IsRulesView => _activeSection == StudioSection.Rules;
 
-    public string SectionHeading => IsTemplatesView ? "Templates" : "Workspaces";
+    public string SectionEyebrow => _activeSection switch
+    {
+        StudioSection.Workspaces => "01 // WORKSPACE REGISTER",
+        StudioSection.Desktop => "02 // LIVE DESKTOP RADAR",
+        StudioSection.Templates => "03 // BLUEPRINT LIBRARY",
+        StudioSection.Rules => "04 // AUTOMATION RULES",
+        _ => "WORKSPACE REGISTER",
+    };
+
+    public string SectionHeading => _activeSection switch
+    {
+        StudioSection.Workspaces => "Workspaces",
+        StudioSection.Desktop => "Live Desktop",
+        StudioSection.Templates => "Templates",
+        StudioSection.Rules => "Rules",
+        _ => "Workspaces",
+    };
 
     public string WorkspacesCountText
         => Groups.Count == 1 ? "1 workspace" : $"{Groups.Count} workspaces";
@@ -88,7 +279,116 @@ public sealed class MainViewModel : ViewModelBase
     public string TemplatesCountText
         => Templates.Count == 1 ? "1 template" : $"{Templates.Count} templates";
 
-    public string SectionCountText => IsTemplatesView ? TemplatesCountText : WorkspacesCountText;
+    public string RulesCountText
+        => Rules.Count == 1 ? "1 rule" : $"{Rules.Count} rules";
+
+    public string SectionCountText => _activeSection switch
+    {
+        StudioSection.Workspaces => WorkspacesCountText,
+        StudioSection.Desktop => DesktopRadar?.SelectionSummary ?? "Live windows",
+        StudioSection.Templates => TemplatesCountText,
+        StudioSection.Rules => RulesCountText,
+        _ => WorkspacesCountText,
+    };
+
+    public string RailMetricsText
+    {
+        get
+        {
+            int liveCount = Groups.Sum(g => g.Members.Count);
+            return $"{Groups.Count} SPACES · {liveCount} LIVE";
+        }
+    }
+
+    public string ActiveThemeLabel
+    {
+        get
+        {
+            ThemeMode mode = _settingsService?.Current.Appearance.ThemeMode ?? ThemeMode.System;
+            return mode switch
+            {
+                ThemeMode.Dark => "Theme: Dark",
+                ThemeMode.Light => "Theme: Light",
+                _ => "Theme: System",
+            };
+        }
+    }
+
+    public CapturePickerViewModel? DesktopRadar
+    {
+        get => _desktopRadar;
+        private set
+        {
+            if (SetProperty(ref _desktopRadar, value))
+                OnPropertyChanged(nameof(SectionCountText));
+        }
+    }
+
+    public bool DockAsSplit
+    {
+        get => _dockAsSplit;
+        set => SetProperty(ref _dockAsSplit, value);
+    }
+
+    public bool EnableAutoGroupRules
+    {
+        get => _settingsService?.Current.Intelligence.EnableAutoGroupRules ?? false;
+        set
+        {
+            if (_settingsService == null)
+                return;
+            if (_settingsService.Current.Intelligence.EnableAutoGroupRules == value)
+                return;
+            _settingsService.Update(s => s.Intelligence.EnableAutoGroupRules = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public string RuleNameDraft
+    {
+        get => _ruleNameDraft;
+        set
+        {
+            if (SetProperty(ref _ruleNameDraft, value ?? string.Empty))
+                ((RelayCommand)AddRuleCommand).RaiseCanExecuteChanged();
+        }
+    }
+
+    public string RuleExeDraft
+    {
+        get => _ruleExeDraft;
+        set
+        {
+            if (SetProperty(ref _ruleExeDraft, value ?? string.Empty))
+                ((RelayCommand)AddRuleCommand).RaiseCanExecuteChanged();
+        }
+    }
+
+    public string RuleTitleDraft
+    {
+        get => _ruleTitleDraft;
+        set
+        {
+            if (SetProperty(ref _ruleTitleDraft, value ?? string.Empty))
+                ((RelayCommand)AddRuleCommand).RaiseCanExecuteChanged();
+        }
+    }
+
+    public Group? RuleTargetGroup
+    {
+        get => _ruleTargetGroup;
+        set
+        {
+            if (SetProperty(ref _ruleTargetGroup, value))
+                ((RelayCommand?)AddRuleCommand)?.RaiseCanExecuteChanged();
+        }
+    }
+
+    public bool RuleModeIsAuto
+    {
+        get => _ruleModeIsAuto;
+        set => SetProperty(ref _ruleModeIsAuto, value);
+    }
 
     public bool IsRenaming => _renamingGroup != null || _renamingTemplate != null;
 
@@ -103,7 +403,18 @@ public sealed class MainViewModel : ViewModelBase
     public ICommand ExitCommand { get; }
     public ICommand OpenSelectedGroupCommand { get; }
     public ICommand ShowWorkspacesCommand { get; }
+    public ICommand ShowDesktopCommand { get; }
     public ICommand ShowTemplatesCommand { get; }
+    public ICommand ShowRulesCommand { get; }
+    public ICommand CycleThemeCommand { get; }
+    public ICommand SetGroupAccentCommand { get; }
+    public ICommand FocusMemberCommand { get; }
+    public ICommand PopOutMemberCommand { get; }
+    public ICommand DockDesktopSelectedCommand { get; }
+    public ICommand RefreshDesktopRadarCommand { get; }
+    public ICommand AddRuleCommand { get; }
+    public ICommand ToggleRuleEnabledCommand { get; }
+    public ICommand DeleteRuleCommand { get; }
     public ICommand BeginRenameGroupCommand { get; }
     public ICommand SaveGroupAsTemplateCommand { get; }
     public ICommand RestoreGroupCommand { get; }
@@ -178,8 +489,10 @@ public sealed class MainViewModel : ViewModelBase
         => !CaptureAllowed
             ? $"Capture is unavailable: {CaptureAdmissionReason}"
             : GlobalHotkeyAvailable
-                ? $"Open the capture picker. The global shortcut is {_captureShortcutLabel}."
-                : "The global capture shortcut is unavailable; use this button to capture windows.";
+                ? $"Open the capture picker. Global shortcut: {_captureShortcutLabel}."
+                : "Global capture shortcut is unavailable; click to capture windows.";
+
+    public string CaptureShortcutLabel => _captureShortcutLabel;
 
     public string TabNavigationAvailabilityText
         => GlobalTabNavigationHotkeysAvailable
@@ -215,6 +528,7 @@ public sealed class MainViewModel : ViewModelBase
 
         OnPropertyChanged(nameof(CaptureButtonText));
         OnPropertyChanged(nameof(CaptureButtonToolTip));
+        OnPropertyChanged(nameof(CaptureShortcutLabel));
         OnPropertyChanged(nameof(TabNavigationAvailabilityText));
     }
 
@@ -228,14 +542,17 @@ public sealed class MainViewModel : ViewModelBase
     public event EventHandler<WorkspaceTemplate>? RestoreTemplateRequested;
     public event EventHandler<(WorkspaceRule Rule, WindowCaptureTarget Target)>? RuleSuggestionAccepted;
     public event EventHandler<(WorkspaceRule Rule, WindowCaptureTarget Target)>? RuleSuggestionDismissed;
+    public event EventHandler<(Group Group, CapturedWindow Member)>? FocusMemberRequested;
+    public event EventHandler<(Group Group, CapturedWindow Member)>? PopOutMemberRequested;
+    public event EventHandler<DockDesktopTargetsRequest>? DockDesktopTargetsRequested;
 
     public MainViewModel(GroupManager manager)
-        : this(manager, templatesService: null, copyToClipboard: null)
+        : this(manager, templatesService: null, settingsService: null, iconService: null, log: null, copyToClipboard: null)
     {
     }
 
     public MainViewModel(GroupManager manager, TemplatesService? templatesService)
-        : this(manager, templatesService, copyToClipboard: null)
+        : this(manager, templatesService, settingsService: null, iconService: null, log: null, copyToClipboard: null)
     {
     }
 
@@ -243,17 +560,51 @@ public sealed class MainViewModel : ViewModelBase
         GroupManager manager,
         TemplatesService? templatesService,
         Action<string>? copyToClipboard)
+        : this(manager, templatesService, settingsService: null, iconService: null, log: null, copyToClipboard: copyToClipboard)
+    {
+    }
+
+    public MainViewModel(
+        GroupManager manager,
+        TemplatesService? templatesService,
+        SettingsService? settingsService,
+        IconService? iconService,
+        LoggingService? log)
+        : this(manager, templatesService, settingsService, iconService, log, copyToClipboard: null)
+    {
+    }
+
+    internal MainViewModel(
+        GroupManager manager,
+        TemplatesService? templatesService,
+        SettingsService? settingsService,
+        IconService? iconService,
+        LoggingService? log,
+        Action<string>? copyToClipboard)
     {
         _manager = manager;
         _templatesService = templatesService;
+        _settingsService = settingsService;
+        _iconService = iconService;
+        _log = log;
         _copyToClipboard = copyToClipboard ?? DefaultCopyToClipboard;
+        AccentSwatches = CuratedAccentSwatches.Select(s => new AccentSwatchOption(s.Hex, s.Name)).ToList();
 
         Groups.CollectionChanged += Groups_CollectionChanged;
+        foreach (Group group in Groups)
+            ObserveGroup(group);
         _manager.CaptureAdmissionChanged += Manager_CaptureAdmissionChanged;
+        _manager.TabCustomLabelChanged += Manager_TabMetadataChanged;
+        _manager.TabPinnedChanged += Manager_TabMetadataChanged;
         if (_templatesService != null)
         {
-            _templatesService.TemplatesChanged += (_, _) => RefreshTemplates();
+            _templatesService.TemplatesChanged += (_, _) =>
+            {
+                RefreshTemplates();
+                RefreshRules();
+            };
             RefreshTemplates();
+            RefreshRules();
         }
 
         NewGroupCommand = new RelayCommand(_ => NewGroupRequested?.Invoke(this, EventArgs.Empty));
@@ -268,8 +619,55 @@ public sealed class MainViewModel : ViewModelBase
             else if (SelectedGroup != null)
                 OpenGroupRequested?.Invoke(this, SelectedGroup);
         });
-        ShowWorkspacesCommand = new RelayCommand(_ => IsTemplatesView = false);
-        ShowTemplatesCommand = new RelayCommand(_ => IsTemplatesView = true);
+        ShowWorkspacesCommand = new RelayCommand(_ => ActiveSection = StudioSection.Workspaces);
+        ShowDesktopCommand = new RelayCommand(_ => ActiveSection = StudioSection.Desktop);
+        ShowTemplatesCommand = new RelayCommand(_ => ActiveSection = StudioSection.Templates);
+        ShowRulesCommand = new RelayCommand(_ => ActiveSection = StudioSection.Rules);
+        CycleThemeCommand = new RelayCommand(_ => CycleTheme());
+        SetGroupAccentCommand = new RelayCommand(parameter =>
+        {
+            string? hex = parameter switch
+            {
+                AccentSwatchOption swatch => swatch.Hex,
+                string raw => raw,
+                _ => null,
+            };
+            if (!string.IsNullOrWhiteSpace(hex) && SelectedGroup != null)
+            {
+                SelectedGroup.AccentColor = hex;
+                UpdateAccentSwatchSelection();
+                _manager.RequestDurableSave("group-accent-changed");
+            }
+        });
+        FocusMemberCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is InspectorMemberItem item)
+                FocusMemberRequested?.Invoke(this, (item.Group, item.Member));
+        });
+        PopOutMemberCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is InspectorMemberItem item)
+                PopOutMemberRequested?.Invoke(this, (item.Group, item.Member));
+        });
+        DockDesktopSelectedCommand = new RelayCommand(
+            _ => ExecuteDockDesktopSelected(),
+            _ => _manager.CaptureAllowed && DesktopRadar != null && DesktopRadar.HasSelection);
+        RefreshDesktopRadarCommand = new RelayCommand(_ => EnsureDesktopRadarLoaded(refresh: true));
+        AddRuleCommand = new RelayCommand(
+            _ => AddRuleFromDraft(),
+            _ => _templatesService != null
+                && RuleTargetGroup != null
+                && (!string.IsNullOrWhiteSpace(RuleExeDraft) || !string.IsNullOrWhiteSpace(RuleTitleDraft)));
+        ToggleRuleEnabledCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is WorkspaceRule rule && _templatesService != null)
+                _templatesService.SetRuleEnabled(rule.Id, !rule.Enabled);
+        });
+        DeleteRuleCommand = new RelayCommand(parameter =>
+        {
+            if (parameter is WorkspaceRule rule && _templatesService != null)
+                _templatesService.DeleteRule(rule.Id);
+        });
         BeginRenameGroupCommand = new RelayCommand(
             parameter =>
             {
@@ -328,6 +726,235 @@ public sealed class MainViewModel : ViewModelBase
         OpenSettingsCommand = new RelayCommand(_ => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
         AcceptRuleSuggestionCommand = new RelayCommand(_ => AcceptRuleSuggestion(), _ => HasRuleSuggestion);
         DismissRuleSuggestionCommand = new RelayCommand(_ => DismissRuleSuggestion(), _ => HasRuleSuggestion);
+
+        if (Groups.Count > 0)
+        {
+            SelectedGroup = Groups[0];
+            RuleTargetGroup = Groups[0];
+        }
+        UpdateAccentSwatchSelection();
+    }
+
+    public void RefreshSettingsProjection()
+    {
+        OnPropertyChanged(nameof(ActiveThemeLabel));
+        OnPropertyChanged(nameof(EnableAutoGroupRules));
+    }
+
+    private void Manager_TabMetadataChanged(object? sender, EventArgs e)
+    {
+        RefreshSelectedGroupMemberTitles();
+    }
+
+    public void RefreshSelectedGroupMemberTitles()
+    {
+        foreach (InspectorMemberItem item in SelectedGroupMembers)
+            item.RefreshFromMember();
+    }
+
+    private void UpdateAccentSwatchSelection()
+    {
+        string? current = _selectedGroup?.AccentColor;
+        foreach (AccentSwatchOption swatch in AccentSwatches)
+            swatch.IsSelected = string.Equals(swatch.Hex, current, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void EnsureDesktopRadarLoaded(bool refresh)
+    {
+        if (_iconService == null || _log == null)
+            return;
+
+        if (DesktopRadar == null)
+        {
+            var radar = new CapturePickerViewModel(_manager, _iconService, _log);
+            radar.PropertyChanged += DesktopRadar_PropertyChanged;
+            DesktopRadar = radar;
+        }
+        else if (refresh)
+        {
+            DesktopRadar.RefreshCommand.Execute(null);
+        }
+
+        if (SelectedGroup != null && DesktopRadar != null)
+        {
+            CapturePickerViewModel.GroupOption? match =
+                DesktopRadar.Groups.FirstOrDefault(o => o.Id == SelectedGroup.Id);
+            if (match != null)
+                DesktopRadar.SelectedGroupOption = match;
+        }
+        ((RelayCommand)DockDesktopSelectedCommand).RaiseCanExecuteChanged();
+    }
+
+    private void DesktopRadar_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is nameof(CapturePickerViewModel.HasSelection)
+            or nameof(CapturePickerViewModel.SelectionSummary)
+            or nameof(CapturePickerViewModel.CaptureAllowed))
+        {
+            OnPropertyChanged(nameof(SectionCountText));
+            ((RelayCommand)DockDesktopSelectedCommand).RaiseCanExecuteChanged();
+        }
+    }
+
+    public void DisposeDesktopRadar()
+    {
+        foreach (Group group in _observedGroups.ToList())
+            UnobserveGroup(group);
+        _observedGroups.Clear();
+        Groups.CollectionChanged -= Groups_CollectionChanged;
+        _manager.CaptureAdmissionChanged -= Manager_CaptureAdmissionChanged;
+        _manager.TabCustomLabelChanged -= Manager_TabMetadataChanged;
+        _manager.TabPinnedChanged -= Manager_TabMetadataChanged;
+
+        if (_desktopRadar != null)
+        {
+            _desktopRadar.PropertyChanged -= DesktopRadar_PropertyChanged;
+            _desktopRadar.Dispose();
+            DesktopRadar = null;
+        }
+    }
+
+    private void ExecuteDockDesktopSelected()
+    {
+        if (DesktopRadar == null || !_manager.CaptureAllowed)
+            return;
+
+        List<WindowCaptureTarget> selected = DesktopRadar.Windows
+            .Where(w => w.IsSelected)
+            .Select(w => w.ToCaptureTarget())
+            .ToList();
+        if (selected.Count == 0)
+            return;
+
+        Guid targetGroupId = DesktopRadar.SelectedGroupOption?.Id ?? Guid.Empty;
+        bool split = DockAsSplit && selected.Count >= 2;
+        DockDesktopTargetsRequested?.Invoke(this, new DockDesktopTargetsRequest(selected, targetGroupId, split));
+        DesktopRadar.RefreshCommand.Execute(null);
+    }
+
+    private void CycleTheme()
+    {
+        if (_settingsService == null)
+            return;
+        ThemeMode current = _settingsService.Current.Appearance.ThemeMode;
+        ThemeMode next = current switch
+        {
+            ThemeMode.Dark => ThemeMode.Light,
+            ThemeMode.Light => ThemeMode.System,
+            _ => ThemeMode.Dark,
+        };
+        _settingsService.Update(s => s.Appearance.ThemeMode = next);
+        OnPropertyChanged(nameof(ActiveThemeLabel));
+    }
+
+    private void AddRuleFromDraft()
+    {
+        if (_templatesService == null)
+            return;
+        if (string.IsNullOrWhiteSpace(RuleExeDraft) && string.IsNullOrWhiteSpace(RuleTitleDraft))
+            return;
+
+        string name = string.IsNullOrWhiteSpace(RuleNameDraft)
+            ? (!string.IsNullOrWhiteSpace(RuleExeDraft) ? RuleExeDraft.Trim() : RuleTitleDraft.Trim())
+            : RuleNameDraft.Trim();
+
+        var rule = new WorkspaceRule
+        {
+            Name = name,
+            ExePath = RuleExeDraft.Trim(),
+            TitleContains = RuleTitleDraft.Trim(),
+            TargetGroupId = RuleTargetGroup?.Id,
+            Mode = RuleModeIsAuto ? WorkspaceRuleMode.AutoGroup : WorkspaceRuleMode.Suggest,
+            Enabled = true,
+        };
+        _templatesService.AddOrUpdateRule(rule);
+
+        RuleNameDraft = string.Empty;
+        RuleExeDraft = string.Empty;
+        RuleTitleDraft = string.Empty;
+    }
+
+    public void RefreshRules()
+    {
+        if (_templatesService == null)
+            return;
+
+        Rules.Clear();
+        foreach (WorkspaceRule rule in _templatesService.GetRules())
+            Rules.Add(rule);
+
+        OnPropertyChanged(nameof(RulesCountText));
+        OnPropertyChanged(nameof(SectionCountText));
+    }
+
+    private void ObserveGroup(Group group)
+    {
+        if (_observedGroups.Add(group))
+        {
+            group.Members.CollectionChanged += AnyGroupMembers_CollectionChanged;
+            group.PropertyChanged += AnyGroup_PropertyChanged;
+        }
+    }
+
+    private void UnobserveGroup(Group group)
+    {
+        if (_observedGroups.Remove(group))
+        {
+            group.Members.CollectionChanged -= AnyGroupMembers_CollectionChanged;
+            group.PropertyChanged -= AnyGroup_PropertyChanged;
+        }
+    }
+
+    private void AnyGroup_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (ReferenceEquals(sender, _selectedGroup) && e.PropertyName == nameof(Group.AccentColor))
+            UpdateAccentSwatchSelection();
+    }
+
+    private void AnyGroupMembers_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(RailMetricsText));
+        if (_selectedGroup != null && ReferenceEquals(sender, _selectedGroup.Members))
+        {
+            RebuildSelectedGroupMembers();
+            OnPropertyChanged(nameof(SelectedGroupSavedTabs));
+            OnPropertyChanged(nameof(HasSelectedGroupSavedTabs));
+            ((RelayCommand)RestoreGroupCommand).RaiseCanExecuteChanged();
+        }
+    }
+
+    public void RebuildSelectedGroupMembers()
+    {
+        SelectedGroupMembers.Clear();
+        Group? group = _selectedGroup;
+        if (group == null)
+        {
+            OnPropertyChanged(nameof(HasSelectedGroupLiveMembers));
+            return;
+        }
+
+        for (int i = 0; i < group.Members.Count; i++)
+        {
+            CapturedWindow member = group.Members[i];
+            var item = new InspectorMemberItem(group, member, isActive: i == group.ActiveIndex);
+            SelectedGroupMembers.Add(item);
+
+            if (_iconService != null && !string.IsNullOrWhiteSpace(member.ExePath))
+            {
+                string exePath = member.ExePath;
+                _ = _iconService.GetFileIconAsync(exePath).ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully && t.Result != null
+                        && Application.Current?.Dispatcher is { HasShutdownStarted: false } dispatcher)
+                    {
+                        dispatcher.BeginInvoke(() => item.Icon = t.Result);
+                    }
+                }, TaskScheduler.Default);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasSelectedGroupLiveMembers));
+        OnPropertyChanged(nameof(RailMetricsText));
     }
 
     public void ShowRuleSuggestion(WorkspaceRule rule, WindowCaptureTarget target, string targetWorkspaceName)
@@ -463,8 +1090,41 @@ public sealed class MainViewModel : ViewModelBase
 
     private void Groups_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.OldItems != null)
+        {
+            foreach (object? item in e.OldItems)
+                if (item is Group oldGroup)
+                    UnobserveGroup(oldGroup);
+        }
+        if (e.NewItems != null)
+        {
+            foreach (object? item in e.NewItems)
+                if (item is Group newGroup)
+                    ObserveGroup(newGroup);
+        }
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            foreach (Group existing in _observedGroups.ToList())
+                UnobserveGroup(existing);
+            foreach (Group current in Groups)
+                ObserveGroup(current);
+        }
+
         OnPropertyChanged(nameof(WorkspacesCountText));
         OnPropertyChanged(nameof(SectionCountText));
+        OnPropertyChanged(nameof(RailMetricsText));
+
+        if (_ruleTargetGroup == null || !Groups.Contains(_ruleTargetGroup))
+            RuleTargetGroup = Groups.FirstOrDefault();
+
+        if (_desktopRadar != null && IsDesktopView)
+            _desktopRadar.RefreshCommand.Execute(null);
+
+        if (_selectedGroup == null && Groups.Count > 0)
+        {
+            SelectedGroup = Groups[0];
+            return;
+        }
 
         if (_selectedGroup == null || Groups.Contains(_selectedGroup))
             return;
@@ -500,5 +1160,6 @@ public sealed class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(CaptureButtonText));
         OnPropertyChanged(nameof(CaptureButtonToolTip));
         ((RelayCommand)CaptureCommand).RaiseCanExecuteChanged();
+        ((RelayCommand)DockDesktopSelectedCommand).RaiseCanExecuteChanged();
     }
 }

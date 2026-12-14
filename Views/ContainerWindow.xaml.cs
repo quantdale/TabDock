@@ -1363,6 +1363,7 @@ public partial class ContainerWindow : Window
     private void ContainerWindow_StateChanged(object? sender, EventArgs e)
     {
         MaximizeButton.Content = WindowState == WindowState.Maximized ? "" : "";
+        MaximizeButton.ToolTip = WindowState == WindowState.Maximized ? "Restore" : "Maximize";
 
         if (ShepherdActiveWindow != null || IsSplitPresented)
         {
@@ -2073,13 +2074,53 @@ public partial class ContainerWindow : Window
         return null;
     }
 
+    private bool _titleDragPending;
+    private Point _titleDragOrigin;
+
     private void TitleText_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount == 2)
         {
+            _titleDragPending = false;
             BeginRename();
             e.Handled = true;
+            return;
         }
+
+        if (e.ClickCount == 1)
+        {
+            _titleDragPending = true;
+            _titleDragOrigin = e.GetPosition(this);
+        }
+    }
+
+    private void TitleText_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_titleDragPending || e.LeftButton != MouseButtonState.Pressed)
+        {
+            _titleDragPending = false;
+            return;
+        }
+
+        Point current = e.GetPosition(this);
+        if (Math.Abs(current.X - _titleDragOrigin.X) >= SystemParameters.MinimumHorizontalDragDistance
+            || Math.Abs(current.Y - _titleDragOrigin.Y) >= SystemParameters.MinimumVerticalDragDistance)
+        {
+            _titleDragPending = false;
+            try
+            {
+                DragMove();
+            }
+            catch (InvalidOperationException)
+            {
+                // Ignore if the left mouse button was released concurrently.
+            }
+        }
+    }
+
+    private void TitleText_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _titleDragPending = false;
     }
 
     /// <summary>
@@ -2360,8 +2401,13 @@ public partial class ContainerWindow : Window
 
     private void ReconcileAfterTransientChromeClosed()
     {
-        if (_chromePopups.IsPopupActive || _modalElevation.IsModalOpen || _containerHwnd == IntPtr.Zero)
+        if (_chromePopups.IsPopupActive
+            || _modalElevation.IsModalOpen
+            || IsContainerChromeInteractionActive()
+            || _containerHwnd == IntPtr.Zero)
+        {
             return;
+        }
 
         // The popup can close because the user clicked another application. In
         // that case the foreground transition is intentional and TabDock must
@@ -2617,17 +2663,31 @@ public partial class ContainerWindow : Window
         }
     }
 
+    private void QuickSwitcherButton_Click(object sender, RoutedEventArgs e)
+    {
+        OpenQuickSwitcher();
+    }
+
     internal void ApplyDensity(DensityMode mode)
     {
         bool compact = mode == DensityMode.Compact;
-        WorkspaceBand.MinHeight = compact ? 32 : 40;
-        TabsListBox.Padding = compact ? new Thickness(4, 1, 4, 1) : new Thickness(4, 3, 4, 3);
-        double pillHeight = compact ? 22 : 26;
-        Thickness pillPadding = compact ? new Thickness(7, 1, 7, 1) : new Thickness(8, 3, 8, 3);
+        double barHeight = compact ? 34 : 42;
+        CaptionBand.MinHeight = barHeight;
+        if (System.Windows.Shell.WindowChrome.GetWindowChrome(this) is { } chrome)
+            chrome.CaptionHeight = barHeight;
+        TabsListBox.Padding = compact ? new Thickness(2, 2, 2, 2) : new Thickness(2, 4, 2, 4);
+        double pillHeight = compact ? 24 : 28;
+        Thickness pillPadding = compact ? new Thickness(6, 1, 6, 1) : new Thickness(7, 2, 7, 2);
         GroupSelectorButton.MinHeight = pillHeight;
+        GroupSelectorButton.Height = pillHeight;
         GroupSelectorButton.Padding = pillPadding;
         SplitAffordanceButton.MinHeight = pillHeight;
+        SplitAffordanceButton.Height = pillHeight;
         SplitAffordanceButton.Padding = pillPadding;
+        AddWindowButton.MinHeight = pillHeight;
+        AddWindowButton.Height = pillHeight;
+        QuickSwitcherButton.MinHeight = pillHeight;
+        QuickSwitcherButton.Height = pillHeight;
         TabOverflowButton.Height = pillHeight;
         TabOverflowButton.MinHeight = pillHeight;
         TabOverflowButton.Width = pillHeight;

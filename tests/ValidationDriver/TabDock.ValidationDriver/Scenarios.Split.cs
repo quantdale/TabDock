@@ -54,6 +54,8 @@ internal static partial class Scenarios
 
         NativeMethods.GetWindowRect(guest, out NativeMethods.RECT guestRect);
         NativeMethods.RECT hostRect = Discover.GetClientScreenRect(host);
+        double scale = NativeMethods.GetDpiForWindow(host) / 96.0;
+        int dividerBudget = (int)Math.Ceiling(4.0 * Math.Max(1.0, scale));
         int leftW = hostRect.Width / 2;
         NativeMethods.RECT expected = left
             ? new NativeMethods.RECT
@@ -70,7 +72,7 @@ internal static partial class Scenarios
                 right = hostRect.right,
                 bottom = hostRect.bottom,
             };
-        return Util.RectNear(guestRect, expected, 4);
+        return Util.RectNear(guestRect, expected, Math.Max(4, dividerBudget));
     }
 
     /// <summary>
@@ -231,57 +233,37 @@ internal static partial class Scenarios
         AutomationElement? item = Uia.NearestAncestorOfType(tab, ControlType.ListItem);
         if (item == null)
             throw new InvalidOperationException($"Tab item for '{guestTitle}' was not found.");
-        AutomationElement? close;
-        int closeCount;
-        Uia.FindDescendantByName(item, ControlType.Button, "×", null, out closeCount);
-        if (closeCount == 0)
-            throw new InvalidOperationException($"Close affordance for '{guestTitle}' was not found.");
-        if (closeCount > 1)
+        AutomationElement? close = null;
+        AutomationElement? byIdLeft = Uia.FindDescendantByAutomationId(item, "SplitCloseLeft", out int leftIdCount);
+        AutomationElement? byIdRight = Uia.FindDescendantByAutomationId(item, "SplitCloseRight", out int rightIdCount);
+        if (leftIdCount == 1 && rightIdCount == 1 && byIdLeft != null && byIdRight != null)
         {
-            // Composite split tab: the single tab item carries one × per half.
-            // Resolve by AutomationId (goal §33: SplitCloseLeft/SplitCloseRight)
-            // so the correct member's × is picked regardless of strip stretch or
-            // title width — the old "horizontally nearest to the title" heuristic
-            // was correct only by template accident. Falls back to the distance
-            // heuristic if the IDs are absent (older builds).
-            AutomationElement? byIdLeft = Uia.FindDescendantByAutomationId(item, "SplitCloseLeft", out int leftIdCount);
-            AutomationElement? byIdRight = Uia.FindDescendantByAutomationId(item, "SplitCloseRight", out int rightIdCount);
-            if (leftIdCount == 1 && rightIdCount == 1 && byIdLeft != null && byIdRight != null)
-            {
-                (int tx, _) = Uia.Center(tab);
-                (int lx, _) = Uia.Center(byIdLeft);
-                close = tx <= lx ? byIdLeft : byIdRight;
-            }
-            else
-            {
-                (int tx, _) = Uia.Center(tab);
-                close = null;
-                int bestDistance = int.MaxValue;
-                AutomationElementCollection all = item.FindAll(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-                foreach (AutomationElement el in all)
-                {
-                    string name;
-                    try { name = el.Current.Name ?? string.Empty; }
-                    catch { continue; }
-                    if (!string.Equals(name, "×", StringComparison.Ordinal))
-                        continue;
-                    (int bx, _) = Uia.Center(el);
-                    int distance = Math.Abs(bx - tx);
-                    if (distance < bestDistance)
-                    {
-                        bestDistance = distance;
-                        close = el;
-                    }
-                }
-            }
-            if (close == null)
-                throw new InvalidOperationException($"Close affordance for '{guestTitle}' was not found (multi-× resolution).");
+            (int tx, _) = Uia.Center(tab);
+            (int lx, _) = Uia.Center(byIdLeft);
+            close = tx <= lx ? byIdLeft : byIdRight;
         }
         else
         {
-            close = Uia.FindDescendantByName(item, ControlType.Button, "×", null, out _);
+            AutomationElement? tabClose = Uia.FindDescendantByAutomationId(item, "TabClose", out int tabCloseCount);
+            if (tabClose != null && tabCloseCount == 1)
+            {
+                close = tabClose;
+            }
+            else
+            {
+                AutomationElement? byPopOut = Uia.FindDescendantByName(item, ControlType.Button, $"Pop out {guestTitle}", null, out int popOutCount);
+                if (byPopOut != null && popOutCount == 1)
+                    close = byPopOut;
+                else
+                {
+                    AutomationElement? byGlyph = Uia.FindDescendantByName(item, ControlType.Button, "×", null, out int closeCount);
+                    if (byGlyph != null && closeCount == 1)
+                        close = byGlyph;
+                }
+            }
         }
+        if (close == null)
+            throw new InvalidOperationException($"Close affordance for '{guestTitle}' was not found.");
 
         (int x, int y) = Uia.Center(close!);
         GuardedProc.Log($"  tab close '{guestTitle}': rect={Uia.GetElementRect(close!)}, click=({x},{y}) windowFromPoint=0x{NativeMethods.WindowFromPoint(new NativeMethods.POINT { x = x, y = y }).ToInt64():X}");
@@ -546,8 +528,7 @@ internal static partial class Scenarios
         AssertSplitPanes(ctx, host, pigA, pigB, "split-move enter");
 
         NativeMethods.GetWindowRect(container, out NativeMethods.RECT rc);
-        int sx = rc.left + rc.Width / 2;
-        int sy = rc.top + 16; // within the WindowChrome CaptionHeight=32 caption region
+        (int sx, int sy) = FindSafeCaptionDragPoint(container);
         if (!EnsureClickable(container, sx, sy))
             throw new InvalidOperationException("Could not bring the container to the foreground and its caption is obscured — refusing to drag blind.");
         GuardedProc.Log($"  split-move: dragging container caption from ({sx},{sy}) by (+40,+30).");
@@ -1812,8 +1793,7 @@ internal static partial class Scenarios
             }
 
             NativeMethods.GetWindowRect(container, out NativeMethods.RECT rcBefore);
-            int sx = rcBefore.left + rcBefore.Width / 2 + (i % 2 == 1 ? -60 : 60);
-            int sy = rcBefore.top + 16; // WindowChrome CaptionHeight=32 band
+            (int sx, int sy) = FindSafeCaptionDragPoint(container, horizontalBiasPx: i % 2 == 1 ? -20 : 20);
             (int[] xs, int[] ys) = BuildDragTrajectory(container, sx, sy, mirrored: i % 2 == 1);
             if (!EnsureClickable(container, sx, sy))
                 throw new InvalidOperationException("Could not bring the container to the foreground — refusing to drag blind.");
@@ -2241,7 +2221,7 @@ internal static partial class Scenarios
                 Input.ClickAt(x, y);
                 Thread.Sleep(400);
             }
-            AutomationElement? newGroup = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "+ New group", 3000);
+            AutomationElement? newGroup = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "NewGroup", 3000);
             if (newGroup == null)
                 continue;
             clicked = TryClickVerifiedPopupItem(ctx, container, newGroup);
@@ -2297,7 +2277,7 @@ internal static partial class Scenarios
             if (!EnsureClickable(container, x, y))
                 throw new InvalidOperationException("Group selector was obscured — refusing to click blind.");
             Input.ClickAt(x, y);
-            AutomationElement? menu = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "+ New group", 3000);
+            AutomationElement? menu = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "NewGroup", 3000);
             ctx.Check(menu != null, $"cycle {cycle}: group menu appeared above the guest");
             if (menu != null)
             {
@@ -2422,7 +2402,7 @@ internal static partial class Scenarios
         if (!EnsureClickable(container, gx, gy))
             throw new InvalidOperationException("Group selector was obscured — refusing to click blind.");
         Input.ClickAt(gx, gy);
-        AutomationElement? renameItem = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "Rename group", 3000);
+        AutomationElement? renameItem = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "RenameGroup", 3000);
         if (renameItem == null)
             throw new InvalidOperationException("Group menu did not expose 'Rename group'.");
         (int rx, int ry) = Uia.Center(renameItem);
@@ -2442,7 +2422,7 @@ internal static partial class Scenarios
         for (int attempt = 1; attempt < 3 && !renameBoxOpened; attempt++)
         {
             Input.ClickAt(gx, gy);
-            AutomationElement? renameRetry = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "Rename group", 3000);
+            AutomationElement? renameRetry = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "RenameGroup", 3000);
             if (renameRetry != null)
             {
                 (int rrx, int rry) = Uia.Center(renameRetry);
@@ -2464,9 +2444,13 @@ internal static partial class Scenarios
 
         // Whitespace-only rename must be rejected (GroupViewModel.Name trims and
         // refuses blanks; the rename box is SelectAll'ed on focus, so typing
-        // spaces replaces the selection).
+        // spaces replaces the selection). Re-read GroupSelector because the
+        // longer workspace name shifted the chevron button to the right.
+        AutomationElement? groupBtn2 = Uia.FindDescendantByAutomationId(root, "GroupSelector", out int gCount2);
+        if (groupBtn2 != null && gCount2 == 1)
+            (gx, gy) = Uia.Center(groupBtn2);
         Input.ClickAt(gx, gy);
-        AutomationElement? renameItem2 = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "Rename group", 3000);
+        AutomationElement? renameItem2 = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "RenameGroup", 3000);
         if (renameItem2 == null)
             throw new InvalidOperationException("Group menu did not expose 'Rename group' (2nd open).");
         (int rx2, int ry2) = Uia.Center(renameItem2);
@@ -2484,7 +2468,7 @@ internal static partial class Scenarios
         for (int attempt = 1; attempt < 3 && !renameBoxReopened; attempt++)
         {
             Input.ClickAt(gx, gy);
-            AutomationElement? renameRetry = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "Rename group", 3000);
+            AutomationElement? renameRetry = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "RenameGroup", 3000);
             if (renameRetry != null)
             {
                 (int rrx, int rry) = Uia.Center(renameRetry);
@@ -2526,7 +2510,7 @@ internal static partial class Scenarios
         if (!EnsureClickable(container, gx, gy))
             throw new InvalidOperationException("Group selector was obscured — refusing to click blind.");
         Input.ClickAt(gx, gy);
-        AutomationElement? deleteItem = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "Delete group", 3000);
+        AutomationElement? deleteItem = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "DeleteGroup", 3000);
         if (deleteItem == null)
             throw new InvalidOperationException("Group menu did not expose 'Delete group'.");
         (int dx, int dy) = Uia.Center(deleteItem);
@@ -2968,6 +2952,8 @@ internal static partial class Scenarios
     private static void AssertPanesPartition(Ctx ctx, IntPtr host, GuestInfo leftPig, GuestInfo rightPig, string phase)
     {
         const int tolerance = 2; // integer rounding + the production 1px glue epsilon
+        double scale = NativeMethods.GetDpiForWindow(host) / 96.0;
+        int dividerBudget = (int)Math.Ceiling(4.0 * Math.Max(1.0, scale)) + tolerance;
         ctx.Check(Util.WaitUntil(() =>
         {
             NativeMethods.RECT content = Discover.GetClientScreenRect(host);
@@ -2978,22 +2964,22 @@ internal static partial class Scenarios
                 return false;
             NativeMethods.GetWindowRect(leftPig.Hwnd, out NativeMethods.RECT a);
             NativeMethods.GetWindowRect(rightPig.Hwnd, out NativeMethods.RECT b);
-            // Expected halves per SplitGeometry.Partition.
+            // Expected halves per SplitGeometry.Partition (allowing for default 4 DIP divider gutter).
             bool aInLeft = Math.Abs(a.left - content.left) <= tolerance
                 && Math.Abs(a.top - content.top) <= tolerance
-                && Math.Abs(a.right - (content.left + leftW)) <= tolerance
+                && Math.Abs(a.right - (content.left + leftW)) <= dividerBudget
                 && Math.Abs(a.bottom - content.bottom) <= tolerance;
-            bool bInRight = Math.Abs(b.left - (content.left + leftW)) <= tolerance
+            bool bInRight = Math.Abs(b.left - (content.left + leftW)) <= dividerBudget
                 && Math.Abs(b.top - content.top) <= tolerance
                 && Math.Abs(b.right - content.right) <= tolerance
                 && Math.Abs(b.bottom - content.bottom) <= tolerance;
             if (!aInLeft || !bInRight)
                 return false;
-            // Partition invariant: overlap width and gap width must both be ~0.
+            // Partition invariant: zero overlap and gap bounded by the DPI-scaled divider gutter.
             int overlap = Math.Min(a.right, b.right) - Math.Max(a.left, b.left);
             int gap = Math.Max(a.left, b.left) - Math.Min(a.right, b.right);
-            return overlap <= tolerance && gap <= tolerance;
-        }, 5000), $"{phase}: panes exactly partition the content rect (no overlap, no gap, both visible)");
+            return overlap <= tolerance && gap >= -tolerance && gap <= dividerBudget;
+        }, 5000), $"{phase}: panes cleanly partition the content rect (no overlap, bounded divider gap, both visible)");
     }
 
     /// <summary>

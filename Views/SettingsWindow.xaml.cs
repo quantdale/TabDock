@@ -27,6 +27,24 @@ public partial class SettingsWindow : Window
         MotionProfile.PlayEntrance((FrameworkElement)Content);
     }
 
+    private void SelectDarkTheme_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel vm)
+            vm.ThemeMode = Models.ThemeMode.Dark;
+    }
+
+    private void SelectLightTheme_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel vm)
+            vm.ThemeMode = Models.ThemeMode.Light;
+    }
+
+    private void SelectSystemTheme_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel vm)
+            vm.ThemeMode = Models.ThemeMode.System;
+    }
+
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)

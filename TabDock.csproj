@@ -9,6 +9,7 @@
     <UseWPF>true</UseWPF>
     <StartupObject>TabDock.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\tabdock-icon.ico</ApplicationIcon>
     <AssemblyName>TabDock</AssemblyName>
     <RootNamespace>TabDock</RootNamespace>
     <Version>1.1.0</Version>
@@ -39,6 +40,7 @@
   <ItemGroup>
     <ApplicationDefinition Remove="App.xaml" />
     <Page Include="App.xaml" />
+    <Resource Include="Assets\tabdock-icon.png" />
   </ItemGroup>
 
   <!-- These generated attributes are consumed by BuildIdentity. They are

@@ -203,7 +203,7 @@ _shepherd.HideProvenance = hideProvenance;
             WindowShepherdService.RescueOrphanedWindows(_log);
             _groups.RestoreState();
 
-            _mainViewModel = new MainViewModel(_groups, _templates);
+            _mainViewModel = new MainViewModel(_groups, _templates, _settings, _icons, _log);
             _mainViewModel.NewGroupRequested += OnNewGroupRequested;
             _mainViewModel.CaptureRequested += OnCaptureRequested;
             _mainViewModel.ExitRequested += OnExitRequested;
@@ -214,6 +214,9 @@ _shepherd.HideProvenance = hideProvenance;
             _mainViewModel.DeleteGroupRequested += OnDashboardDeleteGroupRequested;
             _mainViewModel.RuleSuggestionAccepted += OnRuleSuggestionAccepted;
             _mainViewModel.RuleSuggestionDismissed += OnRuleSuggestionDismissed;
+            _mainViewModel.FocusMemberRequested += OnMainFocusMemberRequested;
+            _mainViewModel.PopOutMemberRequested += OnMainPopOutMemberRequested;
+            _mainViewModel.DockDesktopTargetsRequested += OnMainDockDesktopTargetsRequested;
 
             _mainWindow = new MainWindow(_mainViewModel);
             // Null the reference on close: the app can outlive the launcher
@@ -860,6 +863,7 @@ _shepherd.HideProvenance = hideProvenance;
 
         _hotkey.ApplyBindings(updated.Shortcuts);
         _mainViewModel?.UpdateHotkeyBindings(_hotkey.BindingResults);
+        _mainViewModel?.RefreshSettingsProjection();
         _ruleEngine?.Configure(updated.Intelligence.EnableAutoGroupRules, _templates.GetRules());
         MotionProfile.SetUserReduceMotionMode(updated.Appearance.ReduceMotionOverride);
         _theme?.ApplyThemeMode(updated.Appearance.ThemeMode);
@@ -1698,6 +1702,119 @@ _shepherd.HideProvenance = hideProvenance;
         }
     }
 
+    private void OnMainFocusMemberRequested(object? sender, (Group Group, CapturedWindow Member) args)
+    {
+        try
+        {
+            ContainerWindow container = OpenContainer(args.Group);
+            container.ActivateMemberFromExternal(args.Member);
+        }
+        catch (Exception ex)
+        {
+            _log.LogException($"FocusMemberRequested failed for group {args.Group.Id}", ex);
+        }
+    }
+
+    private void OnMainPopOutMemberRequested(object? sender, (Group Group, CapturedWindow Member) args)
+    {
+        try
+        {
+            if (_containers.TryGetValue(args.Group.Id, out ContainerWindow? container))
+            {
+                container.ReleaseCapturedWindow(args.Member, show: true);
+            }
+            else
+            {
+                _groups.ReleaseMember(args.Group, args.Member, show: true);
+            }
+            _mainViewModel?.RebuildSelectedGroupMembers();
+        }
+        catch (Exception ex)
+        {
+            _log.LogException($"PopOutMemberRequested failed for 0x{args.Member.Hwnd.ToInt64():X}", ex);
+        }
+    }
+
+    private void OnMainDockDesktopTargetsRequested(object? sender, DockDesktopTargetsRequest request)
+    {
+        if (request == null || request.Targets.Count == 0 || !_groups.CaptureAllowed)
+            return;
+        if (_pickerOpen || _containers.Values.Any(c => c.IsClosePromptOpen))
+            return;
+
+        Group? group;
+        bool createdGroupForCapture = false;
+        if (request.TargetGroupId == Guid.Empty)
+        {
+            group = _groups.CreateGroup();
+            createdGroupForCapture = true;
+        }
+        else
+        {
+            group = _groups.Groups.FirstOrDefault(g => g.Id == request.TargetGroupId);
+            if (group == null)
+            {
+                group = _groups.CreateGroup();
+                createdGroupForCapture = true;
+            }
+        }
+
+        ContainerWindow container;
+        try
+        {
+            container = OpenContainer(group);
+        }
+        catch (Exception ex)
+        {
+            if (createdGroupForCapture)
+                _groups.RemoveGroup(group);
+            _log.LogException("OpenContainer for desktop radar dock", ex);
+            return;
+        }
+
+        var failures = new List<CaptureFailureReport.Failure>();
+        var capturedHwnds = new List<IntPtr>();
+        try
+        {
+            foreach (WindowCaptureTarget target in request.Targets)
+            {
+                string? error = container.CaptureWindow(target);
+                if (error != null)
+                {
+                    var failure = new CaptureFailureReport.Failure(target.Title, target.Hwnd, error);
+                    _log.Log($"Desktop radar dock failed for {CaptureFailureReport.LogLine(failure)}");
+                    failures.Add(failure);
+                }
+                else
+                {
+                    capturedHwnds.Add(target.Hwnd);
+                }
+            }
+
+            if (request.DockAsSplit && capturedHwnds.Count >= 2)
+            {
+                CapturedWindow? first = group.Members.FirstOrDefault(m => m.Hwnd == capturedHwnds[0]);
+                CapturedWindow? second = group.Members.FirstOrDefault(m => m.Hwnd == capturedHwnds[1]);
+                if (first != null && second != null)
+                    container.TrySplitPair(first, second);
+            }
+
+            if (failures.Count > 0)
+            {
+                container.ShowElevatedContainerMessageBox(
+                    CaptureFailureReport.Build(failures, request.Targets.Count),
+                    "Capture results",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            if (createdGroupForCapture && !group.HasMaterializedTabs)
+                DiscardFailedCaptureGroup(group, container);
+        }
+    }
+
     private ContainerWindow OpenContainer(Group group)
     {
         long workspaceSwitchStart = RuntimeTelemetry.Enabled
@@ -1789,6 +1906,7 @@ _shepherd.HideProvenance = hideProvenance;
             registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
             registered.NewGroupRequested -= OnContainerNewGroupRequested;
             registered.DashboardRequested -= OnContainerDashboardRequested;
+            registered.SettingsRequested -= OnOpenSettingsRequested;
             registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
             registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
             registered.TabTransferRequested -= OnContainerTabTransferRequested;

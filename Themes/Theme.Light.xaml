@@ -1,44 +1,43 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Native Windows 11 Fluent Light palette with WCAG AA contrast (>= 4.5:1 text, >= 3:1 controls).
-         TdContentVoidBrush (#E6E8F0 -> COLORREF 0x00F0E8E6) is locked to NativeHwndHost. -->
-    <SolidColorBrush x:Key="TdWindowBackgroundBrush" Color="#F3F4F8" />
-    <SolidColorBrush x:Key="TdChromeBrush" Color="#ECEEF4" />
-    <SolidColorBrush x:Key="TdSurfaceBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="TdSurfaceRaisedBrush" Color="#FAFBFD" />
-    <SolidColorBrush x:Key="TdSurfaceInteractiveBrush" Color="#E8EAF2" />
-    <SolidColorBrush x:Key="TdSurfaceHoverBrush" Color="#DFE3EE" />
+    <!-- Studio Instrument Light: Drafting Paper & Graphite Ink.
+         TdContentVoidBrush (#E6E8F0) is locked to NativeHwndHost. -->
+    <SolidColorBrush x:Key="TdWindowBackgroundBrush" Color="#F2F0E8" />
+    <SolidColorBrush x:Key="TdChromeBrush" Color="#E7E5DC" />
+    <SolidColorBrush x:Key="TdSurfaceBrush" Color="#FAF9F4" />
+    <SolidColorBrush x:Key="TdSurfaceRaisedBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="TdSurfaceInteractiveBrush" Color="#E4E2D8" />
+    <SolidColorBrush x:Key="TdSurfaceHoverBrush" Color="#DBD8CC" />
     <SolidColorBrush x:Key="TdInputBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="TdContentVoidBrush" Color="#E6E8F0" />
-    <SolidColorBrush x:Key="TdBorderBrush" Color="#D2D6E2" />
-    <SolidColorBrush x:Key="TdBorderStrongBrush" Color="#9EA4B8" />
-    <!-- Enabled control boundaries are distinct from decorative card edges (>= 3:1 contrast). -->
-    <SolidColorBrush x:Key="TdControlBorderBrush" Color="#6B7285" />
-    <SolidColorBrush x:Key="TdTextBrush" Color="#14161F" />
-    <SolidColorBrush x:Key="TdTextMutedBrush" Color="#4A5060" />
-    <SolidColorBrush x:Key="TdTextSubtleBrush" Color="#596073" />
-    <SolidColorBrush x:Key="TdAccentBrush" Color="#6D4AFF" />
-    <SolidColorBrush x:Key="TdAccentTextBrush" Color="#4C2BD6" />
-    <SolidColorBrush x:Key="TdAccentSoftBrush" Color="#EAE4FF" />
-    <SolidColorBrush x:Key="TdFocusBrush" Color="#2563EB" />
-    <SolidColorBrush x:Key="TdPrimaryFillBrush" Color="#5B3FD9" />
-    <SolidColorBrush x:Key="TdPrimaryHoverBrush" Color="#4E33C4" />
-    <SolidColorBrush x:Key="TdPrimaryPressedBrush" Color="#4128AD" />
+    <SolidColorBrush x:Key="TdBorderBrush" Color="#D2CFC4" />
+    <SolidColorBrush x:Key="TdBorderStrongBrush" Color="#9C998C" />
+    <SolidColorBrush x:Key="TdControlBorderBrush" Color="#6B695E" />
+    <SolidColorBrush x:Key="TdTextBrush" Color="#161B1A" />
+    <SolidColorBrush x:Key="TdTextMutedBrush" Color="#454D4A" />
+    <SolidColorBrush x:Key="TdTextSubtleBrush" Color="#5F6864" />
+    <SolidColorBrush x:Key="TdAccentBrush" Color="#A3521A" />
+    <SolidColorBrush x:Key="TdAccentTextBrush" Color="#874011" />
+    <SolidColorBrush x:Key="TdAccentSoftBrush" Color="#F2E4D3" />
+    <SolidColorBrush x:Key="TdFocusBrush" Color="#0E7066" />
+    <SolidColorBrush x:Key="TdPrimaryFillBrush" Color="#9C4E19" />
+    <SolidColorBrush x:Key="TdPrimaryHoverBrush" Color="#864012" />
+    <SolidColorBrush x:Key="TdPrimaryPressedBrush" Color="#70340D" />
     <SolidColorBrush x:Key="TdPrimaryForegroundBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="TdAccentGlyphForegroundBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="TdHoverOverlayBrush" Color="#12000000" />
-    <SolidColorBrush x:Key="TdPressedOverlayBrush" Color="#24000000" />
-    <SolidColorBrush x:Key="TdRowHoverOverlayBrush" Color="#0A000000" />
-    <SolidColorBrush x:Key="TdSplitActiveBrush" Color="#D6E2FF" />
-    <SolidColorBrush x:Key="TdSplitHoverBrush" Color="#E5ECFF" />
+    <SolidColorBrush x:Key="TdHoverOverlayBrush" Color="#0E000000" />
+    <SolidColorBrush x:Key="TdPressedOverlayBrush" Color="#1E000000" />
+    <SolidColorBrush x:Key="TdRowHoverOverlayBrush" Color="#08000000" />
+    <SolidColorBrush x:Key="TdSplitActiveBrush" Color="#D0E4DC" />
+    <SolidColorBrush x:Key="TdSplitHoverBrush" Color="#E0EEE8" />
     <SolidColorBrush x:Key="TdWarningBrush" Color="#8A5300" />
     <SolidColorBrush x:Key="TdWarningSurfaceBrush" Color="#FFF6E0" />
-    <SolidColorBrush x:Key="TdWarningBorderBrush" Color="#D9A74A" />
+    <SolidColorBrush x:Key="TdWarningBorderBrush" Color="#D4A246" />
     <SolidColorBrush x:Key="TdWarningIconSurfaceBrush" Color="#FDE8B8" />
     <SolidColorBrush x:Key="TdDangerBrush" Color="#B42336" />
     <SolidColorBrush x:Key="TdDangerSurfaceBrush" Color="#FDECEF" />
-    <SolidColorBrush x:Key="TdDangerBorderBrush" Color="#E29AA4" />
-    <SolidColorBrush x:Key="TdDangerHoverBrush" Color="#FAD7DE" />
-    <SolidColorBrush x:Key="TdScrollThumbBrush" Color="#B5BAC9" />
-    <SolidColorBrush x:Key="TdScrollThumbHoverBrush" Color="#8C93A8" />
+    <SolidColorBrush x:Key="TdDangerBorderBrush" Color="#E098A2" />
+    <SolidColorBrush x:Key="TdDangerHoverBrush" Color="#FAD6DD" />
+    <SolidColorBrush x:Key="TdScrollThumbBrush" Color="#B5B2A6" />
+    <SolidColorBrush x:Key="TdScrollThumbHoverBrush" Color="#8F8C7F" />
 </ResourceDictionary>

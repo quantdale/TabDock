@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using TabDock.ViewModels;
 
 namespace TabDock.Infrastructure;
@@ -19,8 +21,41 @@ public static class CaptureSelection
         if (element is not ListBox list)
             return;
         list.PreviewKeyDown -= OnPreviewKeyDown;
+        list.PreviewMouseLeftButtonUp -= OnPreviewMouseLeftButtonUp;
         if ((bool)e.NewValue)
+        {
             list.PreviewKeyDown += OnPreviewKeyDown;
+            list.PreviewMouseLeftButtonUp += OnPreviewMouseLeftButtonUp;
+        }
+    }
+
+    private static void OnPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not ListBox list || e.OriginalSource is not DependencyObject source)
+            return;
+
+        // Let CheckBox, Button, and TextBox handle their own clicks without double-toggling.
+        DependencyObject? current = source;
+        ListBoxItem? item = null;
+        while (current != null && !ReferenceEquals(current, list))
+        {
+            if (current is ButtonBase or TextBox)
+                return;
+            if (current is ListBoxItem lbi)
+            {
+                item = lbi;
+                break;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        if (item == null
+            || !ReferenceEquals(ItemsControl.ItemsControlFromItemContainer(item), list)
+            || item.DataContext is not CapturePickerViewModel.WindowInfo candidate)
+            return;
+
+        candidate.IsSelected = !candidate.IsSelected;
+        item.Focus();
     }
 
     private static void OnPreviewKeyDown(object sender, KeyEventArgs e)

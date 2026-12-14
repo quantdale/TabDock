@@ -247,12 +247,9 @@ public partial class ContainerWindow
 
         if (Keyboard.FocusedElement is DependencyObject focused)
         {
-            if (IsDescendantOf(focused, CaptionBand))
-            {
-                BeginRename();
-                return true;
-            }
-
+            // Check TabsListBox BEFORE WorkspaceControlsStrip: in the unified bar,
+            // TabsListBox lives inside CaptionBand, so checking CaptionBand first
+            // would shadow F2 tab rename.
             if (ItemsControl.ContainerFromElement(TabsListBox, focused) is ListBoxItem item)
             {
                 TabViewModel? target = ResolveTabFromStripItem(item.DataContext, focused);
@@ -261,6 +258,12 @@ public partial class ContainerWindow
                     BeginTabRename(target);
                     return true;
                 }
+            }
+
+            if (IsDescendantOf(focused, WorkspaceControlsStrip))
+            {
+                BeginRename();
+                return true;
             }
         }
 

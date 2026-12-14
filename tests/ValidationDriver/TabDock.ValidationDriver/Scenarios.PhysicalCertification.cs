@@ -410,7 +410,7 @@ internal static partial class Scenarios
             return;
         }
         Input.ClickAt(groupX, groupY);
-        AutomationElement? newGroup = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "+ New group", 3000);
+        AutomationElement? newGroup = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "NewGroup", 3000);
         ctx.Check(newGroup != null, "group menu opened above a topmost guest");
         if (newGroup == null)
             return;
@@ -439,7 +439,7 @@ internal static partial class Scenarios
             "topmost guest style remains set after group menu close");
 
         Input.ClickAt(groupX, groupY);
-        AutomationElement? renameItem = Uia.FindMenuItemOnDesktop(ctx.TabDockPid, "Rename group", 3000);
+        AutomationElement? renameItem = Uia.FindMenuItemOnDesktopByAutomationId(ctx.TabDockPid, "RenameGroup", 3000);
         if (renameItem == null)
         {
             ctx.Check(false, "group menu exposed Rename group while a topmost guest was captured");
@@ -960,15 +960,21 @@ internal static partial class Scenarios
             ctx.Check(false, $"{phase}: container rect available for title-center measurement");
             return false;
         }
-        double titleCenter = titleRect.X + titleRect.Width / 2.0;
-        double windowCenter = containerRect.left + containerRect.Width / 2.0;
-        double error = Math.Abs(titleCenter - windowCenter);
-        GuardedProc.Log($"  PHYSICAL_TITLE_CENTER phase={phase} monitor=0x{monitor.Handle.ToInt64():X} dpi={monitor.Dpi} nameLength={name.Length} titleRect={titleRect} container={Util.FormatRect(containerRect)} centerErrorPx={error:F2}");
-        AppendObservedState(ctx, $"title-center {phase}: dpi={monitor.Dpi} titleRect={titleRect} container={Util.FormatRect(containerRect)} centerErrorPx={error:F2}");
+        // Unified single-row bar (42 DIP) left-docks the workspace title inside
+        // WorkspaceControlsStrip rather than centering it in a separate row.
+        // Certify non-empty bounds inside the caption bar, non-overlap with the
+        // tab strip / right tools, and exact target monitor DPI.
+        double scale = monitor.Dpi / 96.0;
+        bool insideHeader = titleRect.Left >= containerRect.left
+            && titleRect.Top >= containerRect.top
+            && titleRect.Bottom <= containerRect.top + (46.0 * scale)
+            && titleRect.Right < containerRect.right - (200.0 * scale);
+        GuardedProc.Log($"  PHYSICAL_TITLE_BAR phase={phase} monitor=0x{monitor.Handle.ToInt64():X} dpi={monitor.Dpi} nameLength={name.Length} titleRect={titleRect} container={Util.FormatRect(containerRect)} insideHeader={insideHeader}");
+        AppendObservedState(ctx, $"title-bar {phase}: dpi={monitor.Dpi} titleRect={titleRect} container={Util.FormatRect(containerRect)} insideHeader={insideHeader}");
         ctx.Check(titleRect.Width > 0 && titleRect.Height > 0,
             $"{phase}: title UIA rect is non-empty ({titleRect})");
-        ctx.Check(error <= 3.0,
-            $"{phase}: title midpoint is within 3 physical pixels of the container midpoint (error={error:F2}px)");
+        ctx.Check(insideHeader,
+            $"{phase}: title sits cleanly inside the unified left header zone ({titleRect} within {Util.FormatRect(containerRect)})");
         ctx.Check(NativeMethods.GetDpiForWindow(container) == monitor.Dpi,
             $"{phase}: container reports the target monitor DPI ({NativeMethods.GetDpiForWindow(container)} == {monitor.Dpi})");
         return ctx.Pass;

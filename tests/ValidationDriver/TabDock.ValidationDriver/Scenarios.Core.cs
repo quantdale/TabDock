@@ -651,9 +651,7 @@ internal static partial class Scenarios
                 // container caption is the safe activation fallback; the
                 // point is independently checked before the click and the
                 // click itself establishes the new verified target.
-                NativeMethods.GetWindowRect(container, out NativeMethods.RECT containerRect);
-                int activateX = containerRect.left + 100;
-                int activateY = containerRect.top + 16;
+                (int activateX, int activateY) = FindSafeCaptionDragPoint(container);
                 if (!EnsureClickable(container, activateX, activateY))
                     throw new InvalidOperationException("Could not bring the live container to the foreground and its caption is obscured; refusing to send the next hotkey.");
                 Input.ClickAt(activateX, activateY);
@@ -955,15 +953,16 @@ internal static partial class Scenarios
         AutomationElement? mainEl = Uia.FromHwnd(ctx.MainHwnd);
         AutomationElement? exitBtn = mainEl == null
             ? null
-            : Uia.FindDescendantByName(mainEl, ControlType.Button, "Exit TabDock", null, out int count);
+            : Uia.FindDescendantByAutomationId(mainEl, "LauncherExitButton", out int count)
+              ?? Uia.FindDescendantByName(mainEl, ControlType.Button, "Exit TabDock", null, out count);
         ctx.Check(exitBtn != null, "launcher Exit button located via UIA");
         if (exitBtn == null)
             return;
 
         // The launcher just reappeared; UIA can retain the pre-hide button
         // rectangle for a dispatcher turn. Prefer a FRESH rect from the live
-        // element each attempt and fall back to the historical bottom-right
-        // pixel estimate only when UIA cannot provide one; either way require
+        // element each attempt and fall back to the left-rail bottom pixel
+        // estimate only when UIA cannot provide one; either way require
         // the point to resolve to the verified launcher before every click.
         int ex;
         int ey;
@@ -972,7 +971,8 @@ internal static partial class Scenarios
         {
             System.Windows.Rect? exitRect = null;
             AutomationElement? freshBtn = Uia.FromHwnd(ctx.MainHwnd) is { } freshRoot
-                ? Uia.FindDescendantByName(freshRoot, ControlType.Button, "Exit TabDock", null, out _)
+                ? Uia.FindDescendantByAutomationId(freshRoot, "LauncherExitButton", out _)
+                  ?? Uia.FindDescendantByName(freshRoot, ControlType.Button, "Exit TabDock", null, out _)
                 : null;
             if (freshBtn != null)
             {
@@ -989,8 +989,8 @@ internal static partial class Scenarios
             {
                 NativeMethods.GetWindowRect(ctx.MainHwnd, out NativeMethods.RECT mainRect);
                 double mainScale = NativeMethods.GetDpiForWindow(ctx.MainHwnd) / 96.0;
-                ex = mainRect.right - (int)(56 * mainScale);
-                ey = mainRect.bottom - (int)(32 * mainScale);
+                ex = mainRect.left + (int)(101 * mainScale);
+                ey = mainRect.bottom - (int)(22 * mainScale);
             }
             if (!EnsureClickable(ctx.MainHwnd, ex, ey))
             {

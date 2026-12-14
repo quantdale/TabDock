@@ -1577,14 +1577,15 @@ internal static partial class Scenarios
                 textEl = Uia.FindDescendantByName(picker, ControlType.Text, exactRowMatch ? g.Title : null, exactRowMatch ? null : g.Title, out textCount);
                 if (textEl == null || textCount != 1)
                     throw new InvalidOperationException($"Picker text label for '{g.Title}' was not uniquely rediscovered before retry (count={textCount}).");
-                // Vary the click point: start on the text label, then try the
-                // CheckBox glyph area (left edge), then the CheckBox center.
+                // Click the CheckBox center first (now that the CheckBox is a
+                // sibling of the TextBlock, clicking its center toggles cleanly
+                // on attempt 0; row click-to-toggle also works on attempt 2).
                 Rect r = Uia.GetElementRect(row);
                 (int cx, int cy) = attempt switch
                 {
-                    0 => Uia.Center(textEl),
-                    1 => ((int)(r.X + 5), (int)(r.Y + r.Height / 2)),
-                    _ => Uia.Center(row),
+                    0 => Uia.Center(row),
+                    1 => ((int)(r.X + Math.Min(8, Math.Max(4, r.Width / 2))), (int)(r.Y + r.Height / 2)),
+                    _ => Uia.Center(textEl),
                 };
                 GuardedProc.Log($"  CaptureIntoGroup: click attempt {attempt + 1} at ({cx},{cy}).");
                 if (!EnsureClickable(pickerHwnd, cx, cy))
@@ -1809,21 +1810,29 @@ internal static partial class Scenarios
     /// </summary>
     private static AutomationElement FindPickerRow(AutomationElement picker, string title, bool exactName = false)
     {
-        // Direct CheckBox-name match first (in case a future template sets it).
-        AutomationElement? el = Uia.FindDescendantByName(picker, ControlType.CheckBox, exactName ? title : null, exactName ? null : title, out int count);
+        // Direct CheckBox-name match first ("Select {Title}" or exact title).
+        AutomationElement? el = Uia.FindDescendantByName(picker, ControlType.CheckBox, exactName ? $"Select {title}" : null, exactName ? null : title, out int count);
         if (el != null && count == 1)
             return el;
+        if (exactName && count == 0)
+        {
+            el = Uia.FindDescendantByName(picker, ControlType.CheckBox, title, null, out count);
+            if (el != null && count == 1)
+                return el;
+        }
         if (count > 1)
             throw new InvalidOperationException($"Picker row for '{title}' is ambiguous ({count} CheckBox matches) — refusing to click an unverified row.");
 
-        // Fall back to the inner Text label, then walk up to its ancestor CheckBox.
+        // Fall back to the inner Text label, then walk up to its ancestor CheckBox or ListItem sibling CheckBox.
         AutomationElement? text = Uia.FindDescendantByName(picker, ControlType.Text, exactName ? title : null, exactName ? null : title, out count);
         if (text == null || count != 1)
             throw new InvalidOperationException($"Picker row for '{title}' not found or ambiguous ({count} Text matches) — refusing to click an unverified row.");
 
         AutomationElement? box = Uia.NearestAncestorOfType(text, ControlType.CheckBox);
+        if (box == null && Uia.NearestAncestorOfType(text, ControlType.ListItem) is { } rowItem)
+            box = Uia.FindFirstOfType(rowItem, ControlType.CheckBox);
         if (box == null)
-            throw new InvalidOperationException($"Picker row for '{title}' found as Text but no ancestor CheckBox — refusing to click.");
+            throw new InvalidOperationException($"Picker row for '{title}' found as Text but no CheckBox — refusing to click.");
         return box;
     }
 
@@ -2215,13 +2224,88 @@ internal static partial class Scenarios
         Thread.Sleep(300);
     }
 
-    /// <summary>Real-clicks the container's maximize caption button (2nd of 46px-wide buttons from the right, DPI-scaled).</summary>
+    private static bool TryResolveCaptionButtonCenter(IntPtr container, string automationId, string fallbackName, out int x, out int y)
+    {
+        AutomationElement? root = Uia.FromHwnd(container);
+        if (root != null)
+        {
+            AutomationElement? btn = Uia.FindDescendantByAutomationId(root, automationId, out int count);
+            if (btn == null || count != 1)
+                btn = Uia.FindDescendantByName(root, ControlType.Button, fallbackName, null, out count);
+            if (btn != null && count == 1)
+            {
+                Rect r = Uia.GetElementRect(btn);
+                if (!r.IsEmpty && r.Width > 0 && r.Height > 0)
+                {
+                    (x, y) = Uia.Center(btn);
+                    return true;
+                }
+            }
+        }
+        x = 0;
+        y = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Computes an unobscured empty caption point inside the unified 42 DIP
+    /// bar (between the rightmost tab item and the right-side toolbar buttons),
+    /// avoiding collisions with tabs, split composites, or the workspace menu.
+    /// </summary>
+    private static (int X, int Y) FindSafeCaptionDragPoint(IntPtr container, int horizontalBiasPx = 0)
+    {
+        NativeMethods.GetWindowRect(container, out NativeMethods.RECT rc);
+        double scale = NativeMethods.GetDpiForWindow(container) / 96.0;
+        int y = rc.top + (int)(21 * scale);
+
+        AutomationElement? root = Uia.FromHwnd(container);
+        if (root != null)
+        {
+            double rightEdgeOfTabs = rc.left + 120 * scale;
+            AutomationElement? list = Uia.FindDescendantByAutomationId(root, "WorkspaceTabs", out int listCount);
+            if (list != null && listCount == 1)
+            {
+                AutomationElementCollection items = list.FindAll(TreeScope.Children,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+                foreach (AutomationElement item in items)
+                {
+                    Rect r = Uia.GetElementRect(item);
+                    if (!r.IsEmpty && r.Right > rightEdgeOfTabs)
+                        rightEdgeOfTabs = r.Right;
+                }
+            }
+
+            double leftEdgeOfTools = rc.right - 250 * scale;
+            AutomationElement? overflow = Uia.FindDescendantByAutomationId(root, "TabOverflowButton", out int ovCount);
+            if (overflow != null && ovCount == 1)
+            {
+                Rect r = Uia.GetElementRect(overflow);
+                if (!r.IsEmpty && r.Left > rightEdgeOfTabs)
+                    leftEdgeOfTools = r.Left;
+            }
+
+            if (leftEdgeOfTools - rightEdgeOfTabs >= 24 * scale)
+            {
+                int mid = (int)((rightEdgeOfTabs + leftEdgeOfTools) / 2.0);
+                int minSafe = (int)(rightEdgeOfTabs + 12 * scale);
+                int maxSafe = (int)(leftEdgeOfTools - 12 * scale);
+                int x = Math.Clamp(mid + horizontalBiasPx, minSafe, maxSafe);
+                return (x, y);
+            }
+        }
+
+        // Fallback: right half of the bar before the tool cluster.
+        int fallbackX = Math.Clamp(rc.right - (int)(280 * scale) + horizontalBiasPx, rc.left + (int)(120 * scale), rc.right - (int)(260 * scale));
+        return (fallbackX, y);
+    }
+
+    /// <summary>Real-clicks the container's maximize caption button (prefers UIA AutomationId/Name, falls back to 34 DIP caption geometry).</summary>
     private static void ClickMaximizeButton(IntPtr container)
     {
         NativeMethods.GetWindowRect(container, out NativeMethods.RECT rc);
         double scale = NativeMethods.GetDpiForWindow(container) / 96.0;
-        int x = rc.right - (int)(1.5 * 46 * scale);
-        int y = rc.top + (int)(16 * scale);
+        if (!TryResolveCaptionButtonCenter(container, "MaximizeWorkspaceButton", "Maximize or restore workspace", out int x, out int y))
+            (x, y) = CaptionButtonCenterFromRight(container, 1);
         if (!EnsureClickable(container, x, y))
             throw new InvalidOperationException("Could not bring the container to the foreground and its maximize button is obscured — refusing to click blind.");
         GuardedProc.Log($"  Clicking maximize button at ({x},{y}) (container {Util.FormatRect(rc)}, dpiScale {scale:F2}).");
@@ -2229,28 +2313,40 @@ internal static partial class Scenarios
     }
 
     /// <summary>
-    /// Screen-coordinate center of a header caption icon-button, counting the row of
-    /// 46px-wide CaptionButtonStyle buttons (Views/ContainerWindow.xaml) from the
-    /// right: 0=Close, 1=Maximize, 2=Minimize, 3=Add window. Mirrors
-    /// ClickMaximizeButton's own DPI-scaled math (index 1) for the buttons that
-    /// helper does not cover.
+    /// Screen-coordinate center of a header caption icon-button, preferring
+    /// stable AutomationIds/Names and falling back to the 34 DIP unified bar
+    /// button row: 0=Close, 1=Maximize, 2=Minimize.
     /// </summary>
     private static (int X, int Y) CaptionButtonCenterFromRight(IntPtr container, int indexFromRight)
     {
+        string? autoId = indexFromRight switch
+        {
+            0 => "CloseWorkspaceButton",
+            1 => "MaximizeWorkspaceButton",
+            2 => "MinimizeWorkspaceButton",
+            3 => "AddWindowButton",
+            _ => null,
+        };
+        string? fallbackName = indexFromRight switch
+        {
+            0 => "Close workspace",
+            1 => "Maximize or restore workspace",
+            2 => "Minimize workspace",
+            3 => "Add window to workspace",
+            _ => null,
+        };
+        if (autoId != null && fallbackName != null
+            && TryResolveCaptionButtonCenter(container, autoId, fallbackName, out int ux, out int uy))
+            return (ux, uy);
+
         NativeMethods.GetWindowRect(container, out NativeMethods.RECT rc);
         double scale = NativeMethods.GetDpiForWindow(container) / 96.0;
-        int x = rc.right - (int)((indexFromRight + 0.5) * 46 * scale);
-        int y = rc.top + (int)(16 * scale);
+        int x = rc.right - (int)((indexFromRight + 0.5) * 34 * scale);
+        int y = rc.top + (int)(21 * scale);
         return (x, y);
     }
 
-    /// <summary>
-    /// Real-clicks the container's minimize caption button (3rd of 46px-wide
-    /// buttons from the right, DPI-scaled) — same pixel-offset technique as
-    /// ClickMaximizeButton, which this container's plain WPF Button (no
-    /// AutomationProperties.Name set, only a ToolTip) does not reliably expose
-    /// a distinguishable UIA Name for.
-    /// </summary>
+    /// <summary>Real-clicks the container's minimize caption button (prefers UIA AutomationId/Name, falls back to 34 DIP caption geometry).</summary>
     private static void ClickMinimizeButton(IntPtr container)
     {
         (int x, int y) = CaptionButtonCenterFromRight(container, 2);

@@ -35,6 +35,15 @@ public sealed class WorkspaceTemplateSlot
     /// <summary>Optional validated working directory for structured launching.</summary>
     public string? WorkingDirectory { get; set; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string DisplayLabel => !string.IsNullOrWhiteSpace(CustomLabel)
+        ? CustomLabel
+        : !string.IsNullOrWhiteSpace(TitleHint)
+            ? TitleHint
+            : string.IsNullOrWhiteSpace(ExePath)
+                ? "Window slot"
+                : System.IO.Path.GetFileName(ExePath);
+
     public WorkspaceTemplateSlot Clone() => new()
     {
         SlotId = SlotId,

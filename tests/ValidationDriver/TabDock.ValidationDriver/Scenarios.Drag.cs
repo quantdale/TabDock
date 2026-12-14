@@ -454,8 +454,7 @@ internal static partial class Scenarios
         for (int i = 1; i <= cycles; i++)
         {
             NativeMethods.GetWindowRect(container, out NativeMethods.RECT rcBefore);
-            int sx = rcBefore.left + rcBefore.Width / 2 + (i % 2 == 1 ? -60 : 60);
-            int sy = rcBefore.top + 16; // WindowChrome CaptionHeight=32 band
+            (int sx, int sy) = FindSafeCaptionDragPoint(container, horizontalBiasPx: i % 2 == 1 ? -20 : 20);
             (int[] xs, int[] ys) = BuildDragTrajectory(container, sx, sy, mirrored: i % 2 == 1);
             if (!EnsureClickable(container, sx, sy))
                 throw new InvalidOperationException("Could not bring the container to the foreground — refusing to drag blind.");

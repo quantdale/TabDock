@@ -78,9 +78,8 @@ internal static partial class Scenarios
             "both split guests remain visible after direct focus returns");
 
         // Native container move/resize and minimize/restore while split.
-        NativeMethods.GetWindowRect(container, out NativeMethods.RECT beforeMove);
-        Input.DragFromTo(beforeMove.left + 180, beforeMove.top + 16,
-            beforeMove.left + 220, beforeMove.top + 46, 12);
+        (int dragX, int dragY) = FindSafeCaptionDragPoint(container);
+        Input.DragFromTo(dragX, dragY, dragX + 40, dragY + 30, 12);
         Thread.Sleep(700);
         ctx.Check(Util.WaitUntil(() => NativeMethods.IsWindowVisible(chrome.Hwnd) && NativeMethods.IsWindowVisible(terminal.Hwnd), 3000),
             "both split guests remain visible after a native container move");

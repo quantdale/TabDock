@@ -6,8 +6,9 @@
         xmlns:infra="clr-namespace:TabDock.Infrastructure"
         mc:Ignorable="d"
         Title="Capture windows — TabDock"
-        Height="650"
-        Width="760"
+        Icon="pack://application:,,,/TabDock;component/Assets/tabdock-icon.png"
+        Height="640"
+        Width="780"
         MinWidth="560"
         MinHeight="460"
         MaxWidth="{x:Static SystemParameters.MaximizedPrimaryScreenWidth}"
@@ -19,7 +20,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
 
-    <Grid Margin="24">
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -27,49 +28,70 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Compact header with refresh treated as a utility action. -->
-        <Grid Grid.Row="0" Margin="2,0,2,15">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="Capture windows" Style="{StaticResource TdHeading}" FontSize="28" />
+        <!-- Header band -->
+        <Border Grid.Row="0" Background="{DynamicResource TdChromeBrush}"
+                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1"
+                Padding="20,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="CAPTURE WINDOWS" Style="{StaticResource TdEyebrow}" Margin="0,0,0,2" />
+                    <TextBlock Text="Select windows to dock" Style="{StaticResource TdHeading}" FontSize="19" />
+                </StackPanel>
+                <Button Grid.Column="1" Style="{StaticResource TdToolbarButton}"
+                        Content="Refresh" VerticalAlignment="Center"
+                        Command="{Binding RefreshCommand}"
+                        AutomationProperties.AutomationId="CaptureRefresh"
+                        AutomationProperties.Name="Refresh capturable windows" />
+            </Grid>
+        </Border>
 
-            </StackPanel>
-            <Button Grid.Column="1" Style="{StaticResource TdToolbarButton}"
-                    Content="Refresh windows"
-                    VerticalAlignment="Center"
-                    Command="{Binding RefreshCommand}"
-                    AutomationProperties.AutomationId="CaptureRefresh"
-                    AutomationProperties.Name="Refresh capturable windows" />
-        </Grid>
-
-        <!-- Search and destination are one control band so the filtering and
-             routing decisions read as one coherent step. -->
-        <Border Grid.Row="1" Style="{StaticResource TdCard}" Padding="16" Margin="0,0,0,12">
+        <!-- Unified Search & Destination Band -->
+        <Border Grid.Row="1" Background="{DynamicResource TdSurfaceBrush}"
+                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1"
+                Padding="20,10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="3*" />
-                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="16" />
                     <ColumnDefinition Width="2*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource TdSectionLabel}" Text="Search" Margin="1,0,0,6" />
-                    <TextBox Style="{StaticResource TdTextBox}"
-                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                             AutomationProperties.Name="Search capturable windows"
-                             AutomationProperties.HelpText="Filter by window title, executable path, or window class"
-                             ToolTip="Filter by window title, executable path, or window class" />
+                    <TextBlock Style="{StaticResource TdEyebrow}" Text="FILTER" Margin="0,0,0,4" />
+                    <Grid>
+                        <TextBox x:Name="PickerSearchBox" Style="{StaticResource TdTextBox}"
+                                 Height="34" MinHeight="34"
+                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Search capturable windows"
+                                 AutomationProperties.HelpText="Filter by window title, executable path, or window class" />
+                        <TextBlock Text="Filter by title or process…" FontSize="12"
+                                   Foreground="{DynamicResource TdTextSubtleBrush}"
+                                   Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=PickerSearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Style="{StaticResource TdSectionLabel}" Text="Workspace" Margin="1,0,0,6" />
+                    <TextBlock Style="{StaticResource TdEyebrow}" Text="DESTINATION WORKSPACE" Margin="0,0,0,4" />
                     <ComboBox Style="{StaticResource TdComboBox}"
+                              Height="34" MinHeight="34"
                               ItemsSource="{Binding Groups}"
                               SelectedItem="{Binding SelectedGroupOption}"
                               AutomationProperties.AutomationId="CaptureDestinationWorkspace"
                               AutomationProperties.Name="Destination workspace"
-                              AutomationProperties.HelpText="Choose an existing workspace or create a new workspace.">
+                              AutomationProperties.HelpText="Choose an existing workspace or create a new one for selected windows">
                         <ComboBox.ItemTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
@@ -80,194 +102,163 @@
             </Grid>
         </Border>
 
-        <!-- Primary selection surface. -->
-        <Border Grid.Row="2" Style="{StaticResource TdCard}" Padding="14">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+        <!-- Flat-ruled Live Window Register -->
+        <DockPanel Grid.Row="2">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource TdWindowBackgroundBrush}"
+                    BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1"
+                    Padding="20,6">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Style="{StaticResource TdGhostButton}" Content="Select visible"
+                                MinHeight="26" Padding="8,2" Command="{Binding SelectAllVisibleCommand}"
+                                AutomationProperties.Name="Select all visible windows" />
+                        <Button Style="{StaticResource TdGhostButton}" Content="Clear"
+                                MinHeight="26" Padding="8,2" Margin="4,0,0,0" Command="{Binding ClearSelectionCommand}"
+                                AutomationProperties.Name="Clear window selection" />
+                    </StackPanel>
+                    <TextBlock Text="AVAILABLE WINDOWS" Style="{StaticResource TdEyebrow}" VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
 
-                <Grid Grid.Row="0" Margin="2,0,2,9">
+            <Grid>
+                <ListBox x:Name="WindowsListBox"
+                         infra:CaptureSelection.EnableRowKeyboard="True"
+                         ItemsSource="{Binding FilteredWindows}"
+                         AutomationProperties.Name="Capturable windows"
+                         AutomationProperties.HelpText="Use Space or the row checkbox to select windows for capture."
+                         BorderThickness="0" Background="Transparent"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderThickness" Value="0" />
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border infra:MotionProfile.EnableBorderStates="True"
+                                    infra:MotionProfile.IsMotionSelected="{Binding IsSelected, Mode=OneWay}"
+                                    infra:MotionProfile.FocusBorder="{DynamicResource TdFocusBrush}"
+                                    infra:MotionProfile.HoverBackground="{DynamicResource TdSurfaceHoverBrush}"
+                                    infra:MotionProfile.SelectedBackground="{DynamicResource TdAccentSoftBrush}"
+                                    infra:MotionProfile.SelectedBorder="{DynamicResource TdAccentBrush}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource TdBorderBrush}" />
+                                        <Setter Property="BorderThickness" Value="0,0,0,1" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <Grid>
+                                    <Border infra:MotionProfile.OverlayRole="Fill" IsHitTestVisible="False" Opacity="0" />
+                                    <Border infra:MotionProfile.OverlayRole="Edge" BorderThickness="1"
+                                            Background="Transparent" IsHitTestVisible="False" Opacity="0" />
+                                    <Grid Margin="20,9">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="28" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0" Style="{StaticResource TdCheckBox}"
+                                                  IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  VerticalAlignment="Center" Margin="0,0,12,0"
+                                                  AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}"
+                                                  AutomationProperties.HelpText="Select this window for capture" />
+                                        <Grid Grid.Column="1" Width="20" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource TdWindowIconFallback}" FontSize="14" />
+                                            <Image Source="{Binding Icon}" Width="18" Height="18" />
+                                        </Grid>
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,0,0">
+                                            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TdTextBrush}"
+                                                       FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+                                            <TextBlock Text="{Binding ExePath}" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                                                       TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding ExePath}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" IsHitTestVisible="False">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasFilteredWindows}" Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <TextBlock Text="{Binding EmptyFilterHeading}" Style="{StaticResource TdSubheading}"
+                               AutomationProperties.LiveSetting="Polite" HorizontalAlignment="Center" />
+                    <TextBlock Text="{Binding EmptyFilterText}" Style="{StaticResource TdBodyMuted}"
+                               FontSize="11.5" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0" />
+                </StackPanel>
+            </Grid>
+        </DockPanel>
+
+        <!-- Footer -->
+        <Border Grid.Row="3" Background="{DynamicResource TdChromeBrush}"
+                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,1,0,0"
+                Padding="20,10">
+            <StackPanel>
+                <TextBlock Text="{Binding CaptureAdmissionReason}" Foreground="{DynamicResource TdWarningBrush}"
+                           TextWrapping="Wrap" Margin="0,0,0,6" FontSize="11"
+                           AutomationProperties.AutomationId="CaptureAdmissionStatus"
+                           AutomationProperties.Name="Capture admission status"
+                           AutomationProperties.HelpText="Explains why window capture is currently blocked"
+                           AutomationProperties.LiveSetting="Assertive">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CaptureAdmissionBlocked}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Available windows"
-                               Style="{StaticResource TdSubheading}" FontSize="14"
-                               VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource TdGhostButton}"
-                                Content="Select visible" Padding="9,4" MinHeight="28"
-                                Command="{Binding SelectAllVisibleCommand}"
-                                AutomationProperties.Name="Select all visible windows" />
-                        <Button Style="{StaticResource TdGhostButton}"
-                                Content="Clear selection" Padding="9,4" MinHeight="28" Margin="2,0,0,0"
-                                Command="{Binding ClearSelectionCommand}"
-                                AutomationProperties.Name="Clear window selection" />
-                    </StackPanel>
-                </Grid>
-
-                <Grid Grid.Row="1">
-                    <ListBox x:Name="WindowsListBox"
-                             infra:CaptureSelection.EnableRowKeyboard="True"
-                             ItemsSource="{Binding FilteredWindows}"
-                             AutomationProperties.Name="Capturable windows"
-                             AutomationProperties.HelpText="Use Space or the row checkbox to select windows for capture."
-                             BorderThickness="0"
-                             Background="Transparent"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling">
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem">
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,0,0,5" />
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Background" Value="Transparent" />
-                                <Setter Property="BorderThickness" Value="0" />
-                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                                <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
-                            </Style>
-                        </ListBox.ItemContainerStyle>
-                        <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <Border CornerRadius="10"
-                                            infra:MotionProfile.EnableBorderStates="True"
-                                            infra:MotionProfile.IsMotionSelected="{Binding IsSelected, Mode=OneWay}"
-                                            infra:MotionProfile.FocusBorder="{DynamicResource TdFocusBrush}"
-                                            infra:MotionProfile.HoverBackground="{DynamicResource TdSurfaceHoverBrush}"
-                                            infra:MotionProfile.SelectedBackground="{DynamicResource TdAccentSoftBrush}"
-                                            infra:MotionProfile.SelectedBorder="{DynamicResource TdAccentBrush}">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Background" Value="{DynamicResource TdSurfaceRaisedBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource TdBorderBrush}" />
-                                            <Setter Property="BorderThickness" Value="1" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <Grid>
-                                        <Border infra:MotionProfile.OverlayRole="Fill" CornerRadius="10" IsHitTestVisible="False" Opacity="0" />
-                                        <Border infra:MotionProfile.OverlayRole="Edge" CornerRadius="10" Margin="-1" BorderThickness="1"
-                                                Background="Transparent" IsHitTestVisible="False" Opacity="0" />
-                                        <Grid Margin="11,9">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <CheckBox Grid.Column="0"
-                                                  Style="{StaticResource TdCheckBox}"
-                                                  IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                  VerticalAlignment="Center" Margin="1,0,11,0"
-                                                  AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}"
-                                                  AutomationProperties.HelpText="Select this window for capture" />
-                                        <Border Grid.Column="1" Width="36" Height="36" CornerRadius="10"
-                                                Background="{DynamicResource TdSurfaceInteractiveBrush}"
-                                                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="1"
-                                                Margin="0,0,11,0">
-                                            <Grid>
-                                                <TextBlock Style="{StaticResource TdWindowIconFallback}" />
-                                                <Image Source="{Binding Icon}" Width="20" Height="20"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            </Grid>
-                                        </Border>
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TdTextBrush}"
-                                                       FontWeight="SemiBold" FontSize="12"
-                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
-                                            <TextBlock Text="{Binding ExePath}" Foreground="{DynamicResource TdTextSubtleBrush}"
-                                                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
-                                                       TextTrimming="CharacterEllipsis" Margin="0,3,0,0" ToolTip="{Binding ExePath}" />
-                                        </StackPanel>
-                                        </Grid>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
-                                MaxWidth="360" IsHitTestVisible="False">
-                        <StackPanel.Style>
-                            <Style TargetType="StackPanel">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasFilteredWindows}" Value="False">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </StackPanel.Style>
-                        <TextBlock Text="{Binding EmptyFilterHeading}" Style="{StaticResource TdSubheading}"
-                                   AutomationProperties.LiveSetting="Polite"
-                                   FontSize="14" HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding EmptyFilterText}" Style="{StaticResource TdBodyMuted}"
-                                   FontSize="11" TextAlignment="Center" TextWrapping="Wrap" Margin="0,5,0,0" />
-                    </StackPanel>
-                </Grid>
-            </Grid>
-        </Border>
-
-        <!-- Footer separates status from commit/cancel actions. -->
-        <Grid Grid.Row="3" Margin="2,12,2,0">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="{Binding CaptureAdmissionReason}"
-                       Foreground="{DynamicResource TdWarningBrush}"
-                       TextWrapping="Wrap" Margin="0,0,0,8" FontSize="11"
-                       AutomationProperties.AutomationId="CaptureAdmissionStatus"
-                       AutomationProperties.Name="Capture admission status"
-                       AutomationProperties.LiveSetting="Assertive"
-                       AutomationProperties.HelpText="Capture is disabled until the native guest-lifecycle monitor is healthy.">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Setter Property="Visibility" Value="Collapsed" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding CaptureAdmissionBlocked}" Value="True">
-                                <Setter Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
-            <Grid Grid.Row="1">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Style="{StaticResource TdBadge}"
-                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0" Padding="7,2">
-                    <TextBlock Text="{Binding SelectionSummary}"
-                               Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11"
+                    <TextBlock Grid.Column="0" Text="{Binding SelectionSummary}"
+                               FontFamily="{StaticResource TdUiFont}" FontSize="11"
+                               Foreground="{DynamicResource TdTextMutedBrush}"
+                               VerticalAlignment="Center" HorizontalAlignment="Left"
                                AutomationProperties.AutomationId="CaptureSelectionSummary"
                                AutomationProperties.LiveSetting="Polite" />
-                </Border>
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Style="{StaticResource TdSecondaryButton}"
-                            Content="Cancel" MinWidth="82" IsCancel="True"
-                            Command="{Binding CancelCommand}"
-                            AutomationProperties.AutomationId="CaptureCancel" />
-                    <Button Style="{StaticResource TdPrimaryButton}"
-                            Content="Add to workspace" MinWidth="132" Margin="8,0,0,0" IsDefault="True"
-                            Command="{Binding GroupSelectedCommand}"
-                            IsEnabled="{Binding CaptureAllowed}"
-                            AutomationProperties.AutomationId="CaptureGroupThese"
-                            AutomationProperties.Name="Add selected windows to workspace"
-                            AutomationProperties.HelpText="{Binding GroupSelectedHelpText}"
-                            ToolTip="{Binding GroupSelectedHelpText}"
-                            ToolTipService.ShowOnDisabled="True" />
-                </StackPanel>
-            </Grid>
-        </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <Button Style="{StaticResource TdGhostButton}" Content="Cancel" MinWidth="74" VerticalAlignment="Center" IsCancel="True"
+                                Command="{Binding CancelCommand}" AutomationProperties.AutomationId="CaptureCancel" />
+                        <Button Style="{StaticResource TdPrimaryButton}" Content="Add to workspace" MinWidth="132" VerticalAlignment="Center" Margin="8,0,0,0" IsDefault="True"
+                                Command="{Binding GroupSelectedCommand}" IsEnabled="{Binding CaptureAllowed}"
+                                AutomationProperties.AutomationId="CaptureGroupThese"
+                                AutomationProperties.Name="Add selected windows to workspace"
+                                AutomationProperties.HelpText="{Binding GroupSelectedHelpText}"
+                                ToolTip="{Binding GroupSelectedHelpText}" ToolTipService.ShowOnDisabled="True" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

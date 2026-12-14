@@ -209,10 +209,10 @@ public sealed class FrontendInteractionRegressionTests
     }
 
     [Theory]
-    [InlineData("Views/MainWindow.xaml", 604, 460, true, false)]
-    [InlineData("Views/MainWindow.xaml", 604, 460, true, true)]
-    [InlineData("Views/MainWindow.xaml", 604, 460, false, true)]
-    [InlineData("Views/MainWindow.xaml", 884, 600, false, false)]
+    [InlineData("Views/MainWindow.xaml", 860, 560, true, false)]
+    [InlineData("Views/MainWindow.xaml", 860, 560, true, true)]
+    [InlineData("Views/MainWindow.xaml", 860, 560, false, true)]
+    [InlineData("Views/MainWindow.xaml", 1160, 740, false, false)]
     [InlineData("Views/CapturePickerWindow.xaml", 544, 420, true, false)]
     [InlineData("Views/CapturePickerWindow.xaml", 544, 420, true, true)]
     [InlineData("Views/CapturePickerWindow.xaml", 544, 420, false, true)]
@@ -538,7 +538,7 @@ public sealed class FrontendInteractionRegressionTests
         if (localResources != null) resources.Add(localResources.Elements());
         wrapper.Add(resources);
         wrapper.Add(window.Elements().Last());
-        var events = new HashSet<string> { "Click", "Closed", "Opened", "LostFocus", "KeyDown", "SelectionChanged", "PreviewKeyDown", "PreviewMouseDown", "PreviewMouseLeftButtonDown", "PreviewMouseRightButtonDown", "MouseLeftButtonDown", "MouseDoubleClick", "DragDelta", "DragCompleted" };
+        var events = new HashSet<string> { "Click", "Closed", "Opened", "LostFocus", "KeyDown", "SelectionChanged", "PreviewKeyDown", "PreviewMouseDown", "PreviewMouseLeftButtonDown", "PreviewMouseRightButtonDown", "MouseLeftButtonDown", "MouseLeftButtonUp", "MouseMove", "MouseDoubleClick", "MouseDown", "TextChanged", "DragDelta", "DragCompleted" };
         foreach (XAttribute attribute in wrapper.Descendants().Attributes().Where(a => events.Contains(a.Name.LocalName)).ToArray()) attribute.Remove();
         // A WPF-only layout probe: do not construct a native content marker or open popups.
         foreach (XElement marker in wrapper.Descendants().Where(e => e.Name.LocalName == "NativeHwndHost").ToArray())

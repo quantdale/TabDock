@@ -376,7 +376,7 @@ public sealed class GroupManager
 
     #endregion
 
-    public Group CreateGroup(string name = "Group", string accentColor = "#2196F3")
+    public Group CreateGroup(string name = "Group", string accentColor = "#C98A4B")
     {
         string uniqueName = EnsureUniqueGroupName(name);
         var group = new Group { Name = uniqueName, AccentColor = accentColor };

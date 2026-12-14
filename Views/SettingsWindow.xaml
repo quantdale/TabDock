@@ -3,12 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:models="clr-namespace:TabDock.Models"
         mc:Ignorable="d"
         Title="Settings — TabDock"
-        Height="560"
-        Width="760"
-        MinWidth="600"
-        MinHeight="440"
+        Icon="pack://application:,,,/TabDock;component/Assets/tabdock-icon.png"
+        Height="600"
+        Width="820"
+        MinWidth="640"
+        MinHeight="460"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource TdWindowBackgroundBrush}"
         Foreground="{DynamicResource TdTextBrush}"
@@ -18,92 +20,138 @@
         AutomationProperties.AutomationId="SettingsWindow"
         AutomationProperties.Name="TabDock Settings">
 
-    <Grid Margin="18">
+    <Window.Resources>
+        <Style x:Key="SettingsRailButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TdTextMutedBrush}" />
+            <Setter Property="BorderThickness" Value="2,0,0,0" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Padding" Value="14,9" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FontFamily" Value="{StaticResource TdUiFont}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingRowBorder" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{DynamicResource TdBorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Padding" Value="0,14" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220" />
-            <ColumnDefinition Width="14" />
+            <ColumnDefinition Width="210" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Left navigation rail -->
-        <Border Grid.Column="0" Style="{StaticResource TdCard}" Padding="10">
-            <StackPanel>
-                <TextBlock Text="Settings" Style="{StaticResource TdHeading}" FontSize="20" Margin="6,4,6,12" />
+        <!-- Left Navigation Rail -->
+        <Border Grid.Column="0" Background="{DynamicResource TdChromeBrush}"
+                BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,1,0">
+            <StackPanel Margin="0,18,0,0">
+                <TextBlock Text="CONFIGURATION" Style="{StaticResource TdEyebrow}" Margin="16,0,16,6" />
+                <TextBlock Text="Settings" Style="{StaticResource TdHeading}" FontSize="20" Margin="16,0,16,18" />
 
-                <Button Content="Appearance" HorizontalContentAlignment="Left" Margin="0,0,0,4"
-                        Command="{Binding SelectSectionCommand}" CommandParameter="Appearance"
+                <Button Content="Appearance" Command="{Binding SelectSectionCommand}" CommandParameter="Appearance"
                         AutomationProperties.AutomationId="SettingsNavAppearance">
                     <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
+                        <Style TargetType="Button" BasedOn="{StaticResource SettingsRailButton}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsAppearanceSection}" Value="True">
                                     <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
                                     <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
                 </Button>
 
-                <Button Content="Shortcuts" HorizontalContentAlignment="Left" Margin="0,0,0,4"
-                        Command="{Binding SelectSectionCommand}" CommandParameter="Shortcuts"
+                <Button Content="Shortcuts" Command="{Binding SelectSectionCommand}" CommandParameter="Shortcuts"
                         AutomationProperties.AutomationId="SettingsNavShortcuts">
                     <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
+                        <Style TargetType="Button" BasedOn="{StaticResource SettingsRailButton}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsShortcutsSection}" Value="True">
                                     <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
                                     <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
                 </Button>
 
-                <Button Content="Tabs &amp; Layouts" HorizontalContentAlignment="Left" Margin="0,0,0,4"
-                        Command="{Binding SelectSectionCommand}" CommandParameter="TabsAndLayouts"
+                <Button Content="Tabs &amp; Layouts" Command="{Binding SelectSectionCommand}" CommandParameter="TabsAndLayouts"
                         AutomationProperties.AutomationId="SettingsNavTabsAndLayouts">
                     <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
+                        <Style TargetType="Button" BasedOn="{StaticResource SettingsRailButton}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsTabsAndLayoutsSection}" Value="True">
                                     <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
                                     <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
                 </Button>
 
-                <Button Content="Workspaces &amp; Automation" HorizontalContentAlignment="Left" Margin="0,0,0,4"
-                        Command="{Binding SelectSectionCommand}" CommandParameter="WorkspacesAndAutomation"
+                <Button Content="Workspaces &amp; Automation" Command="{Binding SelectSectionCommand}" CommandParameter="WorkspacesAndAutomation"
                         AutomationProperties.AutomationId="SettingsNavWorkspaces">
                     <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
+                        <Style TargetType="Button" BasedOn="{StaticResource SettingsRailButton}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsWorkspacesAndAutomationSection}" Value="True">
                                     <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
                                     <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
                 </Button>
 
-                <Button Content="Diagnostics" HorizontalContentAlignment="Left"
-                        Command="{Binding SelectSectionCommand}" CommandParameter="Diagnostics"
+                <Button Content="Diagnostics" Command="{Binding SelectSectionCommand}" CommandParameter="Diagnostics"
                         AutomationProperties.AutomationId="SettingsNavDiagnostics">
                     <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource TdGhostButton}">
+                        <Style TargetType="Button" BasedOn="{StaticResource SettingsRailButton}">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsDiagnosticsSection}" Value="True">
                                     <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
                                     <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource TdTextBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -112,57 +160,189 @@
             </StackPanel>
         </Border>
 
-        <!-- Content pane -->
-        <Border Grid.Column="2" Style="{StaticResource TdCard}" Padding="18">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+        <!-- Right Flat Content Sheet -->
+        <Grid Grid.Column="1" Margin="28,22,28,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-                <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <Grid>
-                        <!-- 1. Appearance -->
-                        <StackPanel>
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsAppearanceSection}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </StackPanel.Style>
+            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid>
+                    <!-- 1. APPEARANCE -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsAppearanceSection}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
 
-                            <TextBlock Text="Appearance" Style="{StaticResource TdHeading}" FontSize="20" Margin="0,0,0,16" />
+                        <TextBlock Text="01 // APPEARANCE" Style="{StaticResource TdEyebrow}" Margin="0,0,0,4" />
+                        <TextBlock Text="Appearance" Style="{StaticResource TdHeading}" FontSize="22" Margin="0,0,0,18" />
 
-                            <Grid Margin="0,0,0,14">
+                        <!-- Visual Theme Swatch Selector -->
+                        <Border Style="{StaticResource SettingRowBorder}" Padding="0,0,0,18">
+                            <StackPanel>
+                                <TextBlock Text="THEME PALETTE" Style="{StaticResource TdEyebrow}" Margin="0,0,0,10" />
+                                <UniformGrid Columns="3">
+                                    <Button Click="SelectDarkTheme_Click" Margin="0,0,10,0" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                            AutomationProperties.AutomationId="ThemeCardDark"
+                                            AutomationProperties.Name="Select Obsidian Dark theme">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Card" CornerRadius="4" Padding="10"
+                                                        Background="#0D1012" BorderThickness="1.5">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TdBorderStrongBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding ThemeMode}" Value="{x:Static models:ThemeMode.Dark}">
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <StackPanel>
+                                                        <Grid Height="28" Margin="0,0,0,8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="1*" />
+                                                                <ColumnDefinition Width="2*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0" Background="#111518" BorderBrush="#262F36" BorderThickness="0,0,1,0" />
+                                                            <Border Grid.Column="1" Background="#151A1E" Padding="5">
+                                                                <Border Height="3" Width="28" Background="#E2AA66" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                            </Border>
+                                                        </Grid>
+                                                        <TextBlock Text="Obsidian Dark" Foreground="#EFF2EF" FontSize="12" FontWeight="SemiBold" />
+                                                        <TextBlock Text="Obsidian · Brass" Foreground="#B1BDB7" FontFamily="{StaticResource TdMonoFont}" FontSize="11" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+
+                                    <Button Click="SelectLightTheme_Click" Margin="5,0,5,0" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                            AutomationProperties.AutomationId="ThemeCardLight"
+                                            AutomationProperties.Name="Select Drafting Light theme">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Card" CornerRadius="4" Padding="10"
+                                                        Background="#F2F0E8" BorderThickness="1.5">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TdBorderStrongBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding ThemeMode}" Value="{x:Static models:ThemeMode.Light}">
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <StackPanel>
+                                                        <Grid Height="28" Margin="0,0,0,8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="1*" />
+                                                                <ColumnDefinition Width="2*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0" Background="#E7E5DC" BorderBrush="#D2CFC4" BorderThickness="0,0,1,0" />
+                                                            <Border Grid.Column="1" Background="#FAF9F4" Padding="5">
+                                                                <Border Height="3" Width="28" Background="#A3521A" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                            </Border>
+                                                        </Grid>
+                                                        <TextBlock Text="Drafting Light" Foreground="#161B1A" FontSize="12" FontWeight="SemiBold" />
+                                                        <TextBlock Text="Paper · Ochre" Foreground="#454D4A" FontFamily="{StaticResource TdMonoFont}" FontSize="11" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+
+                                    <Button Click="SelectSystemTheme_Click" Margin="10,0,0,0" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                            AutomationProperties.AutomationId="ThemeCardSystem"
+                                            AutomationProperties.Name="Select Follow System theme">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="Card" CornerRadius="4" Padding="10"
+                                                        Background="{DynamicResource TdSurfaceBrush}" BorderThickness="1.5">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TdBorderStrongBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding ThemeMode}" Value="{x:Static models:ThemeMode.System}">
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <StackPanel>
+                                                        <Grid Height="28" Margin="0,0,0,8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0" Background="#0D1012" />
+                                                            <Border Grid.Column="1" Background="#F2F0E8" />
+                                                        </Grid>
+                                                        <TextBlock Text="Follow System" Foreground="{DynamicResource TdTextBrush}" FontSize="12" FontWeight="SemiBold" />
+                                                        <TextBlock Text="Windows Auto" Foreground="{DynamicResource TdTextMutedBrush}" FontFamily="{StaticResource TdMonoFont}" FontSize="11" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource TdFocusBrush}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingRowBorder}">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="190" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Theme" Style="{StaticResource TdSubheading}" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="0" Text="Theme mode" Style="{StaticResource TdSubheading}" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Style="{StaticResource TdComboBox}"
-                                          ItemsSource="{Binding ThemeModes}"
-                                          SelectedItem="{Binding ThemeMode, Mode=TwoWay}"
+                                          ItemsSource="{Binding ThemeModes}" SelectedItem="{Binding ThemeMode, Mode=TwoWay}"
                                           AutomationProperties.AutomationId="SettingsThemeCombo"
-                                          AutomationProperties.Name="Theme" />
+                                          AutomationProperties.Name="Theme mode" />
                             </Grid>
+                        </Border>
 
-                            <Grid Margin="0,0,0,14">
+                        <Border Style="{StaticResource SettingRowBorder}">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="190" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Chrome density" Style="{StaticResource TdSubheading}" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Style="{StaticResource TdComboBox}"
-                                          ItemsSource="{Binding DensityModes}"
-                                          SelectedItem="{Binding DensityMode, Mode=TwoWay}"
+                                          ItemsSource="{Binding DensityModes}" SelectedItem="{Binding DensityMode, Mode=TwoWay}"
                                           AutomationProperties.AutomationId="SettingsDensityCombo"
                                           AutomationProperties.Name="Chrome density" />
                             </Grid>
+                        </Border>
 
+                        <Border Style="{StaticResource SettingRowBorder}" BorderThickness="0">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -170,154 +350,137 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Reduced motion" Style="{StaticResource TdSubheading}" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Style="{StaticResource TdComboBox}"
-                                          ItemsSource="{Binding ReduceMotionModes}"
-                                          SelectedItem="{Binding ReduceMotionMode, Mode=TwoWay}"
+                                          ItemsSource="{Binding ReduceMotionModes}" SelectedItem="{Binding ReduceMotionMode, Mode=TwoWay}"
                                           AutomationProperties.AutomationId="SettingsReducedMotionCombo"
                                           AutomationProperties.Name="Reduced motion" />
                             </Grid>
-                        </StackPanel>
+                        </Border>
+                    </StackPanel>
 
-                        <!-- 2. Shortcuts -->
-                        <StackPanel>
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsShortcutsSection}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </StackPanel.Style>
+                    <!-- 2. SHORTCUTS -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsShortcutsSection}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
 
-                            <Grid Margin="0,0,0,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Shortcuts" Style="{StaticResource TdHeading}" FontSize="20" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Style="{StaticResource TdSecondaryButton}"
-                                        Content="Restore Defaults" MinHeight="32" Padding="12,5"
-                                        Command="{Binding RestoreDefaultShortcutsCommand}"
-                                        AutomationProperties.AutomationId="SettingsRestoreDefaultShortcuts" />
-                            </Grid>
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="02 // KEYBINDINGS" Style="{StaticResource TdEyebrow}" Margin="0,0,0,4" />
+                                <TextBlock Text="Shortcuts" Style="{StaticResource TdHeading}" FontSize="22" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Style="{StaticResource TdToolbarButton}" VerticalAlignment="Bottom"
+                                    Content="Restore defaults" Command="{Binding RestoreDefaultShortcutsCommand}"
+                                    AutomationProperties.AutomationId="SettingsRestoreDefaultShortcuts" />
+                        </Grid>
 
-                            <TextBox Style="{StaticResource TdTextBox}"
-                                     Text="{Binding ShortcutSearch, UpdateSourceTrigger=PropertyChanged}"
-                                     MinHeight="34" Margin="0,0,0,12"
-                                     AutomationProperties.AutomationId="SettingsShortcutSearch"
-                                     AutomationProperties.Name="Search shortcuts" />
+                        <TextBox Style="{StaticResource TdTextBox}"
+                                 Text="{Binding ShortcutSearch, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,12" AutomationProperties.AutomationId="SettingsShortcutSearch"
+                                 AutomationProperties.Name="Search shortcuts" />
 
-                            <ItemsControl ItemsSource="{Binding FilteredShortcuts}"
-                                          AutomationProperties.AutomationId="SettingsShortcutsList">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{DynamicResource TdSurfaceRaisedBrush}"
-                                                BorderBrush="{DynamicResource TdBorderBrush}"
-                                                BorderThickness="1" CornerRadius="8"
-                                                Padding="10,8" Margin="0,0,0,8">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="150" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
+                        <ItemsControl ItemsSource="{Binding FilteredShortcuts}" AutomationProperties.AutomationId="SettingsShortcutsList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1" Padding="0,10">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="156" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding StatusLabel}" FontFamily="{StaticResource TdMonoFont}"
+                                                           FontSize="11" Margin="0,2,0,0" ToolTip="{Binding StatusDetail}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TdTextSubtleBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasConflict}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TdWarningBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <TextBox Grid.Column="1" Style="{StaticResource TdTextBox}"
+                                                     Text="{Binding GestureText, UpdateSourceTrigger=PropertyChanged}"
+                                                     FontFamily="{StaticResource TdMonoFont}" FontSize="11.5"
+                                                     MinHeight="30" Padding="8,3" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                     AutomationProperties.Name="{Binding DisplayName, StringFormat='Shortcut for {0}'}" />
+                                            <Button Grid.Column="2" Style="{StaticResource TdToolbarButton}" Content="Apply"
+                                                    MinHeight="30" Padding="10,3" Margin="0,0,4,0"
+                                                    Command="{Binding DataContext.ApplyShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Grid.Column="3" Style="{StaticResource TdGhostButton}" Content="Clear"
+                                                    MinHeight="30" Padding="8,3"
+                                                    Command="{Binding DataContext.ClearShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
 
-                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
-                                                    <TextBlock Text="{Binding DisplayName}"
-                                                               Foreground="{DynamicResource TdTextBrush}"
-                                                               FontSize="13" FontWeight="SemiBold" />
-                                                    <Border Margin="0,4,0,0" HorizontalAlignment="Left" CornerRadius="4" Padding="6,2">
-                                                        <Border.Style>
-                                                            <Style TargetType="Border" BasedOn="{StaticResource TdBadge}">
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding HasConflict}" Value="True">
-                                                                        <Setter Property="Background" Value="{DynamicResource TdWarningSurfaceBrush}" />
-                                                                        <Setter Property="BorderBrush" Value="{DynamicResource TdWarningBorderBrush}" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Border.Style>
-                                                        <TextBlock Text="{Binding StatusLabel}" FontSize="11" ToolTip="{Binding StatusDetail}">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource TdTextMutedBrush}" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding HasConflict}" Value="True">
-                                                                            <Setter Property="Foreground" Value="{DynamicResource TdWarningBrush}" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </Border>
-                                                </StackPanel>
+                    <!-- 3. TABS & LAYOUTS -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsTabsAndLayoutsSection}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
 
-                                                <TextBox Grid.Column="1" Style="{StaticResource TdTextBox}"
-                                                         Text="{Binding GestureText, UpdateSourceTrigger=PropertyChanged}"
-                                                         FontFamily="{StaticResource TdMonoFont}" FontSize="12"
-                                                         MinHeight="32" Padding="8,4" Margin="0,0,6,0"
-                                                         VerticalAlignment="Center"
-                                                         AutomationProperties.Name="{Binding DisplayName, StringFormat='Shortcut for {0}'}" />
+                        <TextBlock Text="03 // LAYOUTS" Style="{StaticResource TdEyebrow}" Margin="0,0,0,4" />
+                        <TextBlock Text="Tabs &amp; Layouts" Style="{StaticResource TdHeading}" FontSize="22" Margin="0,0,0,14" />
 
-                                                <Button Grid.Column="2" Style="{StaticResource TdToolbarButton}"
-                                                        Content="Apply" MinHeight="32" Padding="10,4" Margin="0,0,4,0"
-                                                        Command="{Binding DataContext.ApplyShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                        CommandParameter="{Binding}" />
-
-                                                <Button Grid.Column="3" Style="{StaticResource TdGhostButton}"
-                                                        Content="Clear" MinHeight="32" Padding="8,4"
-                                                        Command="{Binding DataContext.ClearShortcutCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                        CommandParameter="{Binding}" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-
-                        <!-- 3. Tabs & Layouts -->
-                        <StackPanel>
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsTabsAndLayoutsSection}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </StackPanel.Style>
-
-                            <TextBlock Text="Tabs &amp; Layouts" Style="{StaticResource TdHeading}" FontSize="20" Margin="0,0,0,16" />
-
-                            <Grid Margin="0,0,0,14">
+                        <Border Style="{StaticResource SettingRowBorder}">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="190" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Middle-click tab" Style="{StaticResource TdSubheading}" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Style="{StaticResource TdComboBox}"
-                                          ItemsSource="{Binding MiddleClickActions}"
-                                          SelectedItem="{Binding MiddleClickAction, Mode=TwoWay}"
+                                          ItemsSource="{Binding MiddleClickActions}" SelectedItem="{Binding MiddleClickAction, Mode=TwoWay}"
                                           AutomationProperties.AutomationId="SettingsMiddleClickCombo"
                                           AutomationProperties.Name="Middle-click tab action" />
                             </Grid>
+                        </Border>
 
-                            <Grid Margin="0,0,0,14">
+                        <Border Style="{StaticResource SettingRowBorder}">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="190" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Default split orientation" Style="{StaticResource TdSubheading}" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Style="{StaticResource TdComboBox}"
-                                          ItemsSource="{Binding SplitOrientations}"
-                                          SelectedItem="{Binding DefaultSplitOrientation, Mode=TwoWay}"
+                                          ItemsSource="{Binding SplitOrientations}" SelectedItem="{Binding DefaultSplitOrientation, Mode=TwoWay}"
                                           AutomationProperties.AutomationId="SettingsSplitOrientationCombo"
                                           AutomationProperties.Name="Default split orientation" />
                             </Grid>
+                        </Border>
 
+                        <Border Style="{StaticResource SettingRowBorder}" BorderThickness="0">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -325,94 +488,94 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Split divider" Style="{StaticResource TdSubheading}" FontSize="13" VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" Style="{StaticResource TdComboBox}"
-                                          ItemsSource="{Binding DividerModes}"
-                                          SelectedItem="{Binding SelectedDividerMode, Mode=TwoWay}"
+                                          ItemsSource="{Binding DividerModes}" SelectedItem="{Binding SelectedDividerMode, Mode=TwoWay}"
                                           AutomationProperties.AutomationId="SettingsDividerModeCombo"
                                           AutomationProperties.Name="Split divider mode" />
                             </Grid>
-                        </StackPanel>
+                        </Border>
+                    </StackPanel>
 
-                        <!-- 4. Workspaces & Automation -->
-                        <StackPanel>
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsWorkspacesAndAutomationSection}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </StackPanel.Style>
+                    <!-- 4. WORKSPACES & AUTOMATION -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsWorkspacesAndAutomationSection}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
 
-                            <TextBlock Text="Workspaces &amp; Automation" Style="{StaticResource TdHeading}" FontSize="20" Margin="0,0,0,16" />
+                        <TextBlock Text="04 // AUTOMATION" Style="{StaticResource TdEyebrow}" Margin="0,0,0,4" />
+                        <TextBlock Text="Workspaces &amp; Automation" Style="{StaticResource TdHeading}" FontSize="22" Margin="0,0,0,14" />
 
-                            <CheckBox Style="{StaticResource TdCheckBox}"
-                                      Content="Allow template app launch"
-                                      IsChecked="{Binding AllowTemplateAppLaunch, Mode=TwoWay}"
-                                      FontSize="13" Margin="0,0,0,14"
+                        <Border Style="{StaticResource SettingRowBorder}">
+                            <CheckBox Style="{StaticResource TdCheckBox}" Content="Allow template app launch"
+                                      IsChecked="{Binding AllowTemplateAppLaunch, Mode=TwoWay}" FontSize="13"
                                       AutomationProperties.AutomationId="SettingsAllowTemplateLaunchCheck" />
+                        </Border>
 
-                            <CheckBox Style="{StaticResource TdCheckBox}"
-                                      Content="Enable auto-group rules"
-                                      IsChecked="{Binding EnableAutoGroupRules, Mode=TwoWay}"
-                                      FontSize="13" Margin="0,0,0,14"
+                        <Border Style="{StaticResource SettingRowBorder}">
+                            <CheckBox Style="{StaticResource TdCheckBox}" Content="Enable auto-group rules"
+                                      IsChecked="{Binding EnableAutoGroupRules, Mode=TwoWay}" FontSize="13"
                                       AutomationProperties.AutomationId="SettingsAutoGroupRulesCheck" />
+                        </Border>
 
-                            <CheckBox Style="{StaticResource TdCheckBox}"
-                                      Content="Start TabDock with Windows"
+                        <Border Style="{StaticResource SettingRowBorder}" BorderThickness="0">
+                            <CheckBox Style="{StaticResource TdCheckBox}" Content="Start TabDock with Windows"
                                       IsChecked="{Binding RunAtStartup, Mode=TwoWay}"
-                                      IsEnabled="{Binding CanToggleStartupRegistration}"
-                                      FontSize="13"
+                                      IsEnabled="{Binding CanToggleStartupRegistration}" FontSize="13"
                                       AutomationProperties.AutomationId="SettingsRunAtStartupCheck" />
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 5. DIAGNOSTICS -->
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsDiagnosticsSection}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+
+                        <TextBlock Text="05 // DIAGNOSTICS" Style="{StaticResource TdEyebrow}" Margin="0,0,0,4" />
+                        <TextBlock Text="Diagnostics" Style="{StaticResource TdHeading}" FontSize="22" Margin="0,0,0,18" />
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource TdPrimaryButton}" Content="Export Support Bundle" Margin="0,0,10,0"
+                                    Command="{Binding ExportDiagnosticsCommand}"
+                                    AutomationProperties.AutomationId="SettingsExportDiagnosticsButton" />
+                            <Button Style="{StaticResource TdSecondaryButton}" Content="Open Logs"
+                                    Command="{Binding OpenLogsCommand}"
+                                    AutomationProperties.AutomationId="SettingsOpenLogsButton" />
                         </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
 
-                        <!-- 5. Diagnostics -->
-                        <StackPanel>
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsDiagnosticsSection}" Value="True">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </StackPanel.Style>
-
-                            <TextBlock Text="Diagnostics" Style="{StaticResource TdHeading}" FontSize="20" Margin="0,0,0,16" />
-
-                            <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource TdPrimaryButton}"
-                                        Content="Export Support Bundle" Margin="0,0,10,0"
-                                        Command="{Binding ExportDiagnosticsCommand}"
-                                        AutomationProperties.AutomationId="SettingsExportDiagnosticsButton" />
-                                <Button Style="{StaticResource TdSecondaryButton}"
-                                        Content="Open Logs"
-                                        Command="{Binding OpenLogsCommand}"
-                                        AutomationProperties.AutomationId="SettingsOpenLogsButton" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Grid>
-                </ScrollViewer>
-
-                <TextBlock Grid.Row="1" Text="{Binding StatusMessage}"
-                           Foreground="{DynamicResource TdWarningBrush}"
-                           FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0"
-                           AutomationProperties.AutomationId="SettingsStatusMessage"
-                           AutomationProperties.LiveSetting="Polite">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding HasStatusMessage}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </Grid>
-        </Border>
+            <TextBlock Grid.Row="1" Text="{Binding StatusMessage}"
+                       Foreground="{DynamicResource TdWarningBrush}"
+                       FontFamily="{StaticResource TdMonoFont}" FontSize="11"
+                       TextWrapping="Wrap" Margin="0,10,0,0"
+                       AutomationProperties.AutomationId="SettingsStatusMessage"
+                       AutomationProperties.LiveSetting="Polite">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasStatusMessage}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
     </Grid>
 </Window>

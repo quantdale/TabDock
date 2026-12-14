@@ -4,55 +4,77 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
-             Width="420"
-             MaxWidth="460"
+             Width="520"
+             MaxWidth="560"
              SnapsToDevicePixels="True"
              UseLayoutRounding="True"
              PreviewKeyDown="QuickSwitcherPopup_PreviewKeyDown"
              AutomationProperties.AutomationId="QuickSwitcherPopup"
-             AutomationProperties.Name="Quick Switcher">
+             AutomationProperties.Name="Command Palette">
     <Border Background="{DynamicResource TdSurfaceRaisedBrush}"
             BorderBrush="{DynamicResource TdBorderStrongBrush}"
             BorderThickness="1"
-            CornerRadius="12"
-            Padding="10">
+            CornerRadius="5"
+            SnapsToDevicePixels="True">
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="2" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Margin="0,0,0,8">
-                <TextBox x:Name="SearchBox"
-                         Style="{DynamicResource TdTextBox}"
-                         MinHeight="34"
-                         Padding="10,6"
-                         Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
-                         AutomationProperties.AutomationId="QuickSwitcherSearch"
-                         AutomationProperties.Name="Jump to tab, workspace, or command" />
-                <TextBlock Text="Jump to tab, workspace, or command"
-                           FontFamily="{Binding FontFamily, ElementName=SearchBox}"
-                           FontSize="{Binding FontSize, ElementName=SearchBox}"
-                           Foreground="{DynamicResource TdTextMutedBrush}"
-                           Margin="11,0"
-                           VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
-                           IsHitTestVisible="False"
-                           Focusable="False">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </Grid>
+            <!-- Top 2px signal brass edge -->
+            <Border Grid.Row="0" Background="{DynamicResource TdAccentBrush}" />
 
-            <Grid Grid.Row="1" MinHeight="56" MaxHeight="280">
+            <!-- Prominent borderless command input -->
+            <Border Grid.Row="1" BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,0,0,1"
+                    Background="{DynamicResource TdInputBrush}" Padding="14,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="&gt;" FontFamily="{DynamicResource TdMonoFont}"
+                               FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TdAccentBrush}"
+                               VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Grid Grid.Column="1">
+                        <TextBox x:Name="SearchBox"
+                                 Background="Transparent" BorderThickness="0"
+                                 Foreground="{DynamicResource TdTextBrush}"
+                                 CaretBrush="{DynamicResource TdAccentBrush}"
+                                 SelectionBrush="{DynamicResource TdAccentBrush}"
+                                 FontFamily="{DynamicResource TdUiFont}" FontSize="14"
+                                 VerticalContentAlignment="Center" FocusVisualStyle="{x:Null}"
+                                 Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.AutomationId="QuickSwitcherSearch"
+                                 AutomationProperties.Name="Jump to tab, workspace, or command" />
+                        <TextBlock Text="Jump to tab, workspace, or command…"
+                                   FontFamily="{Binding FontFamily, ElementName=SearchBox}"
+                                   FontSize="13.5"
+                                   Foreground="{DynamicResource TdTextSubtleBrush}"
+                                   Margin="2,0,0,0"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   IsHitTestVisible="False"
+                                   Focusable="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Flat-ruled results ledger -->
+            <Grid Grid.Row="2" MinHeight="64" MaxHeight="320">
                 <ListBox x:Name="ResultsList"
                          ItemsSource="{Binding Results}"
                          SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
@@ -63,11 +85,11 @@
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
                          MouseLeftButtonUp="ResultsList_MouseLeftButtonUp"
                          AutomationProperties.AutomationId="QuickSwitcherResults"
-                         AutomationProperties.Name="Quick Switcher results">
+                         AutomationProperties.Name="Command Palette results">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
                             <Setter Property="Padding" Value="0" />
-                            <Setter Property="Margin" Value="0,0,0,3" />
+                            <Setter Property="Margin" Value="0" />
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                             <Setter Property="Background" Value="Transparent" />
                             <Setter Property="BorderThickness" Value="0" />
@@ -78,11 +100,11 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Border x:Name="RowBorder"
-                                    CornerRadius="6"
-                                    Padding="8,6"
+                                    Padding="12,8"
                                     Background="Transparent"
-                                    BorderBrush="Transparent"
-                                    BorderThickness="1">
+                                    BorderBrush="{DynamicResource TdBorderBrush}"
+                                    BorderThickness="2,0,0,1"
+                                    SnapsToDevicePixels="True">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -90,32 +112,24 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <Border Grid.Column="0"
-                                            Background="{DynamicResource TdSurfaceInteractiveBrush}"
-                                            BorderBrush="{DynamicResource TdBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="4"
-                                            Padding="5,1"
-                                            Margin="0,0,8,0"
-                                            VerticalAlignment="Center">
+                                    <Border Grid.Column="0" Style="{DynamicResource TdBadge}"
+                                            Margin="0,0,10,0" VerticalAlignment="Center" MinWidth="48">
                                         <TextBlock Text="{Binding KindBadge}"
                                                    FontFamily="{DynamicResource TdMonoFont}"
-                                                   FontSize="11"
-                                                   FontWeight="SemiBold"
+                                                   FontSize="11" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
                                                    Foreground="{DynamicResource TdTextMutedBrush}" />
                                     </Border>
 
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Title}"
                                                    Foreground="{DynamicResource TdTextBrush}"
-                                                   FontSize="11.5"
-                                                   FontWeight="SemiBold"
+                                                   FontSize="12.5" FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding Subtitle}"
                                                    Foreground="{DynamicResource TdTextSubtleBrush}"
-                                                   FontSize="11"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Margin="0,1,0,0">
+                                                   FontFamily="{DynamicResource TdMonoFont}" FontSize="11"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,2,0,0">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Visibility" Value="Visible" />
@@ -129,14 +143,11 @@
                                         </TextBlock>
                                     </StackPanel>
 
-                                    <Border Grid.Column="2"
+                                    <Border Grid.Column="2" Margin="10,0,0,0"
                                             Background="{DynamicResource TdSurfaceInteractiveBrush}"
-                                            BorderBrush="{DynamicResource TdBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="4"
-                                            Padding="5,1"
-                                            Margin="8,0,0,0"
-                                            VerticalAlignment="Center">
+                                            BorderBrush="{DynamicResource TdBorderStrongBrush}"
+                                            BorderThickness="1" CornerRadius="3" Padding="5,1"
+                                            VerticalAlignment="Center" SnapsToDevicePixels="True">
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Setter Property="Visibility" Value="Visible" />
@@ -151,8 +162,7 @@
                                             </Style>
                                         </Border.Style>
                                         <TextBlock Text="{Binding ShortcutHint}"
-                                                   FontFamily="{DynamicResource TdMonoFont}"
-                                                   FontSize="11"
+                                                   FontFamily="{DynamicResource TdMonoFont}" FontSize="11"
                                                    Foreground="{DynamicResource TdTextMutedBrush}" />
                                     </Border>
                                 </Grid>
@@ -171,10 +181,9 @@
                 </ListBox>
 
                 <TextBlock Text="{Binding EmptyStateText}"
-                           Foreground="{DynamicResource TdTextMutedBrush}"
-                           FontSize="11"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TdTextSubtleBrush}"
+                           FontFamily="{DynamicResource TdMonoFont}" FontSize="11"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
                            IsHitTestVisible="False"
                            AutomationProperties.AutomationId="QuickSwitcherEmptyState">
                     <TextBlock.Style>
@@ -189,6 +198,26 @@
                     </TextBlock.Style>
                 </TextBlock>
             </Grid>
+
+            <!-- Compact footer keycap legend -->
+            <Border Grid.Row="3" Background="{DynamicResource TdChromeBrush}"
+                    BorderBrush="{DynamicResource TdBorderBrush}" BorderThickness="0,1,0,0"
+                    Padding="12,6">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Border Style="{DynamicResource TdKeycap}" Margin="0,0,4,0">
+                        <TextBlock Text="↑↓" FontFamily="{DynamicResource TdMonoFont}" FontSize="11" Foreground="{DynamicResource TdTextMutedBrush}" />
+                    </Border>
+                    <TextBlock Text="Select" FontSize="11" Foreground="{DynamicResource TdTextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <Border Style="{DynamicResource TdKeycap}" Margin="0,0,4,0">
+                        <TextBlock Text="↵" FontFamily="{DynamicResource TdMonoFont}" FontSize="11" Foreground="{DynamicResource TdTextMutedBrush}" />
+                    </Border>
+                    <TextBlock Text="Run" FontSize="11" Foreground="{DynamicResource TdTextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <Border Style="{DynamicResource TdKeycap}" Margin="0,0,4,0">
+                        <TextBlock Text="Esc" FontFamily="{DynamicResource TdMonoFont}" FontSize="11" Foreground="{DynamicResource TdTextMutedBrush}" />
+                    </Border>
+                    <TextBlock Text="Close" FontSize="11" Foreground="{DynamicResource TdTextSubtleBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 </UserControl>

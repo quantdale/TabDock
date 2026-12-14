@@ -110,7 +110,7 @@ public sealed class FrontendDesignContractTests
     {
         string xaml = Read("Views/ContainerWindow.xaml");
 
-        Assert.Contains("CaptionHeight=\"38\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("CaptionHeight=\"42\"", xaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"ContentHost\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.AutomationId=\"ContentHost\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.AutomationId=\"GroupSelector\"", xaml, StringComparison.Ordinal);
@@ -153,7 +153,7 @@ public sealed class FrontendDesignContractTests
     {
         string native = Read("NativeMethods.cs");
         string helper = Read("Infrastructure/WindowChromeTheme.cs");
-        string launcher = Read("Views/MainWindow.xaml.cs");
+        string launcherXaml = Read("Views/MainWindow.xaml");
         string picker = Read("Views/CapturePickerWindow.xaml.cs");
         string settings = Read("Views/SettingsWindow.xaml.cs");
 
@@ -161,7 +161,7 @@ public sealed class FrontendDesignContractTests
         Assert.Contains("DWMWA_CAPTION_COLOR = 35", native, StringComparison.Ordinal);
         Assert.Contains("DWMWA_BORDER_COLOR = 34", native, StringComparison.Ordinal);
         Assert.Contains("DwmSetWindowAttribute", helper, StringComparison.Ordinal);
-        Assert.Contains("WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme)", launcher, StringComparison.Ordinal);
+        Assert.Contains("WindowChrome.WindowChrome", launcherXaml, StringComparison.Ordinal);
         Assert.Contains("WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme)", picker, StringComparison.Ordinal);
         Assert.Contains("WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme)", settings, StringComparison.Ordinal);
     }
@@ -260,9 +260,9 @@ public sealed class FrontendDesignContractTests
         string xaml = Read("Views/ContainerWindow.xaml");
         string code = Read("Views/ContainerWindow.xaml.cs");
 
-        string stripHeader = Slice(xaml, "x:Name=\"WorkspaceBand\"", "x:Name=\"TabsListBox\"");
-        Assert.Contains("MinHeight=\"40\"", stripHeader, StringComparison.Ordinal);
-        Assert.DoesNotContain(" Height=\"40\"", stripHeader, StringComparison.Ordinal);
+        string stripHeader = Slice(xaml, "x:Name=\"CaptionBand\"", "x:Name=\"TabsListBox\"");
+        Assert.Contains("MinHeight=\"42\"", stripHeader, StringComparison.Ordinal);
+        Assert.DoesNotContain(" Height=\"42\"", stripHeader, StringComparison.Ordinal);
         Assert.DoesNotContain("DockPanel.Dock=\"Top\"", stripHeader, StringComparison.Ordinal);
         Assert.Contains("DockPanel.Dock=\"Left\"", stripHeader, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.AutomationId=\"GroupSelector\"", stripHeader, StringComparison.Ordinal);
@@ -336,19 +336,19 @@ public sealed class FrontendDesignContractTests
         string light = Read("Themes/Theme.Light.xaml");
         string helper = Read("Infrastructure/WindowChromeTheme.cs");
 
-        Assert.Contains("x:Key=\"TdChromeBrush\" Color=\"#0C0F14\"", dark, StringComparison.Ordinal);
-        Assert.Contains("x:Key=\"TdTextBrush\" Color=\"#F7F8FA\"", dark, StringComparison.Ordinal);
-        Assert.Contains("x:Key=\"TdBorderBrush\" Color=\"#272D38\"", dark, StringComparison.Ordinal);
-        Assert.Contains("ToColorRef(0x0C, 0x0F, 0x14)", helper, StringComparison.Ordinal);
-        Assert.Contains("ToColorRef(0xF7, 0xF8, 0xFA)", helper, StringComparison.Ordinal);
-        Assert.Contains("ToColorRef(0x27, 0x2D, 0x38)", helper, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"TdChromeBrush\" Color=\"#111518\"", dark, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"TdTextBrush\" Color=\"#EFF2EF\"", dark, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"TdBorderBrush\" Color=\"#262F36\"", dark, StringComparison.Ordinal);
+        Assert.Contains("ToColorRef(0x11, 0x15, 0x18)", helper, StringComparison.Ordinal);
+        Assert.Contains("ToColorRef(0xEF, 0xF2, 0xEF)", helper, StringComparison.Ordinal);
+        Assert.Contains("ToColorRef(0x26, 0x2F, 0x36)", helper, StringComparison.Ordinal);
 
-        Assert.Contains("x:Key=\"TdChromeBrush\" Color=\"#ECEEF4\"", light, StringComparison.Ordinal);
-        Assert.Contains("x:Key=\"TdTextBrush\" Color=\"#14161F\"", light, StringComparison.Ordinal);
-        Assert.Contains("x:Key=\"TdBorderBrush\" Color=\"#D2D6E2\"", light, StringComparison.Ordinal);
-        Assert.Contains("ToColorRef(0xEC, 0xEE, 0xF4)", helper, StringComparison.Ordinal);
-        Assert.Contains("ToColorRef(0x14, 0x16, 0x1F)", helper, StringComparison.Ordinal);
-        Assert.Contains("ToColorRef(0xD2, 0xD6, 0xE2)", helper, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"TdChromeBrush\" Color=\"#E7E5DC\"", light, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"TdTextBrush\" Color=\"#161B1A\"", light, StringComparison.Ordinal);
+        Assert.Contains("x:Key=\"TdBorderBrush\" Color=\"#D2CFC4\"", light, StringComparison.Ordinal);
+        Assert.Contains("ToColorRef(0xE7, 0xE5, 0xDC)", helper, StringComparison.Ordinal);
+        Assert.Contains("ToColorRef(0x16, 0x1B, 0x1A)", helper, StringComparison.Ordinal);
+        Assert.Contains("ToColorRef(0xD2, 0xCF, 0xC4)", helper, StringComparison.Ordinal);
         Assert.Contains("DWMWA_COLOR_DEFAULT", helper, StringComparison.Ordinal);
     }
 

@@ -23,14 +23,14 @@ public static class WindowChromeTheme
     {
         ResolvedTheme.Dark => new DwmChromePalette(
             ImmersiveDarkMode: 1,
-            CaptionColor: ToColorRef(0x0C, 0x0F, 0x14), // TdChromeBrush #0C0F14
-            TextColor: ToColorRef(0xF7, 0xF8, 0xFA),    // TdTextBrush #F7F8FA
-            BorderColor: ToColorRef(0x27, 0x2D, 0x38)), // TdBorderBrush #272D38
+            CaptionColor: ToColorRef(0x11, 0x15, 0x18), // TdChromeBrush #111518
+            TextColor: ToColorRef(0xEF, 0xF2, 0xEF),    // TdTextBrush #EFF2EF
+            BorderColor: ToColorRef(0x26, 0x2F, 0x36)), // TdBorderBrush #262F36
         ResolvedTheme.Light => new DwmChromePalette(
             ImmersiveDarkMode: 0,
-            CaptionColor: ToColorRef(0xEC, 0xEE, 0xF4), // TdChromeBrush #ECEEF4
-            TextColor: ToColorRef(0x14, 0x16, 0x1F),    // TdTextBrush #14161F
-            BorderColor: ToColorRef(0xD2, 0xD6, 0xE2)), // TdBorderBrush #D2D6E2
+            CaptionColor: ToColorRef(0xE7, 0xE5, 0xDC), // TdChromeBrush #E7E5DC
+            TextColor: ToColorRef(0x16, 0x1B, 0x1A),    // TdTextBrush #161B1A
+            BorderColor: ToColorRef(0xD2, 0xCF, 0xC4)), // TdBorderBrush #D2CFC4
         ResolvedTheme.HighContrast => new DwmChromePalette(
             ImmersiveDarkMode: 0,
             CaptionColor: NativeMethods.DWMWA_COLOR_DEFAULT,

@@ -120,11 +120,11 @@ public sealed class T6NativePremiumExperienceTests
     {
         var dark = WindowChromeTheme.GetPalette(ResolvedTheme.Dark);
         Assert.Equal(1, dark.ImmersiveDarkMode);
-        Assert.Equal(WindowChromeTheme.ToColorRef(0x0C, 0x0F, 0x14), dark.CaptionColor);
+        Assert.Equal(WindowChromeTheme.ToColorRef(0x11, 0x15, 0x18), dark.CaptionColor);
 
         var light = WindowChromeTheme.GetPalette(ResolvedTheme.Light);
         Assert.Equal(0, light.ImmersiveDarkMode);
-        Assert.Equal(WindowChromeTheme.ToColorRef(0xEC, 0xEE, 0xF4), light.CaptionColor);
+        Assert.Equal(WindowChromeTheme.ToColorRef(0xE7, 0xE5, 0xDC), light.CaptionColor);
 
         var hc = WindowChromeTheme.GetPalette(ResolvedTheme.HighContrast);
         Assert.Equal(0, hc.ImmersiveDarkMode);
@@ -224,10 +224,10 @@ public sealed class T6NativePremiumExperienceTests
                     StaDispatcherFixture.Settle(dispatcher);
 
                     var caption = (Border)window.FindName("CaptionBand");
-                    var strip = (Border)window.FindName("WorkspaceBand");
-                    double totalChrome = caption.ActualHeight + strip.ActualHeight;
+                    var strip = window.FindName("WorkspaceBand") as Border;
+                    double totalChrome = caption.ActualHeight + (strip?.ActualHeight ?? 0);
                     Assert.True(totalChrome <= maxChromeDip,
-                        $"Density={density}: CaptionBand({caption.ActualHeight:F1}) + WorkspaceBand({strip.ActualHeight:F1}) = {totalChrome:F1} DIP exceeds {maxChromeDip} DIP.");
+                        $"Density={density}: CaptionBand({caption.ActualHeight:F1}) + WorkspaceBand({(strip?.ActualHeight ?? 0):F1}) = {totalChrome:F1} DIP exceeds {maxChromeDip} DIP.");
                 }
                 finally
                 {

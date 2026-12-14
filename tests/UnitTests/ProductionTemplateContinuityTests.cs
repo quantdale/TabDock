@@ -140,13 +140,13 @@ public sealed class ProductionTemplateContinuityTests
                 Border b = FindAutomation(presenter, "SplitHalfRight")!;
                 left.IsActive = true;
                 StaDispatcherFixture.Settle(dispatcher);
-                Assert.Equal("#FF2A3E68", ((SolidColorBrush)a.Background).Color.ToString());
+                Assert.Equal("#FF1E3736", ((SolidColorBrush)a.Background).Color.ToString());
                 left.IsActive = false;
                 right.IsActive = true;
                 StaDispatcherFixture.Focus(b);
                 StaDispatcherFixture.Settle(dispatcher);
-                Assert.Equal("#FF2A3E68", ((SolidColorBrush)b.Background).Color.ToString());
-                Assert.Equal("#FF9CB8FF", ((SolidColorBrush)b.BorderBrush).Color.ToString());
+                Assert.Equal("#FF1E3736", ((SolidColorBrush)b.Background).Color.ToString());
+                Assert.Equal("#FF69D1BD", ((SolidColorBrush)b.BorderBrush).Color.ToString());
                 Assert.Equal(DependencyProperty.UnsetValue, a.ReadLocalValue(Border.BackgroundProperty));
                 Assert.Equal(DependencyProperty.UnsetValue, b.ReadLocalValue(Border.BackgroundProperty));
                 Assert.Equal("LEFT", a.Tag);
