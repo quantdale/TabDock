@@ -2830,6 +2830,28 @@ internal static class DeterministicSelfTests
                 && !chr.IsFirefox
                 && string.Equals(chr.WindowClass, "Chrome_WidgetWin_1", StringComparison.Ordinal);
         });
+
+        yield return ("R18-dip-return-passes-while-repeated-late-leak-from-dip-fails", () =>
+        {
+            var dipReturnValues = new List<long> { 726, 723, 723 };
+            dipReturnValues.AddRange(Enumerable.Repeat(723L, 18));
+            dipReturnValues.AddRange(Enumerable.Repeat(720L, 7));
+            dipReturnValues.AddRange(Enumerable.Repeat(723L, 5));
+
+            ResourceSeriesAnalysis dipReturn = ResourceSeriesAnalyzer.Analyze(
+                "dip-return",
+                ResourceSnapshots(dipReturnValues.ToArray()),
+                new ResourceStabilityOptions { WarmupSamples = 3, MinimumSettledSamples = 5, TailSampleCount = 8 });
+
+            ResourceSeriesAnalysis repeatedLeakFromDip = ResourceSeriesAnalyzer.Analyze(
+                "dip-leak",
+                ResourceSnapshots(new long[] { 120, 120, 120, 120, 120, 100, 100, 101, 102, 103, 104, 105 }));
+
+            ResourceMetricAnalysis leakMetric = repeatedLeakFromDip.Metrics.Single(m => m.Metric == ResourceMetric.HandleCount);
+            return dipReturn.Outcome == ResourceStabilityOutcome.Pass
+                && repeatedLeakFromDip.Outcome == ResourceStabilityOutcome.Fail
+                && leakMetric.Trend == ResourceTrend.LateGrowth;
+        });
     }
 
     private static IReadOnlyList<ResourceSnapshot> ResourceSnapshots(

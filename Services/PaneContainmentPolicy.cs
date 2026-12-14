@@ -31,11 +31,52 @@ public static class PaneContainmentPolicy
     /// the glue epsilon — "the guest already refused THIS rect".
     /// </summary>
     public static bool MatchesWithinEpsilon(NativeMethods.RECT refused, NativeMethods.RECT requested)
+        => MatchesWithinEpsilon(refused, requested, RectEpsilon);
+
+    /// <summary>
+    /// True when <paramref name="refused"/> matches <paramref name="requested"/>
+    /// within <paramref name="epsilon"/> physical pixels on every edge (clamped
+    /// to at least <see cref="RectEpsilon"/>).
+    /// </summary>
+    public static bool MatchesWithinEpsilon(NativeMethods.RECT refused, NativeMethods.RECT requested, int epsilon)
     {
-        return Math.Abs((long)refused.left - requested.left) <= RectEpsilon
-            && Math.Abs((long)refused.top - requested.top) <= RectEpsilon
-            && Math.Abs((long)refused.right - requested.right) <= RectEpsilon
-            && Math.Abs((long)refused.bottom - requested.bottom) <= RectEpsilon;
+        int effectiveEpsilon = Math.Max(RectEpsilon, epsilon);
+        return Math.Abs((long)refused.left - requested.left) <= effectiveEpsilon
+            && Math.Abs((long)refused.top - requested.top) <= effectiveEpsilon
+            && Math.Abs((long)refused.right - requested.right) <= effectiveEpsilon
+            && Math.Abs((long)refused.bottom - requested.bottom) <= effectiveEpsilon;
+    }
+
+    /// <summary>
+    /// Computes the bounded physical-pixel rounding tolerance for a guest window
+    /// positioned on a monitor at <paramref name="monitorDpi"/>. Per-monitor
+    /// aware guests (and guests running at 1:1 scale) keep the strict 1px
+    /// <see cref="RectEpsilon"/>. DPI-virtualized guests (unaware at 96 DPI or
+    /// system-aware moved to a higher-DPI monitor) round origin and size
+    /// independently through logical coordinates, so <c>right = left + width</c>
+    /// and <c>bottom = top + height</c> can differ by up to
+    /// <c>2 * ceil(scale / 2)</c> physical pixels (capped at 6px so real native
+    /// minimum-size refusals are never masked).
+    /// </summary>
+    public static int ComputeDpiQuantizationEpsilon(int awareness, uint monitorDpi, uint systemDpi = 96)
+    {
+        if (awareness == DpiCapturePolicy.DpiAwarenessPerMonitor
+            || !DpiCapturePolicy.IsKnownAwareness(awareness)
+            || monitorDpi == 0)
+        {
+            return RectEpsilon;
+        }
+
+        uint guestDpi = awareness == DpiCapturePolicy.DpiAwarenessUnaware
+            ? 96u
+            : (systemDpi > 0 ? systemDpi : 96u);
+
+        if (monitorDpi <= guestDpi)
+            return RectEpsilon;
+
+        double scale = (double)monitorDpi / guestDpi;
+        int singleAxisRounding = (int)Math.Ceiling(scale * 0.5);
+        return Math.Clamp(singleAxisRounding * 2, RectEpsilon, 6);
     }
 
     /// <summary>

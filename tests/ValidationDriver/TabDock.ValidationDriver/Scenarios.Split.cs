@@ -57,22 +57,21 @@ internal static partial class Scenarios
         double scale = NativeMethods.GetDpiForWindow(host) / 96.0;
         int dividerBudget = (int)Math.Ceiling(4.0 * Math.Max(1.0, scale));
         int leftW = hostRect.Width / 2;
-        NativeMethods.RECT expected = left
-            ? new NativeMethods.RECT
-            {
-                left = hostRect.left,
-                top = hostRect.top,
-                right = hostRect.left + leftW,
-                bottom = hostRect.bottom,
-            }
-            : new NativeMethods.RECT
-            {
-                left = hostRect.left + leftW,
-                top = hostRect.top,
-                right = hostRect.right,
-                bottom = hostRect.bottom,
-            };
-        return Util.RectNear(guestRect, expected, Math.Max(4, dividerBudget));
+        const int outerTolerance = 4;
+        int innerTolerance = Math.Max(outerTolerance, dividerBudget);
+
+        if (left)
+        {
+            return Math.Abs(guestRect.left - hostRect.left) <= outerTolerance
+                && Math.Abs(guestRect.top - hostRect.top) <= outerTolerance
+                && Math.Abs(guestRect.right - (hostRect.left + leftW)) <= innerTolerance
+                && Math.Abs(guestRect.bottom - hostRect.bottom) <= outerTolerance;
+        }
+
+        return Math.Abs(guestRect.left - (hostRect.left + leftW)) <= innerTolerance
+            && Math.Abs(guestRect.top - hostRect.top) <= outerTolerance
+            && Math.Abs(guestRect.right - hostRect.right) <= outerTolerance
+            && Math.Abs(guestRect.bottom - hostRect.bottom) <= outerTolerance;
     }
 
     /// <summary>
@@ -402,6 +401,20 @@ internal static partial class Scenarios
         ctx.Check(Util.WaitUntil(() => NativeMethods.GetForegroundWindow() == pigA.Hwnd, 3000),
             "split creation settles the initiating LEFT member as real foreground");
         ctx.Check(TabCount(container) == 1, "pair renders as ONE composite tab item (both captured, none released)");
+
+        // Rect/visibility checks cannot tell a correctly sized pane that is
+        // covered (or never presented above the container) from a visible one;
+        // the visual packets showed exactly that ambiguity for the RIGHT pane.
+        // Prove the top-level window at each pane center is its guest.
+        NativeMethods.RECT splitHost = Discover.GetClientScreenRect(host);
+        int splitMidY = splitHost.top + splitHost.Height / 2;
+        int splitLeftX = splitHost.left + splitHost.Width / 4;
+        int splitRightX = splitHost.left + (3 * splitHost.Width) / 4;
+        bool panesOnTop = Util.WaitUntil(() => TopWindowPidAt(splitLeftX, splitMidY) == pigA.Pid
+            && TopWindowPidAt(splitRightX, splitMidY) == pigB.Pid, 3000);
+        if (!panesOnTop)
+            GuardedProc.Log($"  split-two-auto: pane-center owners left=pid {TopWindowPidAt(splitLeftX, splitMidY)} right=pid {TopWindowPidAt(splitRightX, splitMidY)} (expected {pigA.Pid}/{pigB.Pid}).");
+        ctx.Check(panesOnTop, "split-two-auto: both pane centers resolve to their guests (neither covered)");
 
         if (!CapturePhysical(
                 "split-two-auto-after-split",

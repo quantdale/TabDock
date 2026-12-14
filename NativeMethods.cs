@@ -50,44 +50,17 @@ public static partial class NativeMethods
     private static extern bool GetWindowRectNative(IntPtr hWnd, out RECT lpRect);
 
     /// <summary>
-    /// Reads a top-level window rectangle in physical screen pixels. USER32
-    /// virtualizes a DPI-unaware target when the caller is PMv2; switch only the
-    /// calling thread for that read so the rest of WPF remains PMv2.
+    /// Reads a top-level window rectangle in physical screen pixels. TabDock
+    /// (and the ValidationDriver) run PerMonitorV2, and a PMv2 caller's
+    /// GetWindowRect returns physical pixels for every target awareness,
+    /// DPI-unaware included. Do NOT switch the thread to the unaware context
+    /// here: that returns the 96-DPI logical rectangle (physical ÷ monitor
+    /// scale) and previously hid a 1.25× over-placement of unaware guests on
+    /// 125% monitors from every self-check
+    /// (.agent/investigations/dpi-unaware-guest-overscale-2026-12-14.md).
     /// </summary>
     public static bool GetWindowRect(IntPtr hWnd, out RECT lpRect)
-    {
-        IntPtr targetContext = GetWindowDpiAwarenessContext(hWnd);
-        if (targetContext == IntPtr.Zero
-            || GetAwarenessFromDpiAwarenessContext(targetContext) != 0)
-        {
-            return GetWindowRectNative(hWnd, out lpRect);
-        }
-
-        IntPtr previousContext = SetThreadDpiAwarenessContext(DpiAwarenessContextUnaware);
-        if (previousContext == IntPtr.Zero)
-        {
-            lpRect = default;
-            return false;
-        }
-
-        bool result = false;
-        bool restored;
-        int capturedError = 0;
-        try
-        {
-            result = GetWindowRectNative(hWnd, out lpRect);
-            if (!result)
-                capturedError = Marshal.GetLastWin32Error();
-        }
-        finally
-        {
-            restored = SetThreadDpiAwarenessContext(previousContext) != IntPtr.Zero;
-            if (!result && capturedError != 0)
-                Marshal.SetLastPInvokeError(capturedError);
-        }
-
-        return result && restored;
-    }
+        => GetWindowRectNative(hWnd, out lpRect);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
@@ -260,6 +233,10 @@ public static partial class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern int GetSystemMetrics(int nIndex);
+
+    /// <summary>Maximum milliseconds between clicks for the system to treat them as a double-click.</summary>
+    [DllImport("user32.dll")]
+    public static extern uint GetDoubleClickTime();
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
@@ -717,6 +694,8 @@ public static partial class NativeMethods
     public const int SM_CYCAPTION = 4;
     public const int SM_CXSIZE = 30;
     public const int SM_CYSIZE = 31;
+    public const int SM_CXDOUBLECLK = 36;
+    public const int SM_CYDOUBLECLK = 37;
     public const int SM_XVIRTUALSCREEN = 76;
     public const int SM_YVIRTUALSCREEN = 77;
     public const int SM_CXVIRTUALSCREEN = 78;

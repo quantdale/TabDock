@@ -159,6 +159,9 @@ internal static class Program
                 case "--list":
                     listRequested = true;
                     break;
+                case "--isolated-storage":
+                    opt.IsolatedStorage = true;
+                    break;
                 case "--help":
                 case "-h":
                     helpRequested = true;
@@ -182,6 +185,9 @@ internal static class Program
         opt.Rid = opt.Rid.ToLowerInvariant();
         if (opt.ResourceSoak && opt.Cycles.GetValueOrDefault(100) > 10_000)
             return Usage("resource --cycles is capped at 10000 to keep evidence and process lifetime bounded.");
+        if (opt.IsolatedStorage && opt.ResourceSoak)
+            return Usage("--isolated-storage applies to real-input scenarios; the resource soak already uses its own proven run-owned root.");
+        ScenarioStorageIsolation.Enabled = opt.IsolatedStorage;
         try
         {
             opt.VisualPolicy = VisualPolicyResolver.Resolve(opt);
@@ -513,6 +519,8 @@ internal static class Program
         psi.ArgumentList.Add(Scenarios.PigExe);
         psi.ArgumentList.Add("--shard");
         psi.ArgumentList.Add(shard);
+        if (opt.IsolatedStorage)
+            psi.ArgumentList.Add("--isolated-storage");
         if (opt.Cycles.HasValue)
         {
             psi.ArgumentList.Add("--cycles");
@@ -563,6 +571,7 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("Options:");
         Console.WriteLine("  --yes          skip the interactive confirmation (supervised runs)");
+        Console.WriteLine("  --isolated-storage  redirect TabDock state/logs into a verified run-owned temp root (never mutates %APPDATA%\\TabDock)");
         Console.WriteLine("  --selftest NAME run native-free split/identity contracts (split|identity|all)");
         Console.WriteLine("  --resource-headless run bounded CI-safe resource lifecycle profiles with synthetic snapshots and paired visual measurements");
         Console.WriteLine("  --resource-soak run the same profiles plus read-only counters for a run-owned TabDock process (visual measurements remain opt-in/headless)");

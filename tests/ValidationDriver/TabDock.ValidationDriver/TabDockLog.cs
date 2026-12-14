@@ -12,8 +12,8 @@ namespace TabDock.ValidationDriver;
 internal static class TabDockLog
 {
     public static string LogPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "TabDock", "logs", "TabDock.log");
+        ScenarioStorageIsolation.ProductDirectory,
+        "logs", "TabDock.log");
 
     /// <summary>Current length of the log file; use as the offset for later reads.</summary>
     public static long RecordLogLength()

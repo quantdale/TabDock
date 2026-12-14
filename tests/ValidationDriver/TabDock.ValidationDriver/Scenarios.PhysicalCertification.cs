@@ -962,17 +962,29 @@ internal static partial class Scenarios
         }
         // Unified single-row bar (42 DIP) left-docks the workspace title inside
         // WorkspaceControlsStrip rather than centering it in a separate row.
-        // Certify non-empty bounds inside the caption bar, non-overlap with the
-        // tab strip / right tools, and exact target monitor DPI.
+        // Certify non-empty bounds inside the caption bar, MaxWidth="140"
+        // ellipsis cap, non-overlap with the tab strip / right tools, and exact
+        // target monitor DPI.
         double scale = monitor.Dpi / 96.0;
+        double maxTitleWidthPx = (140.0 * scale) + 4.0;
+        bool withinMaxWidth = titleRect.Width <= maxTitleWidthPx;
+        AutomationElement? tabsElement = root == null
+            ? null
+            : Uia.FindDescendantByAutomationId(root, "WorkspaceTabs", out _);
+        Rect tabsRect = tabsElement != null ? Uia.GetElementRect(tabsElement) : Rect.Empty;
+        bool noTabStripOverlap = tabsRect.IsEmpty || titleRect.Right <= tabsRect.Left + 2.0;
         bool insideHeader = titleRect.Left >= containerRect.left
             && titleRect.Top >= containerRect.top
             && titleRect.Bottom <= containerRect.top + (46.0 * scale)
             && titleRect.Right < containerRect.right - (200.0 * scale);
-        GuardedProc.Log($"  PHYSICAL_TITLE_BAR phase={phase} monitor=0x{monitor.Handle.ToInt64():X} dpi={monitor.Dpi} nameLength={name.Length} titleRect={titleRect} container={Util.FormatRect(containerRect)} insideHeader={insideHeader}");
-        AppendObservedState(ctx, $"title-bar {phase}: dpi={monitor.Dpi} titleRect={titleRect} container={Util.FormatRect(containerRect)} insideHeader={insideHeader}");
+        GuardedProc.Log($"  PHYSICAL_TITLE_BAR phase={phase} monitor=0x{monitor.Handle.ToInt64():X} dpi={monitor.Dpi} nameLength={name.Length} titleRect={titleRect} tabsRect={tabsRect} container={Util.FormatRect(containerRect)} insideHeader={insideHeader} withinMaxWidth={withinMaxWidth} noTabStripOverlap={noTabStripOverlap}");
+        AppendObservedState(ctx, $"title-bar {phase}: dpi={monitor.Dpi} titleRect={titleRect} container={Util.FormatRect(containerRect)} insideHeader={insideHeader} withinMaxWidth={withinMaxWidth} noTabStripOverlap={noTabStripOverlap}");
         ctx.Check(titleRect.Width > 0 && titleRect.Height > 0,
             $"{phase}: title UIA rect is non-empty ({titleRect})");
+        ctx.Check(withinMaxWidth,
+            $"{phase}: title width obeys MaxWidth=140 DIP ellipsis contract ({titleRect.Width:F1} <= {maxTitleWidthPx:F1} px)");
+        ctx.Check(noTabStripOverlap,
+            $"{phase}: title does not overlap WorkspaceTabs ({titleRect.Right:F1} <= {tabsRect.Left + 2.0:F1})");
         ctx.Check(insideHeader,
             $"{phase}: title sits cleanly inside the unified left header zone ({titleRect} within {Util.FormatRect(containerRect)})");
         ctx.Check(NativeMethods.GetDpiForWindow(container) == monitor.Dpi,
@@ -1077,10 +1089,13 @@ internal static partial class Scenarios
             ctx.Check(false, $"{phase}: container rect was unavailable before test-owned monitor placement");
             return false;
         }
-        int x = target.Work.left + Math.Max(40, (target.Work.Width - current.Width) / 2);
-
-        int y = target.Work.top + Math.Max(40, (target.Work.Height - current.Height) / 2);
-        GuardedProc.Log($"  PHYSICAL_TOPOLOGY {phase}: test-owned SetWindowPos target=({x},{y}) size={current.Width}x{current.Height}; monitor={target.Handle.ToInt64():X}");
+        uint currentDpi = NativeMethods.GetDpiForWindow(container);
+        double dpiScale = currentDpi > 0 && target.Dpi > 0 ? (double)target.Dpi / currentDpi : 1.0;
+        int expectedWidth = (int)Math.Ceiling(current.Width * Math.Max(1.0, dpiScale));
+        int expectedHeight = (int)Math.Ceiling(current.Height * Math.Max(1.0, dpiScale));
+        int x = target.Work.left + Math.Max(0, (target.Work.Width - expectedWidth) / 2);
+        int y = target.Work.top + Math.Max(0, (target.Work.Height - expectedHeight) / 2);
+        GuardedProc.Log($"  PHYSICAL_TOPOLOGY {phase}: test-owned SetWindowPos target=({x},{y}) size={current.Width}x{current.Height} expectedPostDpi={expectedWidth}x{expectedHeight}; monitor={target.Handle.ToInt64():X}");
         if (!VerifiedWindowOps.SetWindowPos(
                 GetRememberedContainerIdentity(ctx, container),
                 NativeMethods.HWND_TOP,

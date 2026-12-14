@@ -153,6 +153,7 @@ public sealed class FrontendDesignContractTests
     {
         string native = Read("NativeMethods.cs");
         string helper = Read("Infrastructure/WindowChromeTheme.cs");
+        string launcher = Read("Views/MainWindow.xaml.cs");
         string launcherXaml = Read("Views/MainWindow.xaml");
         string picker = Read("Views/CapturePickerWindow.xaml.cs");
         string settings = Read("Views/SettingsWindow.xaml.cs");
@@ -161,6 +162,7 @@ public sealed class FrontendDesignContractTests
         Assert.Contains("DWMWA_CAPTION_COLOR = 35", native, StringComparison.Ordinal);
         Assert.Contains("DWMWA_BORDER_COLOR = 34", native, StringComparison.Ordinal);
         Assert.Contains("DwmSetWindowAttribute", helper, StringComparison.Ordinal);
+        Assert.Contains("WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme)", launcher, StringComparison.Ordinal);
         Assert.Contains("WindowChrome.WindowChrome", launcherXaml, StringComparison.Ordinal);
         Assert.Contains("WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme)", picker, StringComparison.Ordinal);
         Assert.Contains("WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme)", settings, StringComparison.Ordinal);

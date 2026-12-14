@@ -53,7 +53,8 @@ internal static class GuestPresentationDriftPolicy
         bool isZoomed,
         bool isIconic,
         bool isVisible,
-        bool shouldBeVisible)
+        bool shouldBeVisible,
+        int rectEpsilon = PaneContainmentPolicy.RectEpsilon)
     {
         if (isIconic)
             return new DriftEvaluation(DriftKind.None, false);
@@ -65,7 +66,7 @@ internal static class GuestPresentationDriftPolicy
             return new DriftEvaluation(DriftKind.Zoomed, true);
         if (assignedRect.Width <= 0 || assignedRect.Height <= 0)
             return new DriftEvaluation(DriftKind.None, false);
-        bool matches = PaneContainmentPolicy.MatchesWithinEpsilon(observedRect, assignedRect);
+        bool matches = PaneContainmentPolicy.MatchesWithinEpsilon(observedRect, assignedRect, rectEpsilon);
         return matches
             ? new DriftEvaluation(DriftKind.None, false)
             : new DriftEvaluation(DriftKind.GeometryMismatch, true);

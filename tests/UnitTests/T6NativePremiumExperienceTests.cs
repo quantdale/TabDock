@@ -199,8 +199,8 @@ public sealed class T6NativePremiumExperienceTests
     }
 
     [Theory]
-    [InlineData(DensityMode.Comfortable, 80.0)]
-    [InlineData(DensityMode.Compact, 72.0)]
+    [InlineData(DensityMode.Comfortable, 46.0)]
+    [InlineData(DensityMode.Compact, 38.0)]
     public void ContainerChromeHeight_StaysWithinDensityBudgetAtMinimumWindowSize(DensityMode density, double maxChromeDip)
     {
         StaDispatcherFixture.Run(dispatcher =>
@@ -225,9 +225,11 @@ public sealed class T6NativePremiumExperienceTests
 
                     var caption = (Border)window.FindName("CaptionBand");
                     var strip = window.FindName("WorkspaceBand") as Border;
-                    double totalChrome = caption.ActualHeight + (strip?.ActualHeight ?? 0);
+                    Assert.Null(strip);
+                    Assert.True(caption.ActualHeight > 0, $"Density={density}: CaptionBand must have positive height.");
+                    double totalChrome = caption.ActualHeight;
                     Assert.True(totalChrome <= maxChromeDip,
-                        $"Density={density}: CaptionBand({caption.ActualHeight:F1}) + WorkspaceBand({(strip?.ActualHeight ?? 0):F1}) = {totalChrome:F1} DIP exceeds {maxChromeDip} DIP.");
+                        $"Density={density}: unified CaptionBand({caption.ActualHeight:F1}) DIP exceeds single-row budget {maxChromeDip} DIP.");
                 }
                 finally
                 {

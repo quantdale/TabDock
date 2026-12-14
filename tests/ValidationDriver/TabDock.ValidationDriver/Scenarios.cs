@@ -34,6 +34,7 @@ internal sealed class Options
     public long? VisualMaxBytes;
     public VisualEvidencePolicy VisualPolicy = VisualEvidencePolicy.Disabled;
     public bool SupervisionConfirmed;
+    public bool IsolatedStorage;
 }
 
 /// <summary>A window under test: a guinea pig or a real app (wt/chrome) for maximize-repro.</summary>
@@ -704,7 +705,7 @@ internal static partial class Scenarios
     // Common setup / teardown
     // -------------------------------------------------------------------------
     private static string StateJsonPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TabDock", "state.json");
+        ScenarioStorageIsolation.ProductDirectory, "state.json");
 
     private static string BackupStateJsonPath => StateJsonPath + ".bak";
 
@@ -737,6 +738,12 @@ internal static partial class Scenarios
         s_snapshotReady = false;
         s_backupSnapshotReady = false;
         s_isolationReady = false;
+
+        // --isolated-storage: prove a fresh run-owned product root BEFORE any
+        // state path below is resolved. All state/log paths then point inside
+        // that root, so the snapshot/restore block operates only on the empty
+        // isolated directory and the production profile is never touched.
+        ScenarioStorageIsolation.Prepare(name);
 
         // Hermetic persisted state: snapshot both state.json and its backup to
         // disk and memory before clearing them for this scenario. The product
@@ -985,6 +992,7 @@ internal static partial class Scenarios
         {
             GuardedProc.CleanupTrackedProcesses();
             RestoreStateSnapshot();
+            ScenarioStorageIsolation.Release();
             GuardedProc.Log("  Cleanup: done.");
         }
     }
@@ -2746,8 +2754,7 @@ internal static partial class Scenarios
     {
         try
         {
-            string path = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TabDock", "state.json");
+            string path = StateJsonPath;
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var sr = new StreamReader(fs, Encoding.UTF8);
             return sr.ReadToEnd().IndexOf(substring, StringComparison.Ordinal) >= 0;

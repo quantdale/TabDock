@@ -464,10 +464,12 @@ public static class ResourceSeriesAnalyzer
         long finalDelta = SafeDelta(final, baseline);
         long peakDelta = SafeDelta(peak, baseline);
         int tailStart = Math.Max(0, values.Length - tailSampleCount);
+        long[] tailValues = values.Skip(tailStart).ToArray();
         long tailDelta = SafeDelta(final, values[tailStart]);
         double slope = LinearSlope(values);
-        double tailSlope = LinearSlope(values.Skip(tailStart).ToArray());
+        double tailSlope = LinearSlope(tailValues);
         int positiveSteps = CountPositiveSteps(values);
+        int tailPositiveSteps = CountPositiveSteps(tailValues);
         bool hasTransientSpike = peakDelta > budget.MaxFinalDelta
             && finalDelta <= budget.MaxFinalDelta
             && tailDelta <= budget.MaxTailDelta;
@@ -477,7 +479,8 @@ public static class ResourceSeriesAnalyzer
                 || (positiveSteps >= Math.Max(2, values.Length / 3)
                     && slope > budget.MaxPositiveSlopePerCycle));
         bool lateGrowth = tailDelta > budget.MaxTailDelta
-            && tailSlope > budget.MaxPositiveSlopePerCycle;
+            && tailSlope > budget.MaxPositiveSlopePerCycle
+            && (finalDelta > budget.MaxFinalDelta || tailPositiveSteps >= 2);
         bool passed = !monotonicGrowth && !lateGrowth;
         ResourceTrend trend;
         string? reason = null;

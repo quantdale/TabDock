@@ -42,6 +42,10 @@ internal static class Input
     // makes a stale/recycled HWND fail closed instead of sending input to the
     // user's foreground application.
     private static WindowIdentity? _activeTarget;
+    private static long s_lastActivationClickTick;
+    private static int s_lastActivationClickX;
+    private static int s_lastActivationClickY;
+    private static bool s_hasLastActivationClick;
     private static int _lastX;
     private static int _lastY;
     private static bool _hasLastPoint;
@@ -329,12 +333,65 @@ internal static class Input
             ForegroundActivationPoint point)
         {
             _activeTarget = expected;
-            return ClickAtVerified(expected, point.X, point.Y);
+            AvoidAccidentalActivationDoubleClick(point.X, point.Y);
+            // No fixed post-click settle: VerifyForegroundAfterActivation samples
+            // the proof from button-up (see its comment).
+            bool clicked = ClickAtVerified(expected, point.X, point.Y, postClickSettleMs: 0);
+            if (clicked)
+            {
+                s_lastActivationClickTick = Environment.TickCount64;
+                s_lastActivationClickX = point.X;
+                s_lastActivationClickY = point.Y;
+                s_hasLastActivationClick = true;
+            }
+            return clicked;
+        }
+
+        /// <summary>
+        /// Activation clicks land on fixed native-frame points (for example the
+        /// top resize edge). Two of them at the same pixel inside the system
+        /// double-click time/rectangle form a real double-click, and a
+        /// double-click on a sizing edge makes Windows vertically maximize the
+        /// target (physically observed in global-tab-navigation: the container
+        /// jumped to full work-area height and the next precomputed tab point
+        /// landed on a guest). Activation is never meant as a double-click, so
+        /// wait out the interval instead of sending one.
+        /// </summary>
+        private static void AvoidAccidentalActivationDoubleClick(int x, int y)
+        {
+            if (!s_hasLastActivationClick)
+                return;
+            int halfWidth = Math.Max(2, NativeMethods.GetSystemMetrics(NativeMethods.SM_CXDOUBLECLK) / 2);
+            int halfHeight = Math.Max(2, NativeMethods.GetSystemMetrics(NativeMethods.SM_CYDOUBLECLK) / 2);
+            if (Math.Abs(x - s_lastActivationClickX) > halfWidth || Math.Abs(y - s_lastActivationClickY) > halfHeight)
+                return;
+            long interval = Math.Max(200, (long)NativeMethods.GetDoubleClickTime()) + 60;
+            long elapsed = Environment.TickCount64 - s_lastActivationClickTick;
+            if (elapsed >= interval)
+                return;
+            long wait = interval - elapsed;
+            GuardedProc.Log($"  Foreground qualification: delaying repeated activation click at ({x},{y}) by {wait}ms so it cannot form a double-click on the native frame.");
+            Thread.Sleep((int)wait);
         }
 
         public bool VerifyForegroundAfterActivation(WindowIdentity expected)
         {
+            // Observe the proof as soon as activation takes effect instead of
+            // after a fixed sleep. A TabDock container with a visible active
+            // guest hands real foreground to that guest ~120 ms after
+            // WA_CLICKACTIVE (ContainerWindow WM_ACTIVATE reassert), so a single
+            // late read raced that designed product timer (physically observed
+            // as intermittent foreground-remained-wrong-after-activation in
+            // global-tab-navigation). The admission proof itself is unchanged:
+            // exact pinned target foreground plus a valid lease checkpoint. No
+            // input is sent here; the bound only limits how long we observe.
             bool exactForeground = IsTargetForeground(expected);
+            long deadline = Environment.TickCount64 + 250;
+            while (!exactForeground && Environment.TickCount64 < deadline)
+            {
+                Thread.Sleep(5);
+                exactForeground = IsTargetForeground(expected);
+            }
             DesktopLeaseCheckpoint checkpoint = _desktopLease?.Checkpoint(
                 "foreground-after-activation",
                 expected,
@@ -540,7 +597,7 @@ internal static class Input
             && VerifyPointTarget(x, y, expected);
     }
 
-    private static bool ClickAtVerified(WindowIdentity expected, int x, int y)
+    private static bool ClickAtVerified(WindowIdentity expected, int x, int y, int postClickSettleMs = 60)
     {
         if (!VerifyPointTargetForExpected(expected, x, y))
             return false;
@@ -571,7 +628,8 @@ internal static class Input
             NativeMethods.MOUSEEVENTF_LEFTUP,
             40,
             expected);
-        Thread.Sleep(60);
+        if (postClickSettleMs > 0)
+            Thread.Sleep(postClickSettleMs);
         return true;
     }
 

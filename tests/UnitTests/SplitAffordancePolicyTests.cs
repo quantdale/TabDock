@@ -174,6 +174,7 @@ public sealed class SplitAffordanceSourceContractTests
 
         Assert.Contains("Click=\"SplitAffordance_Click\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.AutomationId=\"SplitAffordance\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Split layout\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsEnabled=\"{Binding CanUseSplitAffordance}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("SplitAffordancePolicy.Build", code, StringComparison.Ordinal);
         Assert.Contains("SplitPresentationController", code, StringComparison.Ordinal);
