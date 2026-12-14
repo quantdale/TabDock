@@ -1,17 +1,13 @@
 # Fresh-machine onboarding
 
-This is the canonical bootstrap entry point for a new workstation or a fresh coding-agent environment. Complete this document before implementation work. The objective is a reproducible machine that can build, test, inspect, and operate this repository without rediscovering tooling mid-campaign.
+Practical bootstrap guide for setting up a new Windows workstation or coding-agent environment so you can build, launch, and iterate on TabDock quickly. For development philosophy, architecture, and invariants, read `AGENTS.md`.
 
-## 1. Preflight rule
+## 1. Quick bootstrap
 
-1. Clone the repository and enter its root.
-2. Confirm the intended repository/branch and fetch current `origin/main`.
-3. Read `AGENTS.md`, `.agent/STATE.md`, and its active plan. Use `README.md` for product guidance and load focused architecture, testing, OpenSpec, or release references as the task needs them. `KNOWN_ISSUES.md` is historical evidence, not the current backlog.
-4. Install/verify the machine prerequisites below.
-5. Enable the committed agent integrations and repository-local skills.
-6. Restore .NET dependencies normally under the SDK pin; install OpenSpec from its npm lockfile. Do not upgrade dependencies during bootstrap.
-7. Run the baseline validation commands.
-8. Only then begin a development campaign. If a prerequisite cannot be satisfied, record it as an environment blocker rather than weakening a gate.
+1. Use the canonical repo or an isolated worktree under `D:\Documents\tryPython\_AgentWorktrees\TabDock\<slug>`.
+2. Confirm the branch and fetch `origin/main`.
+3. Read `AGENTS.md` (and `.agent/STATE.md` if resuming multi-session work). Load `README.md`, `docs/ARCHITECTURE.md`, or `docs/TESTING.md` as needed. `KNOWN_ISSUES.md` is historical evidence, not a backlog.
+4. Verify the machine prerequisites below, restore .NET dependencies under the `global.json` SDK pin, and build `TabDock.sln` so you can run and experience `TabDock.exe`.
 
 Credentials, API keys, signing material, account logins, licensed assets, and other secrets are machine/user responsibilities. Never commit them.
 
@@ -72,4 +68,4 @@ A fresh machine is **development-ready** when all applicable non-external gates 
 
 ## 7. Fresh-agent instruction
 
-> Start with `AGENTS.md`, `.agent/STATE.md`, and its active plan. On a fresh machine, use `ONBOARDING.md` to set up the prerequisites relevant to the task. Read `docs/TESTING.md` before validation. Record unavailable capabilities explicitly; do not replace pinned tooling or weaken gates. Routine documentation work does not require installing optional desktop, signing, or release tooling.
+> Read `AGENTS.md` first for the **Product First, Engineering Second** philosophy and Shepherd invariants. Use `ONBOARDING.md` on a fresh machine to verify prerequisites and get `TabDock.exe` building and running locally. Read `docs/TESTING.md` before running real-input validation. Routine docs or exploratory work does not require installing optional signing or release tooling.

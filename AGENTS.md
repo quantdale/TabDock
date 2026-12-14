@@ -1,74 +1,64 @@
 # TabDock — Canonical Agent Instructions
 
-This is the repository’s compact, harness-neutral agent entrypoint. Harness-specific files must point here instead of duplicating these rules. Start with `.agent/STATE.md`; read the detailed reference only when the task needs it.
+This is the repository's authoritative, harness-neutral agent guide. Harness-specific files (`CLAUDE.md`, `.clinerules/agent-layer.md`) point here instead of duplicating rules. Read `docs/internal/AGENT_GUIDE.md` when a task needs deeper architecture or testing detail.
+
+## Development Philosophy: Product First, Engineering Second
+
+TabDock exists to make grouping arbitrary Windows apps feel native, instant, and visually effortless. Engineering discipline protects that experience; it never overshadows it.
+
+1. **Vision over prescription** — Understand the desired desktop experience deeply and exercise independent judgment instead of mechanically following checklists.
+2. **Creative autonomy** — Think ambitiously, explore unconventional UX and window-management approaches, and make bold creative and implementation calls without waiting for approval on ordinary decisions.
+3. **Exceptional design** — Reject generic, cookie-cutter WPF styling. Research strong native-Windows references, hold a coherent visual identity, and use original assets where valuable. Cut taglines, helper text, and secondary labels — if a surface needs them to make sense, fix the layout.
+4. **Experience over metrics** — Judge success by how TabDock actually feels on a real Windows desktop (snappy tab switching, crisp chrome, reliable capture/release), not by commit counts, test counts, or doc volume.
+5. **Radical transformation** — Nothing in the existing implementation is sacred. Freely rewrite, simplify, or replace inadequate views or services while preserving real user outcomes and the Shepherd safety invariants.
+6. **Product discovery before engineering hardening** — Build, launch `TabDock.exe`, experience, critique, and refine rapidly before writing exhaustive plans, OpenSpec ceremony, or full qualification suites. Once an exceptional direction is established, harden and qualify it without compromising its identity.
+7. **Deep independent thinking** — Be relentlessly self-critical. Challenge your own design and interaction decisions; never settle for technically working but aesthetically mediocre UI.
+8. **Efficient autonomy** — Use available tools (including Repowise MCP), references, skills, and subagents opportunistically; parallelize independent work and keep context lightweight and durable.
+9. **Quality over quota conservation** — Never compromise meaningful product quality to conserve subscription usage.
+
+Always aim for decisions that elevate **UX, DX, and AX** together without breaking anything.
+
+### Experimental Product Development vs. Production Hardening
+
+- **Experimental / discovery work** (visual polish, interaction redesigns, new grouping flows): iterate in an isolated worktree under `D:\Documents\tryPython\_AgentWorktrees\TabDock\<slug>`, launch `TabDock.exe` directly to evaluate the real experience, and skip upfront OpenSpec/campaign ceremony until the direction is proven.
+- **Production integration / hardening** (merging to `main`, touching WinEvent/Shepherd/persistence/interop, release prep): preserve the Shepherd no-reparent architecture and performance invariants, sync relevant `openspec/specs/` if behavior changed, run unit tests + supervised `ValidationDriver` (`docs/TESTING.md`), and run Release qualification (`NuGetAudit=true`).
 
 ## Orient quickly
 
-TabDock is a Windows desktop utility built with C# 12, .NET 10 LTS, WPF, and P/Invoke. `TabDock.sln` contains the WPF app and its xUnit suite; `tests/ValidationDriver/` is a separate real-input validation harness, and the GuineaPig target and compile-only Performance harness are built by project path rather than as solution members. The application uses the Shepherd model: captured windows remain independent top-level windows and are positioned over the container rather than reparented.
+TabDock is a Windows desktop utility built with C# 12, .NET 10 LTS, WPF, and P/Invoke. `TabDock.sln` contains the WPF app and its xUnit suite; `tests/ValidationDriver/` is a separate real-input validation harness, and `GuineaPig` / `tests/Performance/` are built by project path. Captured windows use the **Shepherd model**: they remain independent top-level windows positioned over the container rather than reparented.
 
-Important areas:
+Key areas:
+- `Services/`, `Models/`, `ViewModels/`, `Views/`, `Infrastructure/`, and `NativeMethods.cs` — application code.
+- `docs/ARCHITECTURE.md`, `docs/TESTING.md`, and `docs/internal/AGENT_GUIDE.md` — deeper architecture, validation, and P/Invoke references.
+- `openspec/specs/` — behavior specifications for settled features.
+- `.agent/STATE.md` — lightweight checkpoint; `.agent/plans/`, `.agent/decisions/`, and `.agent/investigations/` hold durable records when needed.
 
-- `Services/`, `Models/`, `ViewModels/`, `Views/`, `Infrastructure/`, and `NativeMethods.cs` contain the application.
-- `docs/ARCHITECTURE.md` and `docs/TESTING.md` provide focused architecture and validation references.
-- `docs/internal/AGENT_GUIDE.md` is the detailed project guide preserved for progressive disclosure.
-- `openspec/specs/` contains behavior specifications; active behavior changes should check it first.
-- `.agent/STATE.md` is the current checkpoint; `.agent/plans/`, `.agent/decisions/`, and `.agent/investigations/` hold durable supporting records.
+## Build, run, and validate
 
-## Startup and execution state
+```powershell
+dotnet build TabDock.sln                                            # build app + xUnit tests
+.\bin\Debug\net10.0-windows\win-x64\TabDock.exe                     # run locally to experience UI
+dotnet test tests\UnitTests\TabDock.UnitTests.csproj -c Debug       # unit tests
+```
 
-For a fresh session, read this file, `.agent/STATE.md`, and the referenced active plan (if any). Keep `STATE.md` concise: objective, status, current phase, completed work, important facts, validation, blockers, and next action. Update it at milestones, after investigations or decisions, after meaningful validation, on blockers/strategy changes, before handoff or likely compaction, and before ending incomplete work. Record durable facts, not a command transcript.
+Read `docs/TESTING.md` before running `ValidationDriver` — it sends real `SendInput` events and requires a supervised desktop run.
 
-Use `.agent/plans/TEMPLATE.md`, `.agent/decisions/TEMPLATE.md`, and `.agent/investigations/TEMPLATE.md` for durable records. Make the plan the source of truth for multi-step work and link it from `STATE.md`.
+## Essential invariants & rules
 
-## Git authority and self-reference rule
+- **Shepherd model & no-nesting**: never reparent captured windows; refuse capturing TabDock's own windows or nested containers; release captured windows cleanly on exit/crash.
+- **Guarded process spawning**: any `Process.Start` must follow `docs/internal/guarded-spawn-pattern.md` (hard spawn cap, timeouts, cleanup).
+- **Code conventions**: keep all P/Invoke declarations in `NativeMethods.cs`; explicit `using` directives (`ImplicitUsings` disabled), nullable annotations enabled, file-scoped namespaces, standard .NET naming.
+- **Safety & hygiene**: never reset/revert user work; keep generated indexes (`.repowise/`), caches, logs, machine paths, credentials, and secrets out of Git.
+- **Repository exploration**: use the project-local Repowise MCP (`.mcp.json`) for fast discovery when available, then verify directly against source before editing.
 
-Git is authoritative for the current `HEAD`, branch, `origin/main`, and
-clean/dirty state. A fresh session resolves those values dynamically with
-`git rev-parse HEAD`, `git branch --show-current`, `git rev-parse origin/main`,
-and `git status`; `.agent/STATE.md` must not claim that an embedded SHA is the
-commit containing the state file itself. Embedded SHAs describe historical or
-last-substantive implementation commits only. CI run IDs are historical
-evidence for the SHA they name, not a reason to create a state-only commit.
-After a push, report the final SHA and CI result in the session output and
-have the next session verify them independently. Do not create another commit
-merely to record the preceding push or its CI run when repository content does
-not otherwise need modification.
+## Lightweight context & Git authority
 
-## Mainline policy
-
-`main` is the sole integration and release authority. Short-lived topic,
-development, and draft-review branches may be used when a campaign needs an
-isolated workspace or a main-targeting review surface, but they are temporary
-provenance containers, not parallel staging authorities. Do not create a
-permanent staging hierarchy or an indefinitely stacked chain whose latest
-implementation is invisible to a review surface targeting `main`. Use a
-main-targeting PR when review is required; an explicitly authorized direct
-push to `main` remains a supported repository workflow and is qualified by the
-exact-SHA hosted gate.
-
-## Repository exploration
-
-For architecture, ownership, callers, dependencies, history, implementations, and broad discovery, use the project-local Repowise MCP/index first when available. Its lean profile exposes six core tools: `search_codebase`, `get_answer`, `get_risk`, `get_context`, `get_symbol`, and `get_why`. Treat retrieval as a map, then read and verify the actual source before editing. Fall back to `rg`, Git, and focused file reads when the index is unavailable, stale, incomplete, or the question requires exact current text. Avoid repeated repository-wide crawls and giant command output; expand focused output only when needed.
-
-## Project rules and validation
-
-- Preserve the Shepherd/no-reparent architecture and existing developer workflows.
-- Keep P/Invoke declarations in `NativeMethods.cs`; use explicit `using` directives, nullable annotations, file-scoped namespaces, and normal .NET naming.
-- Do not hand-edit generated OpenSpec mirrors outside their canonical source; follow the existing OpenSpec workflow when changing behavior.
-- For normal source changes, build with `dotnet build TabDock.sln`. Read `docs/TESTING.md` before validation; the ValidationDriver sends real input and requires an interactive, carefully controlled run.
-- Agent-infrastructure work must not change application behavior, introduce unrelated dependencies, or discard working-tree changes. Never reset, clean, or revert user work. Do not commit unless explicitly requested.
-- Keep generated indexes, caches, logs, machine paths, credentials, and secrets out of Git. `.repowise/` is local and ignored; portable MCP configuration may be committed only when it contains no machine-specific paths.
+- For multi-session work, keep `.agent/STATE.md` concise (objective, key decisions, blockers, next step — never a transcript).
+- Git is authoritative for `HEAD`, branch, `origin/main`, and clean/dirty state — resolve them dynamically rather than creating self-referential SHA/CI-update commits.
+- `main` is the sole integration and release authority; use short-lived topic/worktree branches for isolated work.
 
 ## Harness map
 
-Codex uses `.codex/config.toml` and `.codex/hooks.json`; Claude Code uses the small root `CLAUDE.md` adapter; Cline uses `.clinerules/agent-layer.md`. Kimi Code, OpenCode, and other AGENTS-aware harnesses consume this file directly. Shared MCP registration is in `.mcp.json`; harness-specific settings remain outside this canonical file.
+Codex uses `.codex/config.toml` and `.codex/hooks.json`; Claude Code uses root `CLAUDE.md`; Cline uses `.clinerules/agent-layer.md`; Kimi Code, OpenCode, and other AGENTS-aware harnesses read this file directly. Shared MCP config lives in `.mcp.json`.
 
-Repository-wide instructions belong in this `AGENTS.md`; harness adapters point here. OpenSpec workflow customization has a separate canonical source: `.claude/skills/openspec-*/` and `.claude/commands/opsx/`. Do not hand-edit their generated mirrors. `scripts/sync-agent-configs.ps1` lists all synchronized targets, applies tool-specific invocation syntax, and owns the small goal/GitHub adapter templates. It does not generate unrelated harness configuration. Run it with PowerShell 7; use `-Check` for a read-only drift check. See `docs/internal/AGENT_GUIDE.md` under “Spec-driven changes (OpenSpec)” before regenerating workflows.
-
-When a detailed procedure is needed, load the relevant `.agent/workflows/` file and then the project reference it names. Use the smallest capable model/worker for reconnaissance and routine verification; reserve deeper reasoning for architecture, risky changes, ambiguous requirements, and final decisions.
-
-## Cross-project UX, DX, and AX principles
-
-Cut taglines, helper text and secondary labels. If a screen needs them to make sense, fix the layout.
-
-Make the best decision that will elevate all three: the user experience (UX), developer experience (DX), and agent experience (AX) always, without breaking anything.
+Canonical OpenSpec workflow customizations live in `.claude/skills/openspec-*/` and `.claude/commands/opsx/` — do not hand-edit generated mirrors (`pwsh -File scripts\sync-agent-configs.ps1 -Check` checks drift).

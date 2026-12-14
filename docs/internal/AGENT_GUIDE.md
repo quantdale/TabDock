@@ -262,11 +262,7 @@ One-line short imperative summary; no bare URLs and no `progress`/`WIP` placehol
 ### Spec-driven changes (OpenSpec)
 
 The `openspec/` directory uses `schema: spec-driven` in `openspec/config.yaml`.
-Read the relevant current capability under `openspec/specs/` and discover active
-changes with the pinned CLI (`tools/openspec/node_modules/.bin/openspec.cmd list
---json`). Completed changes live under `openspec/changes/archive/`; do not treat
-an old campaign name as an active change. Behavior changes must keep the
-relevant specifications in sync.
+When hardening or landing behavior changes, read the relevant capability under `openspec/specs/` and keep specs in sync (do not let OpenSpec ceremony block rapid product exploration or prototyping). Discover active changes with the pinned CLI (`tools/openspec/node_modules/.bin/openspec.cmd list --json`). Completed changes live under `openspec/changes/archive/`; do not treat an old campaign name as an active change.
 
 The canonical OpenSpec workflow customizations live in
 `.claude/skills/openspec-*/` and `.claude/commands/opsx/`. After CLI regeneration,
