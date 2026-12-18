@@ -264,12 +264,44 @@ public sealed partial class WindowShepherdService
         _log.Log($"SHEPHERD[position] guest=0x{window.Hwnd.ToInt64():X} rect={screenRect.left},{screenRect.top},{screenRect.Width}x{screenRect.Height}");
     }
 
+    internal static Func<IntPtr, bool> IsHungAppWindowImpl { get; set; } = NativeMethods.IsHungAppWindow;
+
+    private const double SlowMoveAsyncBudgetMs = 5.0;
+    private readonly HashSet<CapturedWindow> _asyncDuringDrag = new(ReferenceEqualityComparer.Instance);
+    private bool _isInteractiveContainerDrag;
+
+    internal void SetInteractiveContainerDrag(bool active)
+    {
+        _isInteractiveContainerDrag = active;
+        if (!active)
+            _asyncDuringDrag.Clear();
+    }
+
+    internal static NativeMethods.RECT ApplyInvisibleBorderInsets(NativeMethods.RECT targetVisibleRect, NativeMethods.RECT insets)
+        => new()
+        {
+            left = targetVisibleRect.left - Math.Clamp(insets.left, 0, 32),
+            top = targetVisibleRect.top - Math.Clamp(insets.top, 0, 32),
+            right = targetVisibleRect.right + Math.Clamp(insets.right, 0, 32),
+            bottom = targetVisibleRect.bottom + Math.Clamp(insets.bottom, 0, 32),
+        };
+
+    internal static NativeMethods.RECT ComputeCompensatedOuterRect(IntPtr hwnd, NativeMethods.RECT targetVisibleRect)
+        => NativeMethods.TryGetInvisibleBorderInsets(hwnd, out NativeMethods.RECT insets)
+            ? ApplyInvisibleBorderInsets(targetVisibleRect, insets)
+            : targetVisibleRect;
+
+    private bool ShouldUseAsyncPosition(CapturedWindow window)
+        => IsHungAppWindowImpl(window.Hwnd)
+            || (_isInteractiveContainerDrag && _asyncDuringDrag.Contains(window));
+
     /// <summary>
-    /// Positions one guest in the physical screen-pixel contract. User32
-    /// interprets a size supplied by a PMv2 caller through the target's
-    /// post-transfer DPI state for a DPI-unaware window; temporarily switching
-    /// this UI thread to the target's unaware context prevents that second
-    /// scaling. The caller's context is restored before any WPF work resumes.
+    /// Positions one guest in the physical screen-pixel contract, compensating
+    /// for invisible Windows 10/11 DWM resize borders and routing hung or
+    /// high-latency drag guests to <c>SWP_ASYNCWINDOWPOS</c> so they cannot
+    /// freeze TabDock's UI thread. On cross-DPI monitor transitions, executes a
+    /// guarded Pass 2 settle after re-verifying <c>IsWindow</c> and live capture
+    /// ownership against nested <c>WM_NCDESTROY</c> re-entrancy.
     /// </summary>
     private bool SetGuestWindowPos(
         CapturedWindow window,
@@ -286,7 +318,72 @@ public sealed partial class WindowShepherdService
             _log.Log($"SHEPHERD[position] guest=0x{window.Hwnd.ToInt64():X} refused physical position: DPI context unavailable.");
             return false;
         }
-        return NativeMethods.SetWindowPos(window.Hwnd, insertAfter, x, y, width, height, flags);
+
+        var visibleTarget = new NativeMethods.RECT { left = x, top = y, right = x + width, bottom = y + height };
+        NativeMethods.RECT outerTarget = ComputeCompensatedOuterRect(window.Hwnd, visibleTarget);
+
+        bool useAsync = ShouldUseAsyncPosition(window);
+        if (useAsync)
+        {
+            uint asyncFlags = flags | NativeMethods.SWP_ASYNCWINDOWPOS | NativeMethods.SWP_NOACTIVATE;
+            return NativeMethods.SetWindowPos(
+                window.Hwnd,
+                insertAfter,
+                outerTarget.left,
+                outerTarget.top,
+                outerTarget.Width,
+                outerTarget.Height,
+                asyncFlags);
+        }
+
+        IntPtr beforeMonitor = NativeMethods.MonitorFromWindow(window.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        uint beforeDpi = beforeMonitor != IntPtr.Zero ? GetMonitorEffectiveDpi(beforeMonitor) : 0;
+
+        long moveStart = _isInteractiveContainerDrag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        bool ok = NativeMethods.SetWindowPos(
+            window.Hwnd,
+            insertAfter,
+            outerTarget.left,
+            outerTarget.top,
+            outerTarget.Width,
+            outerTarget.Height,
+            flags);
+        if (moveStart != 0)
+        {
+            double elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(moveStart).TotalMilliseconds;
+            if (elapsedMs > SlowMoveAsyncBudgetMs)
+                _asyncDuringDrag.Add(window);
+        }
+
+        if (!ok)
+            return false;
+
+        // Cross-DPI two-pass settle: if Pass 1 moved the guest onto a monitor
+        // with a different effective DPI, Windows fires WM_DPICHANGED inside the
+        // guest which can rescale its bounds. Re-verify IsWindow + live capture
+        // identity first so a nested WM_NCDESTROY cannot touch a dead HWND.
+        if (beforeDpi != 0 && NativeMethods.IsWindow(window.Hwnd))
+        {
+            IntPtr afterMonitor = NativeMethods.MonitorFromWindow(window.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            uint afterDpi = afterMonitor != IntPtr.Zero ? GetMonitorEffectiveDpi(afterMonitor) : 0;
+            if (afterDpi != 0 && afterDpi != beforeDpi
+                && NativeMethods.IsWindow(window.Hwnd)
+                && IsCurrentCapturedWindow(window, "position-cross-dpi-pass2", verifyExecutable: false, verifyProcessInstance: false)
+                && !IsHungAppWindowImpl(window.Hwnd))
+            {
+                NativeMethods.RECT settledOuter = ComputeCompensatedOuterRect(window.Hwnd, visibleTarget);
+                NativeMethods.SetWindowPos(
+                    window.Hwnd,
+                    insertAfter,
+                    settledOuter.left,
+                    settledOuter.top,
+                    settledOuter.Width,
+                    settledOuter.Height,
+                    flags);
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Queries a captured guest's effective native minimum track size (the size it refuses to shrink below) via a bounded cross-process WM_GETMINMAXINFO probe. Returns the min width/height in physical pixels, plus whether the probe was available. Callers invoke this only on dirty constraint transitions; a timeout uses the last successful value for the same captured object.</summary>
@@ -555,73 +652,116 @@ public sealed partial class WindowShepherdService
             return;
         }
 
+        // Hung-guest & slow-drag freeze isolation: never include an unresponsive
+        // or over-budget guest HWND inside a synchronous BeginDeferWindowPos
+        // batch (which would stall the entire batch and TabDock's UI thread).
+        var syncPanes = new List<GuestPanePlacement>(readyPanes.Count);
+        for (int i = 0; i < readyPanes.Count; i++)
+        {
+            GuestPanePlacement pane = readyPanes[i];
+            if (ShouldUseAsyncPosition(pane.Guest))
+            {
+                IntPtr asyncInsertAfter = i == 0 ? NativeMethods.HWND_TOP : readyPanes[i - 1].Guest.Hwnd;
+                NativeMethods.RECT asyncOuter = ComputeCompensatedOuterRect(pane.Guest.Hwnd, pane.Rect);
+                NativeMethods.SetWindowPos(
+                    pane.Guest.Hwnd,
+                    asyncInsertAfter,
+                    asyncOuter.left,
+                    asyncOuter.top,
+                    asyncOuter.Width,
+                    asyncOuter.Height,
+                    NativeMethods.SWP_ASYNCWINDOWPOS | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+                continue;
+            }
+            syncPanes.Add(pane);
+        }
+
+        if (syncPanes.Count == 0)
+        {
+            PairZOrderBehind(containerHwnd, readyPanes[readyPanes.Count - 1].Guest);
+            return;
+        }
+        if (syncPanes.Count == 1)
+        {
+            PositionAndShow(syncPanes[0].Guest, containerHwnd, syncPanes[0].Rect);
+            return;
+        }
+
         const uint guestFlags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
         const uint containerFlags = NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE;
 
-        Span<IntPtr> guestHwnds = stackalloc IntPtr[readyPanes.Count];
-        for (int i = 0; i < readyPanes.Count; i++)
-            guestHwnds[i] = readyPanes[i].Guest.Hwnd;
+        Span<IntPtr> guestHwnds = stackalloc IntPtr[syncPanes.Count];
+        for (int i = 0; i < syncPanes.Count; i++)
+            guestHwnds[i] = syncPanes[i].Guest.Hwnd;
 
         using GuestDpiPositionScope dpiScope = GuestDpiPositionScope.EnterForWindows(guestHwnds);
         if (!dpiScope.IsAvailable)
         {
-            LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, "DeferWindowPos(batch:dpi-context)");
-            FallbackPosition(readyPanes, containerHwnd);
+            LogPositioningFailureOnce(syncPanes[0].Guest.Hwnd, "DeferWindowPos(batch:dpi-context)");
+            FallbackPosition(syncPanes, containerHwnd);
             return;
         }
 
-        var entries = new DeferredWindowPositionEntry[readyPanes.Count + 1];
-        for (int i = 0; i < readyPanes.Count; i++)
+        var entries = new DeferredWindowPositionEntry[syncPanes.Count + 1];
+        for (int i = 0; i < syncPanes.Count; i++)
         {
-            GuestPanePlacement pane = readyPanes[i];
-            IntPtr insertAfter = i == 0 ? NativeMethods.HWND_TOP : readyPanes[i - 1].Guest.Hwnd;
+            GuestPanePlacement pane = syncPanes[i];
+            NativeMethods.RECT outerRect = ComputeCompensatedOuterRect(pane.Guest.Hwnd, pane.Rect);
+            IntPtr insertAfter = i == 0 ? NativeMethods.HWND_TOP : syncPanes[i - 1].Guest.Hwnd;
             entries[i] = new DeferredWindowPositionEntry(
                 pane.Guest.Hwnd,
                 insertAfter,
-                pane.Rect.left,
-                pane.Rect.top,
-                pane.Rect.Width,
-                pane.Rect.Height,
+                outerRect.left,
+                outerRect.top,
+                outerRect.Width,
+                outerRect.Height,
                 guestFlags);
         }
 
-        entries[readyPanes.Count] = new DeferredWindowPositionEntry(
+        entries[syncPanes.Count] = new DeferredWindowPositionEntry(
             containerHwnd,
-            readyPanes[readyPanes.Count - 1].Guest.Hwnd,
+            syncPanes[syncPanes.Count - 1].Guest.Hwnd,
             0, 0, 0, 0,
             containerFlags);
 
+        long batchStart = _isInteractiveContainerDrag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         DeferredWindowPositionResult result = DeferredWindowPositionBatch.Apply(
             NativeDeferredWindowPositionApi.Instance,
             entries,
-            beforeDefer: index => index < readyPanes.Count
-                ? IsCurrentMutationGeneration(readyPanes[index].Guest, "position-split-before-pane-defer")
+            beforeDefer: index => index < syncPanes.Count
+                ? IsCurrentMutationGeneration(syncPanes[index].Guest, "position-split-before-pane-defer")
                 : NativeMethods.IsWindow(containerHwnd));
+        if (batchStart != 0
+            && System.Diagnostics.Stopwatch.GetElapsedTime(batchStart).TotalMilliseconds > SlowMoveAsyncBudgetMs)
+        {
+            for (int i = 0; i < syncPanes.Count; i++)
+                _asyncDuringDrag.Add(syncPanes[i].Guest);
+        }
 
         if (result != DeferredWindowPositionResult.Applied)
         {
             if (result == DeferredWindowPositionResult.ValidationFailed)
             {
-                LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, "DeferWindowPos(batch:validation)");
+                LogPositioningFailureOnce(syncPanes[0].Guest.Hwnd, "DeferWindowPos(batch:validation)");
                 return;
             }
             if (result != DeferredWindowPositionResult.BeginFailed)
-                LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, $"DeferWindowPos(batch:{result})");
-            FallbackPosition(readyPanes, containerHwnd);
+                LogPositioningFailureOnce(syncPanes[0].Guest.Hwnd, $"DeferWindowPos(batch:{result})");
+            FallbackPosition(syncPanes, containerHwnd);
             return;
         }
 
         // EndDeferWindowPos can report success on Windows while leaving
         // containerHwnd interleaved between panes across separate processes
         // (see PairVisibleGuestsInOrder). Verify the resulting chain and, if
-        // needed, repair z-order relative to readyPanes[0] without touching
+        // needed, repair z-order relative to syncPanes[0] without touching
         // HWND_TOP so background z-order is never stolen.
-        Span<IntPtr> expectedChain = stackalloc IntPtr[readyPanes.Count + 1];
-        for (int i = 0; i < readyPanes.Count; i++)
-            expectedChain[i] = readyPanes[i].Guest.Hwnd;
-        expectedChain[readyPanes.Count] = containerHwnd;
+        Span<IntPtr> expectedChain = stackalloc IntPtr[syncPanes.Count + 1];
+        for (int i = 0; i < syncPanes.Count; i++)
+            expectedChain[i] = syncPanes[i].Guest.Hwnd;
+        expectedChain[syncPanes.Count] = containerHwnd;
 
-        CapturedWindow lowestPane = readyPanes[readyPanes.Count - 1].Guest;
+        CapturedWindow lowestPane = syncPanes[syncPanes.Count - 1].Guest;
         bool chainOrdered = ZOrder.IsChainOrdered(
                 expectedChain,
                 static h => NativeMethods.GetWindow(h, NativeMethods.GW_HWNDNEXT))
@@ -633,13 +773,13 @@ public sealed partial class WindowShepherdService
                 | NativeMethods.SWP_NOSIZE
                 | NativeMethods.SWP_NOACTIVATE;
 
-            for (int i = 1; i < readyPanes.Count; i++)
+            for (int i = 1; i < syncPanes.Count; i++)
             {
-                if (IsCurrentMutationGeneration(readyPanes[i].Guest, "position-split-z-order-repair"))
+                if (IsCurrentMutationGeneration(syncPanes[i].Guest, "position-split-z-order-repair"))
                 {
                     NativeMethods.SetWindowPos(
-                        readyPanes[i].Guest.Hwnd,
-                        readyPanes[i - 1].Guest.Hwnd,
+                        syncPanes[i].Guest.Hwnd,
+                        syncPanes[i - 1].Guest.Hwnd,
                         0, 0, 0, 0,
                         zOrderOnlyFlags);
                 }
@@ -657,14 +797,14 @@ public sealed partial class WindowShepherdService
             DiagnosticRuntime.Record(
                 "repair.deferred-split-z-order",
                 containerHwnd,
-                readyPanes[0].Guest.Hwnd,
+                syncPanes[0].Guest.Hwnd,
                 action: "ordered-chain-repair",
                 result: IsContainerBelowGuest(containerHwnd, lowestPane.Hwnd) ? "success" : "failed");
         }
 
-        for (int i = 0; i < readyPanes.Count; i++)
+        for (int i = 0; i < syncPanes.Count; i++)
         {
-            GuestPanePlacement pane = readyPanes[i];
+            GuestPanePlacement pane = syncPanes[i];
             _log.Log($"SHEPHERD[position] guest=0x{pane.Guest.Hwnd.ToInt64():X} rect={pane.Rect.left},{pane.Rect.top},{pane.Rect.Width}x{pane.Rect.Height}");
         }
     }

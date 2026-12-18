@@ -132,6 +132,26 @@ public sealed class LocalRebootHardeningTests
     }
 
     [Fact]
+    public void ApplyInvisibleBorderInsets_ExpandsOuterRectAndClampsExtremes()
+    {
+        var visibleTarget = new NativeMethods.RECT { left = 100, top = 50, right = 900, bottom = 650 };
+        var win11Insets = new NativeMethods.RECT { left = 7, top = 0, right = 7, bottom = 7 };
+
+        NativeMethods.RECT compensated = WindowShepherdService.ApplyInvisibleBorderInsets(visibleTarget, win11Insets);
+        Assert.Equal(93, compensated.left);
+        Assert.Equal(50, compensated.top);
+        Assert.Equal(907, compensated.right);
+        Assert.Equal(657, compensated.bottom);
+
+        var extremeInsets = new NativeMethods.RECT { left = -10, top = 999, right = 100, bottom = -5 };
+        NativeMethods.RECT clamped = WindowShepherdService.ApplyInvisibleBorderInsets(visibleTarget, extremeInsets);
+        Assert.Equal(100, clamped.left);
+        Assert.Equal(18, clamped.top);
+        Assert.Equal(932, clamped.right);
+        Assert.Equal(650, clamped.bottom);
+    }
+
+    [Fact]
     public void CapturePickerWindowInfo_ExposesProcessDisplayNameFromFullExePath()
     {
         var info = new TabDock.ViewModels.CapturePickerViewModel.WindowInfo(

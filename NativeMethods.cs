@@ -38,6 +38,9 @@ public static partial class NativeMethods
     public static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern bool IsHungAppWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     public static extern bool IsWindowEnabled(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -472,6 +475,74 @@ public static partial class NativeMethods
     // -------------------------------------------------------------------------
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, uint dwAttribute, out bool pvAttribute, uint cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, uint dwAttribute, out RECT pvAttribute, uint cbAttribute);
+
+    public const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+    /// <summary>
+    /// Reads the visible DWM extended frame bounds in physical pixels (excluding
+    /// Windows 10/11's ~7px transparent left/right/bottom resize borders).
+    /// </summary>
+    public static bool TryGetExtendedFrameBounds(IntPtr hwnd, out RECT extendedBounds)
+    {
+        extendedBounds = default;
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            return false;
+        return DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            out extendedBounds,
+            (uint)Marshal.SizeOf<RECT>()) == 0
+            && extendedBounds.Width > 0
+            && extendedBounds.Height > 0;
+    }
+
+    /// <summary>
+    /// Computes the non-negative physical-pixel transparent border insets
+    /// (<c>GetWindowRect</c> minus <c>DWMWA_EXTENDED_FRAME_BOUNDS</c>) for a
+    /// visible, unmaximized overlapped window. Clamped to 0..32 px per edge.
+    /// </summary>
+    public static bool TryGetInvisibleBorderInsets(IntPtr hwnd, out RECT insets)
+    {
+        insets = default;
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd))
+            return false;
+
+        long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        if ((style & WS_THICKFRAME) == 0)
+            return false;
+
+        if (!GetWindowRect(hwnd, out RECT outer) || !TryGetExtendedFrameBounds(hwnd, out RECT extended))
+            return false;
+
+        int left = Math.Clamp(extended.left - outer.left, 0, 32);
+        int top = Math.Clamp(extended.top - outer.top, 0, 32);
+        int right = Math.Clamp(outer.right - extended.right, 0, 32);
+        int bottom = Math.Clamp(outer.bottom - extended.bottom, 0, 32);
+        if ((left | top | right | bottom) == 0)
+            return false;
+
+        insets = new RECT { left = left, top = top, right = right, bottom = bottom };
+        return true;
+    }
+
+    /// <summary>
+    /// Reads a top-level window's visible screen rectangle in physical pixels:
+    /// prefers <c>DWMWA_EXTENDED_FRAME_BOUNDS</c> when the window is visible and
+    /// unmaximized so invisible Windows 10/11 resize borders do not skew containment
+    /// or drift checks, falling back to <see cref="GetWindowRect"/>.
+    /// </summary>
+    public static bool GetVisibleWindowRect(IntPtr hwnd, out RECT rect)
+    {
+        if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && !IsZoomed(hwnd)
+            && TryGetExtendedFrameBounds(hwnd, out rect))
+        {
+            return true;
+        }
+        return GetWindowRect(hwnd, out rect);
+    }
 
     /// <summary>
     /// Returns true when DWM reports <c>DWMWA_CLOAKED</c> non-zero (suspended UWP

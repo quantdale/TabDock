@@ -52,7 +52,7 @@ internal static partial class Scenarios
         if (!NativeMethods.IsWindow(guest) || !NativeMethods.IsWindowVisible(guest))
             return false;
 
-        NativeMethods.GetWindowRect(guest, out NativeMethods.RECT guestRect);
+        NativeMethods.GetVisibleWindowRect(guest, out NativeMethods.RECT guestRect);
         NativeMethods.RECT hostRect = Discover.GetClientScreenRect(host);
         int leftW = hostRect.Width / 2;
         NativeMethods.RECT expected = left

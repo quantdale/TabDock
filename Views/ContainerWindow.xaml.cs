@@ -679,12 +679,14 @@ public partial class ContainerWindow : Window
             // SetForegroundWindow mid-gesture (it would steal foreground from
             // the gesture and add visual churn).
             _inNativeMoveLoop = true;
+            _shepherd.SetInteractiveContainerDrag(true);
         }
         else if ((uint)msg == NativeMethods.WM_EXITSIZEMOVE)
         {
             DiagnosticRuntime.Record("container.wm-exitsizemove", hwnd, ShepherdActiveWindow?.Hwnd ?? IntPtr.Zero,
                 group: Group.Id.ToString("N"), action: "reconcile-request", result: "queued");
             _inNativeMoveLoop = false;
+            _shepherd.SetInteractiveContainerDrag(false);
             // The container's resize just ended: re-probe the visible guest(s)'
             // native minima (a size change can accompany a UI-state shift) and
             // schedule the coalesced post-layout reconciliation.
@@ -3448,7 +3450,7 @@ public partial class ContainerWindow : Window
     {
         if (!NativeMethods.IsWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return false;
-        NativeMethods.GetWindowRect(hwnd, out NativeMethods.RECT guest);
+        NativeMethods.GetVisibleWindowRect(hwnd, out NativeMethods.RECT guest);
         return PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect, GuestRectEpsilon(hwnd));
     }
 
@@ -3504,7 +3506,7 @@ public partial class ContainerWindow : Window
         // (previously hidden) guest at the same rect — both must still re-glue.
         if (NativeMethods.IsWindowVisible(ShepherdActiveWindow.Hwnd))
         {
-            NativeMethods.GetWindowRect(ShepherdActiveWindow.Hwnd, out NativeMethods.RECT guest);
+            NativeMethods.GetVisibleWindowRect(ShepherdActiveWindow.Hwnd, out NativeMethods.RECT guest);
             if (PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect, GuestRectEpsilon(ShepherdActiveWindow.Hwnd)))
             {
                 if (forceZOrder)
@@ -3766,7 +3768,7 @@ public partial class ContainerWindow : Window
             return false; // cannot position a dead window
         if (NativeMethods.IsWindowVisible(member.Hwnd))
         {
-            NativeMethods.GetWindowRect(member.Hwnd, out NativeMethods.RECT guest);
+            NativeMethods.GetVisibleWindowRect(member.Hwnd, out NativeMethods.RECT guest);
             if (PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect, GuestRectEpsilon(member.Hwnd)))
                 return false;
         }
@@ -4611,7 +4613,7 @@ public partial class ContainerWindow : Window
             assigned = SplitPaneRect(window);
         else if (!TryGetContentAreaScreenRect(out assigned) || assigned.Width == 0 || assigned.Height == 0)
             return;
-        NativeMethods.GetWindowRect(window.Hwnd, out NativeMethods.RECT observed);
+        NativeMethods.GetVisibleWindowRect(window.Hwnd, out NativeMethods.RECT observed);
         _shepherd.ObserveNativePresentation(window);
         bool isZoomed = NativeMethods.IsZoomed(window.Hwnd);
         bool isVisible = NativeMethods.IsWindowVisible(window.Hwnd);

@@ -1581,6 +1581,19 @@ public sealed partial class WindowShepherdService
                 : WindowHideOutcome.RecoveryPending;
         }
 
+        // If the guest is currently hung, use ShowWindowAsync(SW_HIDE) so
+        // switching away to a healthy tab never blocks TabDock's UI thread.
+        if (IsHungAppWindowImpl(window.Hwnd))
+        {
+            bool wasVisible = _releaseApi.IsWindowVisible(window.Hwnd);
+            NativeMethods.ShowWindowAsync(window.Hwnd, NativeMethods.SW_HIDE);
+            if (wasVisible)
+                HideProvenance?.RegisterExpectedHide(window, "shepherd-hide-async", CurrentNativeEventTime());
+            RuntimeTelemetry.Instance.RecordShowWindow();
+            _log.Log($"SHEPHERD[hide-async-hung] guest=0x{window.Hwnd.ToInt64():X}");
+            return WindowHideOutcome.Hidden;
+        }
+
         bool previouslyVisible = _releaseApi.ShowWindow(window.Hwnd, NativeMethods.SW_HIDE);
         // Only register expected-hide provenance when SW_HIDE actually
         // transitioned a visible window to hidden; hiding an already-hidden

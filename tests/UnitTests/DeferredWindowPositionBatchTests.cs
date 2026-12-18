@@ -79,6 +79,18 @@ public class DeferredWindowPositionBatchTests
         Assert.Equal(new IntPtr(0x22), api.EndInput);
     }
 
+    [Fact]
+    public void Apply_BeginReturnsZero_FailsFastWithoutCallingDeferOrEnd()
+    {
+        var api = new FakeApi(Array.Empty<IntPtr>(), beginReturn: IntPtr.Zero);
+
+        DeferredWindowPositionResult result = DeferredWindowPositionBatch.Apply(api, Entries());
+
+        Assert.Equal(DeferredWindowPositionResult.BeginFailed, result);
+        Assert.Empty(api.DeferInputs);
+        Assert.Equal(IntPtr.Zero, api.EndInput);
+    }
+
     private static IReadOnlyList<DeferredWindowPositionEntry> Entries()
         => new[]
         {
@@ -90,17 +102,19 @@ public class DeferredWindowPositionBatchTests
     private sealed class FakeApi : IDeferredWindowPositionApi
     {
         private readonly IReadOnlyList<IntPtr> _returns;
+        private readonly IntPtr _beginReturn;
         private int _deferIndex;
 
-        public FakeApi(IReadOnlyList<IntPtr> returns)
+        public FakeApi(IReadOnlyList<IntPtr> returns, IntPtr? beginReturn = null)
         {
             _returns = returns;
+            _beginReturn = beginReturn ?? new IntPtr(0x11);
         }
 
         public List<IntPtr> DeferInputs { get; } = new();
         public IntPtr EndInput { get; private set; }
 
-        public IntPtr Begin(int windowCount) => new(0x11);
+        public IntPtr Begin(int windowCount) => _beginReturn;
 
         public IntPtr Defer(IntPtr hdwp, IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags)
         {

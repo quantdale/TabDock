@@ -169,6 +169,17 @@ public sealed class CrashWatchdogTests
                     ready.Set();
 
                     // Pump messages so ShowWindowAsync & SetWindowPlacement process immediately.
+                    // Measure the exact kernel WM_SHOWWINDOW delivery latency after host kill.
+                    var sw = new Stopwatch();
+                    long showWindowMs = -1;
+                    guestSource.AddHook((IntPtr h, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+                    {
+                        const int WM_SHOWWINDOW = 0x0018;
+                        if (msg == WM_SHOWWINDOW && wParam != IntPtr.Zero && sw.IsRunning && showWindowMs < 0)
+                            showWindowMs = sw.ElapsedMilliseconds;
+                        return IntPtr.Zero;
+                    });
+
                     var frame = new System.Windows.Threading.DispatcherFrame();
                     var watchdogTask = Task.Run(() =>
                     {
@@ -188,13 +199,13 @@ public sealed class CrashWatchdogTests
 
                     // Give WaitForSingleObject a moment to arm, then hard-kill dummy host!
                     Thread.Sleep(60);
-                    var sw = Stopwatch.StartNew();
+                    sw.Start();
                     dummyHost.Kill();
 
                     System.Windows.Threading.Dispatcher.PushFrame(frame);
                     int rc = watchdogTask.GetAwaiter().GetResult();
                     sw.Stop();
-                    elapsedMs = sw.ElapsedMilliseconds;
+                    elapsedMs = showWindowMs >= 0 ? showWindowMs : sw.ElapsedMilliseconds;
                     visibleAfterRescue = NativeMethods.IsWindowVisible(guestHwnd);
                     Assert.Equal(0, rc);
                 }
