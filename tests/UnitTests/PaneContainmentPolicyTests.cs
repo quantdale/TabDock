@@ -371,4 +371,42 @@ public class PaneContainmentPolicyTests
             cache[key] = first;
         Assert.Equal(first, cache[key]);
     }
+
+    // ---- DPI quantization epsilon ------------------------------------------
+
+    [Theory]
+    [InlineData(DpiCapturePolicy.DpiAwarenessPerMonitor, 96u, 96u, 1)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessPerMonitor, 120u, 120u, 1)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessPerMonitor, 240u, 120u, 1)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessUnaware, 96u, 96u, 1)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessUnaware, 120u, 120u, 2)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessUnaware, 144u, 96u, 2)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessUnaware, 192u, 96u, 2)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessUnaware, 240u, 96u, 4)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessSystem, 96u, 120u, 1)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessSystem, 120u, 120u, 1)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessSystem, 144u, 96u, 2)]
+    [InlineData(-1, 120u, 96u, 1)]
+    [InlineData(DpiCapturePolicy.DpiAwarenessUnaware, 0u, 96u, 1)]
+    public void ComputeDpiQuantizationEpsilon_BoundsRoundingWithoutMaskingMinTrack(
+        int awareness,
+        uint monitorDpi,
+        uint systemDpi,
+        int expected)
+    {
+        Assert.Equal(expected, PaneContainmentPolicy.ComputeDpiQuantizationEpsilon(awareness, monitorDpi, systemDpi));
+    }
+
+    [Fact]
+    public void MatchesWithinEpsilon_CustomEpsilonAccepts125PercentQuantizationButRejectsRealRefusal()
+    {
+        // Observed in live split-two-auto at 120 DPI (125%): assigned 64,117,647x797 -> observed 64,118,648x798 (bottom +2).
+        var assigned = Rect(64, 117, 711, 914);
+        var quantized = Rect(64, 118, 712, 916);
+        var realMinTrackRefusal = Rect(64, 117, 721, 914); // +10px overflow
+
+        Assert.False(PaneContainmentPolicy.MatchesWithinEpsilon(quantized, assigned));
+        Assert.True(PaneContainmentPolicy.MatchesWithinEpsilon(quantized, assigned, epsilon: 2));
+        Assert.False(PaneContainmentPolicy.MatchesWithinEpsilon(realMinTrackRefusal, assigned, epsilon: 2));
+    }
 }

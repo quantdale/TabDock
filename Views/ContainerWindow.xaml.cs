@@ -745,9 +745,16 @@ public partial class ContainerWindow : Window
         else if ((uint)msg == NativeMethods.WM_DPICHANGED)
         {
             // The container moved to a monitor with a different DPI (or the
-            // monitor's DPI changed). Cached per-monitor DPI answers and the
-            // guest-minimum cache are keyed to the old scale; recompute.
-            MonitorDpiService.InvalidateDpiCache();
+            // monitor's DPI changed). Invalidate the target monitor's cached
+            // DPI entry (rather than churning helper probes for unrelated
+            // monitors) and recompute guest constraints.
+            IntPtr changedMonitor = _containerHwnd != IntPtr.Zero
+                ? NativeMethods.MonitorFromWindow(_containerHwnd, NativeMethods.MONITOR_DEFAULTTONEAREST)
+                : IntPtr.Zero;
+            if (changedMonitor != IntPtr.Zero)
+                MonitorDpiService.InvalidateDpiCache(changedMonitor);
+            else
+                MonitorDpiService.InvalidateDpiCache();
             _constraintDirty = true;
             _paneContainment.InvalidateAll();
             // WM_DPICHANGED arrives before WPF has finished converting the
@@ -3393,17 +3400,26 @@ public partial class ContainerWindow : Window
     private void ClearRefusingPane(CapturedWindow guest)
         => _paneContainment.ClearRefusingPane(guest);
 
+    private int GuestRectEpsilon(IntPtr guestHwnd)
+    {
+        IntPtr? targetMonitor = _containerHwnd != IntPtr.Zero
+            ? NativeMethods.MonitorFromWindow(_containerHwnd, NativeMethods.MONITOR_DEFAULTTONEAREST)
+            : null;
+        return _shepherd.GetRectMatchEpsilon(guestHwnd, targetMonitor);
+    }
+
     /// <summary>
-    /// True when <paramref name="guest"/>'s observed rect matches <paramref name="rect"/>
-    /// within the 1px glue epsilon — used to confirm a re-glue actually took, which is
-    /// the requested-vs-observed distinction this containment fix is built on.
+    /// True when <paramref name="hwnd"/>'s observed rect matches <paramref name="rect"/>
+    /// within the guest's DPI-quantization glue epsilon — used to confirm a re-glue
+    /// actually took, which is the requested-vs-observed distinction this containment
+    /// fix is built on.
     /// </summary>
-    private static bool ObservedMatches(IntPtr hwnd, NativeMethods.RECT rect)
+    private bool ObservedMatches(IntPtr hwnd, NativeMethods.RECT rect)
     {
         if (!NativeMethods.IsWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return false;
         NativeMethods.GetWindowRect(hwnd, out NativeMethods.RECT guest);
-        return PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect);
+        return PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect, GuestRectEpsilon(hwnd));
     }
 
     /// <summary>
@@ -3459,7 +3475,7 @@ public partial class ContainerWindow : Window
         if (NativeMethods.IsWindowVisible(ShepherdActiveWindow.Hwnd))
         {
             NativeMethods.GetWindowRect(ShepherdActiveWindow.Hwnd, out NativeMethods.RECT guest);
-            if (PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect))
+            if (PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect, GuestRectEpsilon(ShepherdActiveWindow.Hwnd)))
             {
                 if (forceZOrder)
                 {
@@ -3710,18 +3726,18 @@ public partial class ContainerWindow : Window
 
     /// <summary>
     /// True when the guest does not yet cover <paramref name="rect"/> (within
-    /// the same 1px epsilon LayoutShepherdActiveWindow uses) or is not visible,
+    /// its DPI-quantization epsilon) or is not visible,
     /// i.e. it needs a native re-glue. Per-pane analogue of the single-guest
     /// redundant-glue guard.
     /// </summary>
-    private static bool NeedsPanePosition(CapturedWindow member, NativeMethods.RECT rect)
+    private bool NeedsPanePosition(CapturedWindow member, NativeMethods.RECT rect)
     {
         if (!NativeMethods.IsWindow(member.Hwnd))
             return false; // cannot position a dead window
         if (NativeMethods.IsWindowVisible(member.Hwnd))
         {
             NativeMethods.GetWindowRect(member.Hwnd, out NativeMethods.RECT guest);
-            if (PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect))
+            if (PaneContainmentPolicy.MatchesWithinEpsilon(guest, rect, GuestRectEpsilon(member.Hwnd)))
                 return false;
         }
         return true;
@@ -3910,7 +3926,10 @@ public partial class ContainerWindow : Window
                 requestedRect: bottomRect);
             if (topSuppressed || bottomSuppressed)
             {
-                _shepherd.PairZOrderBehind(containerHwnd, bottom);
+                if (forceZOrder)
+                    _shepherd.PairVisibleGuestsInOrder(containerHwnd, top, bottom);
+                else
+                    _shepherd.PairZOrderBehind(containerHwnd, bottom);
                 return;
             }
             _shepherd.PositionGuestsDeferred(top, topRect, bottom, bottomRect, containerHwnd);
@@ -3974,7 +3993,17 @@ public partial class ContainerWindow : Window
         }
         if (anySuppressed)
         {
-            _shepherd.PairZOrderBehind(containerHwnd, orderedPlacements[orderedPlacements.Count - 1].Guest);
+            if (forceZOrder)
+            {
+                var orderedGuests = new CapturedWindow[orderedPlacements.Count];
+                for (int i = 0; i < orderedPlacements.Count; i++)
+                    orderedGuests[i] = orderedPlacements[i].Guest;
+                _shepherd.PairVisibleGuestsInOrder(containerHwnd, orderedGuests);
+            }
+            else
+            {
+                _shepherd.PairZOrderBehind(containerHwnd, orderedPlacements[orderedPlacements.Count - 1].Guest);
+            }
             return;
         }
 
@@ -4518,7 +4547,14 @@ public partial class ContainerWindow : Window
         _shepherd.ObserveNativePresentation(window);
         bool isZoomed = NativeMethods.IsZoomed(window.Hwnd);
         bool isVisible = NativeMethods.IsWindowVisible(window.Hwnd);
-        var eval = GuestPresentationDriftPolicy.EvaluateSingle(assigned, observed, isZoomed, isIconic: false, isVisible, shouldBeVisible);
+        var eval = GuestPresentationDriftPolicy.EvaluateSingle(
+            assigned,
+            observed,
+            isZoomed,
+            isIconic: false,
+            isVisible,
+            shouldBeVisible,
+            GuestRectEpsilon(window.Hwnd));
         if (!eval.NeedsReconciliation)
             return;
 

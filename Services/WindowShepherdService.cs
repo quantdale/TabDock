@@ -1440,16 +1440,33 @@ public sealed class WindowShepherdService
                 return (width, height);
             int awareness = NativeMethods.GetAwarenessFromDpiAwarenessContext(ctx);
             if (!DpiCapturePolicy.IsKnownAwareness(awareness)
-                || awareness != DpiCapturePolicy.DpiAwarenessUnaware)
+                || awareness == DpiCapturePolicy.DpiAwarenessPerMonitor)
                 return (width, height);
+
             IntPtr monitor = dpiTargetMonitor
                 ?? NativeMethods.MonitorFromWindow(guestHwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
             uint dpi = _monitorDpiProbe.GetEffectiveDpi(monitor);
-            if (!DpiCapturePolicy.ShouldScaleUnawareMinimum(awareness, dpi))
+            if (dpi == 0)
                 return (width, height);
+
+            if (awareness == DpiCapturePolicy.DpiAwarenessUnaware)
+            {
+                if (!DpiCapturePolicy.ShouldScaleUnawareMinimum(awareness, dpi))
+                    return (width, height);
+                return (
+                    width > 0 ? SplitGeometry.ScaleUnawareLogicalToPhysical(width, dpi) : width,
+                    height > 0 ? SplitGeometry.ScaleUnawareLogicalToPhysical(height, dpi) : height);
+            }
+
+            // System-aware (awareness == 1) guests answer WM_GETMINMAXINFO in
+            // primary-monitor system DPI rather than the target monitor's DPI.
+            uint systemDpi = NativeMethods.GetDpiForSystem();
+            if (systemDpi == 0 || dpi == systemDpi)
+                return (width, height);
+
             return (
-                width > 0 ? SplitGeometry.ScaleUnawareLogicalToPhysical(width, dpi) : width,
-                height > 0 ? SplitGeometry.ScaleUnawareLogicalToPhysical(height, dpi) : height);
+                width > 0 ? ScaleRatioPhysical(width, dpi, systemDpi) : width,
+                height > 0 ? ScaleRatioPhysical(height, dpi, systemDpi) : height);
         }
         catch (Exception)
         {
@@ -1457,41 +1474,53 @@ public sealed class WindowShepherdService
         }
     }
 
-    private int ToPhysicalScaleForGuest(IntPtr guestHwnd, int value, IntPtr? dpiTargetMonitor = null)
+    internal static int ScaleRatioPhysical(int value, uint targetDpi, uint sourceDpi)
     {
-        if (value <= 0)
+        if (value <= 0 || targetDpi == 0 || sourceDpi == 0 || targetDpi == sourceDpi)
             return value;
+        long scaled = ((long)value * targetDpi + sourceDpi - 1) / sourceDpi;
+        return (int)Math.Clamp(scaled, 1, int.MaxValue);
+    }
+
+    /// <summary>
+    /// Returns the bounded physical-pixel rect-matching tolerance for
+    /// <paramref name="guestHwnd"/> on <paramref name="dpiTargetMonitor"/>
+    /// (defaulting to the guest's current nearest monitor). Per-monitor-aware
+    /// guests keep the strict 1px epsilon; DPI-virtualized guests receive only
+    /// the exact coordinate-quantization bound from
+    /// <see cref="PaneContainmentPolicy.ComputeDpiQuantizationEpsilon"/>.
+    /// </summary>
+    public int GetRectMatchEpsilon(IntPtr guestHwnd, IntPtr? dpiTargetMonitor = null)
+    {
+        if (guestHwnd == IntPtr.Zero || !NativeMethods.IsWindow(guestHwnd))
+            return PaneContainmentPolicy.RectEpsilon;
         try
         {
             IntPtr ctx = NativeMethods.GetWindowDpiAwarenessContext(guestHwnd);
             if (ctx == IntPtr.Zero)
-                return value;
+                return PaneContainmentPolicy.RectEpsilon;
             int awareness = NativeMethods.GetAwarenessFromDpiAwarenessContext(ctx);
             if (!DpiCapturePolicy.IsKnownAwareness(awareness)
-                || awareness != DpiCapturePolicy.DpiAwarenessUnaware)
-                return value; // aware guest: value already in the physical contract.
-            // Scale by the monitor the guest is being PRESENTED on (the
-            // pane/container monitor when the caller supplies it), not blindly
-            // the guest's current nearest monitor: during split transitions a
-            // guest can still sit on its old lower/higher-DPI monitor while
-            // the constraint decision targets the container's monitor.
+                || awareness == DpiCapturePolicy.DpiAwarenessPerMonitor)
+            {
+                return PaneContainmentPolicy.RectEpsilon;
+            }
+
             IntPtr monitor = dpiTargetMonitor
                 ?? NativeMethods.MonitorFromWindow(guestHwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-            uint dpi = _monitorDpiProbe.GetEffectiveDpi(monitor);
-            // SplitGeometry owns the (pure, deterministic) logical->physical math;
-            // here we only decide whether the guest is unaware and feed it the
-            // target monitor's effective DPI.
-            return DpiCapturePolicy.ShouldScaleUnawareMinimum(awareness, dpi)
-                ? SplitGeometry.ScaleUnawareLogicalToPhysical(value, dpi)
-                : value;
+            if (monitor == IntPtr.Zero)
+                return PaneContainmentPolicy.RectEpsilon;
+
+            uint monitorDpi = _monitorDpiProbe.GetEffectiveDpi(monitor);
+            uint systemDpi = NativeMethods.GetDpiForSystem();
+            return PaneContainmentPolicy.ComputeDpiQuantizationEpsilon(awareness, monitorDpi, systemDpi);
         }
         catch (Exception)
         {
-            return value;
+            return PaneContainmentPolicy.RectEpsilon;
         }
     }
 
-    /// <summary>
     /// <summary>
     /// Positions both split guests and requests the container's local z-order
     /// in a single compositor transaction. Thin forwarding wrapper around
@@ -1588,8 +1617,7 @@ public sealed class WindowShepherdService
         using GuestDpiPositionScope dpiScope = GuestDpiPositionScope.EnterForWindows(guestHwnds);
         if (!dpiScope.IsAvailable)
         {
-            if (!dpiScope.IsMixedAwarenessFallback)
-                LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, "DeferWindowPos(batch:dpi-context)");
+            LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, "DeferWindowPos(batch:dpi-context)");
             FallbackPosition(readyPanes, containerHwnd);
             return;
         }
@@ -1633,6 +1661,57 @@ public sealed class WindowShepherdService
                 LogPositioningFailureOnce(readyPanes[0].Guest.Hwnd, $"DeferWindowPos(batch:{result})");
             FallbackPosition(readyPanes, containerHwnd);
             return;
+        }
+
+        // EndDeferWindowPos can report success on Windows while leaving
+        // containerHwnd interleaved between panes across separate processes
+        // (see PairVisibleGuestsInOrder). Verify the resulting chain and, if
+        // needed, repair z-order relative to readyPanes[0] without touching
+        // HWND_TOP so background z-order is never stolen.
+        Span<IntPtr> expectedChain = stackalloc IntPtr[readyPanes.Count + 1];
+        for (int i = 0; i < readyPanes.Count; i++)
+            expectedChain[i] = readyPanes[i].Guest.Hwnd;
+        expectedChain[readyPanes.Count] = containerHwnd;
+
+        CapturedWindow lowestPane = readyPanes[readyPanes.Count - 1].Guest;
+        bool chainOrdered = ZOrder.IsChainOrdered(
+                expectedChain,
+                static h => NativeMethods.GetWindow(h, NativeMethods.GW_HWNDNEXT))
+            && IsContainerBelowGuest(containerHwnd, lowestPane.Hwnd);
+
+        if (!chainOrdered)
+        {
+            const uint zOrderOnlyFlags = NativeMethods.SWP_NOMOVE
+                | NativeMethods.SWP_NOSIZE
+                | NativeMethods.SWP_NOACTIVATE;
+
+            for (int i = 1; i < readyPanes.Count; i++)
+            {
+                if (IsCurrentMutationGeneration(readyPanes[i].Guest, "position-split-z-order-repair"))
+                {
+                    NativeMethods.SetWindowPos(
+                        readyPanes[i].Guest.Hwnd,
+                        readyPanes[i - 1].Guest.Hwnd,
+                        0, 0, 0, 0,
+                        zOrderOnlyFlags);
+                }
+            }
+
+            if (NativeMethods.IsWindow(containerHwnd))
+            {
+                NativeMethods.SetWindowPos(
+                    containerHwnd,
+                    lowestPane.Hwnd,
+                    0, 0, 0, 0,
+                    zOrderOnlyFlags);
+            }
+
+            DiagnosticRuntime.Record(
+                "repair.deferred-split-z-order",
+                containerHwnd,
+                readyPanes[0].Guest.Hwnd,
+                action: "ordered-chain-repair",
+                result: IsContainerBelowGuest(containerHwnd, lowestPane.Hwnd) ? "success" : "failed");
         }
 
         for (int i = 0; i < readyPanes.Count; i++)

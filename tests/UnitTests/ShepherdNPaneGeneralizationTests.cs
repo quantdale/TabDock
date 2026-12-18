@@ -123,45 +123,32 @@ public sealed class ShepherdNPaneGeneralizationTests : IDisposable
 
         using var scope = GuestDpiPositionScope.EnterForWindows(hwnds);
         Assert.True(scope.IsAvailable);
-        Assert.False(scope.IsMixedAwarenessFallback);
         Assert.Equal(0, setCalls);
     }
 
     [Theory]
     [InlineData(3)]
     [InlineData(4)]
-    public void GuestDpiPositionScope_EnterForWindows_AllUnawareSwitchesOnceAndRestores(int paneCount)
+    public void GuestDpiPositionScope_EnterForWindows_AllUnawareIsAvailableWithoutSwitching(int paneCount)
     {
-        IntPtr previous = new IntPtr(0xBEEF);
-        int switchCount = 0;
-        int restoreCount = 0;
+        // PMv2 SetWindowPos positions DPI-unaware guests in physical pixels;
+        // switching to the unaware context over-scales them (2026-12-14 probe).
+        int setCalls = 0;
         GuestDpiPositionScope.GetWindowDpiAwarenessContextImpl = _ => new IntPtr(0x55);
         GuestDpiPositionScope.GetAwarenessFromDpiAwarenessContextImpl = _ => DpiCapturePolicy.DpiAwarenessUnaware;
-        GuestDpiPositionScope.SetThreadDpiAwarenessContextImpl = ctx =>
-        {
-            if (ctx == NativeMethods.DpiAwarenessContextUnaware)
-            {
-                switchCount++;
-                return previous;
-            }
-            restoreCount++;
-            Assert.Equal(previous, ctx);
-            return new IntPtr(1);
-        };
+        GuestDpiPositionScope.SetThreadDpiAwarenessContextImpl = _ => { setCalls++; return new IntPtr(1); };
 
         Span<IntPtr> hwnds = stackalloc IntPtr[paneCount];
         for (int i = 0; i < paneCount; i++)
             hwnds[i] = new IntPtr(0x2000 + i);
 
-        var scope = GuestDpiPositionScope.EnterForWindows(hwnds);
+        using var scope = GuestDpiPositionScope.EnterForWindows(hwnds);
         Assert.True(scope.IsAvailable);
-        Assert.Equal(1, switchCount);
-        scope.Dispose();
-        Assert.Equal(1, restoreCount);
+        Assert.Equal(0, setCalls);
     }
 
     [Fact]
-    public void GuestDpiPositionScope_EnterForWindows_MixedFourPaneTriggersFallbackWithoutSwitching()
+    public void GuestDpiPositionScope_EnterForWindows_MixedFourPaneIsAtomicWithoutSwitching()
     {
         int setCalls = 0;
         GuestDpiPositionScope.SetThreadDpiAwarenessContextImpl = _ => { setCalls++; return new IntPtr(1); };
@@ -177,8 +164,7 @@ public sealed class ShepherdNPaneGeneralizationTests : IDisposable
             new IntPtr(0x3003),
         };
         using var scope = GuestDpiPositionScope.EnterForWindows(hwnds);
-        Assert.False(scope.IsAvailable);
-        Assert.True(scope.IsMixedAwarenessFallback);
+        Assert.True(scope.IsAvailable);
         Assert.Equal(0, setCalls);
     }
 
@@ -187,7 +173,6 @@ public sealed class ShepherdNPaneGeneralizationTests : IDisposable
     {
         using var scope = GuestDpiPositionScope.EnterForWindows(ReadOnlySpan<IntPtr>.Empty);
         Assert.False(scope.IsAvailable);
-        Assert.False(scope.IsMixedAwarenessFallback);
     }
 
     [Fact]

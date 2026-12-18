@@ -71,6 +71,52 @@ public sealed class ResourceStabilityAnalyzerTests
     }
 
     [Fact]
+    public void DipAndSingleStepReturnToBaselineDoesNotMisclassifyAsLateGrowth()
+    {
+        // Exact reproduced 15s live soak handle series (3 warmup + 30 settled):
+        // CLR ThreadPool retired a thread (-3 handles) and briefly returned to baseline (+3)
+        // in one discrete step; FinalDelta == 0, PeakDelta == 0, Slope < 0.
+        var values = new List<long> { 726, 723, 723 };
+        values.AddRange(Enumerable.Repeat(723L, 18));
+        values.AddRange(Enumerable.Repeat(720L, 7));
+        values.AddRange(Enumerable.Repeat(723L, 5));
+
+        ResourceSeriesAnalysis result = ResourceSeriesAnalyzer.Analyze(
+            "dip-return",
+            CreateSeries(values.ToArray(), ResourceMetric.HandleCount),
+            new ResourceStabilityOptions { WarmupSamples = 3, MinimumSettledSamples = 5, TailSampleCount = 8 });
+        ResourceMetricAnalysis analysis = Metric(result, ResourceMetric.HandleCount);
+
+        Assert.Equal(ResourceStabilityOutcome.Pass, result.Outcome);
+        Assert.True(analysis.Passed);
+        Assert.Equal(ResourceTrend.BoundedNoise, analysis.Trend);
+        Assert.Equal(0, analysis.FinalDelta);
+    }
+
+    [Fact]
+    public void RepeatedLateGrowthStartingFromDipStillFails()
+    {
+        long[] values = { 120, 120, 120, 120, 120, 100, 100, 101, 102, 103, 104, 105 };
+        ResourceSeriesAnalysis result = Analyze(values);
+        ResourceMetricAnalysis analysis = Metric(result, ResourceMetric.HandleCount);
+
+        Assert.Equal(ResourceStabilityOutcome.Fail, result.Outcome);
+        Assert.False(analysis.Passed);
+        Assert.Equal(ResourceTrend.LateGrowth, analysis.Trend);
+    }
+
+    [Fact]
+    public void SingleStepLateJumpAboveBaselineStillFails()
+    {
+        long[] values = { 100, 100, 100, 100, 100, 100, 100, 100, 105, 105, 105 };
+        ResourceSeriesAnalysis result = Analyze(values);
+        ResourceMetricAnalysis analysis = Metric(result, ResourceMetric.HandleCount);
+
+        Assert.Equal(ResourceStabilityOutcome.Fail, result.Outcome);
+        Assert.False(analysis.Passed);
+    }
+
+    [Fact]
     public void TransientSettledSpikeDoesNotBecomeLeak()
     {
         long[] values = { 100, 100, 100, 100, 150, 100, 101, 100, 100, 100 };
