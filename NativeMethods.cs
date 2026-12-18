@@ -662,6 +662,8 @@ public static partial class NativeMethods
 
     public const uint VK_G = 0x47;
     public const uint VK_D = 0x44;
+    public const uint VK_P = 0x50;
+    public const uint VK_R = 0x52;
     public const uint VK_PRIOR = 0x21;
     public const uint VK_NEXT = 0x22;
     public const uint VK_END = 0x23;
@@ -1129,6 +1131,56 @@ public static partial class NativeMethods
         public UIntPtr PrivateUsage;
         public UIntPtr PrivateWorkingSetSize;
         public ulong SharedCommitUsage;
+    }
+
+    // -------------------------------------------------------------------------
+    // System tray (Shell_NotifyIconW) interop
+    // -------------------------------------------------------------------------
+    public const uint NIM_ADD = 0x00000000;
+    public const uint NIM_MODIFY = 0x00000001;
+    public const uint NIM_DELETE = 0x00000002;
+    public const uint NIM_SETVERSION = 0x00000004;
+
+    public const uint NIF_MESSAGE = 0x00000001;
+    public const uint NIF_ICON = 0x00000002;
+    public const uint NIF_TIP = 0x00000004;
+
+    public const uint NOTIFYICON_VERSION_4 = 4;
+
+    public const uint WM_CONTEXTMENU = 0x007B;
+    public const uint WM_LBUTTONDBLCLK = 0x0203;
+    public const uint WM_RBUTTONUP = 0x0205;
+    public const uint NIN_SELECT = 0x0400;
+    public const uint NIN_KEYSELECT = 0x0401;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint RegisterWindowMessageW(string lpString);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct NOTIFYICONDATAW
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szInfo;
+        public uint uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
     }
 
     public static string FormatLastError()

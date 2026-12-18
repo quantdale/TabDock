@@ -100,6 +100,7 @@ public sealed class MainViewModel : ViewModelBase
 
     public ICommand NewGroupCommand { get; }
     public ICommand CaptureCommand { get; }
+    public ICommand EmergencyReleaseAllCommand { get; }
     public ICommand ExitCommand { get; }
     public ICommand OpenSelectedGroupCommand { get; }
     public ICommand ShowWorkspacesCommand { get; }
@@ -220,6 +221,7 @@ public sealed class MainViewModel : ViewModelBase
 
     public event EventHandler? NewGroupRequested;
     public event EventHandler? CaptureRequested;
+    public event EventHandler? EmergencyReleaseAllRequested;
     public event EventHandler? ExitRequested;
     public event EventHandler? OpenSettingsRequested;
     public event EventHandler<Group>? OpenGroupRequested;
@@ -260,6 +262,7 @@ public sealed class MainViewModel : ViewModelBase
         CaptureCommand = new RelayCommand(
             _ => CaptureRequested?.Invoke(this, EventArgs.Empty),
             _ => _manager.CaptureAllowed);
+        EmergencyReleaseAllCommand = new RelayCommand(_ => EmergencyReleaseAllRequested?.Invoke(this, EventArgs.Empty));
         ExitCommand = new RelayCommand(_ => ExitRequested?.Invoke(this, EventArgs.Empty));
         OpenSelectedGroupCommand = new RelayCommand(parameter =>
         {

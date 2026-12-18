@@ -14,6 +14,9 @@ public enum HotkeyAction
     NextTab = 0x7AB0,
     SplitShrink = 0x7AB1,
     SplitGrow = 0x7AB2,
+    DockActiveWindow = 0x7AB3,
+    QuickSwitcher = 0x7AB4,
+    EmergencyReleaseAll = 0x7AB5,
 }
 
 public enum HotkeyRegistrationStatus
@@ -197,11 +200,14 @@ public static class HotkeyRegistrationPolicy
     public static readonly HotkeyAction[] AllActions =
     {
         HotkeyAction.CaptureWindow,
+        HotkeyAction.DockActiveWindow,
+        HotkeyAction.QuickSwitcher,
         HotkeyAction.DiagnosticExport,
         HotkeyAction.PreviousTab,
         HotkeyAction.NextTab,
         HotkeyAction.SplitShrink,
         HotkeyAction.SplitGrow,
+        HotkeyAction.EmergencyReleaseAll,
     };
 
     public static bool IsTabNavigationPairAvailable(bool previousRegistered, bool nextRegistered)
@@ -210,11 +216,14 @@ public static class HotkeyRegistrationPolicy
     public static Dictionary<HotkeyAction, HotkeyGesture?> CreateDefaultBindings() => new()
     {
         [HotkeyAction.CaptureWindow] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_G),
+        [HotkeyAction.DockActiveWindow] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_D),
+        [HotkeyAction.QuickSwitcher] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_P),
         [HotkeyAction.DiagnosticExport] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT, NativeMethods.VK_D),
         [HotkeyAction.PreviousTab] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_PRIOR),
         [HotkeyAction.NextTab] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_NEXT),
         [HotkeyAction.SplitShrink] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_OEM_4),
         [HotkeyAction.SplitGrow] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_OEM_6),
+        [HotkeyAction.EmergencyReleaseAll] = new HotkeyGesture(NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT, NativeMethods.VK_R),
     };
 
     public static Dictionary<HotkeyAction, HotkeyBindingResult> ValidateBindings(

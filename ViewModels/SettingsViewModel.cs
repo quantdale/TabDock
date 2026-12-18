@@ -525,11 +525,14 @@ public sealed class SettingsViewModel : ViewModelBase
     private static string FormatActionLabel(HotkeyAction action) => action switch
     {
         HotkeyAction.CaptureWindow => "Capture window",
+        HotkeyAction.DockActiveWindow => "Dock active window",
+        HotkeyAction.QuickSwitcher => "Quick switcher",
         HotkeyAction.DiagnosticExport => "Export diagnostics",
         HotkeyAction.PreviousTab => "Previous tab",
         HotkeyAction.NextTab => "Next tab",
         HotkeyAction.SplitShrink => "Shrink split pane",
         HotkeyAction.SplitGrow => "Grow split pane",
+        HotkeyAction.EmergencyReleaseAll => "Emergency undock all windows",
         _ => action.ToString(),
     };
 }

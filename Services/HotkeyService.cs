@@ -50,6 +50,9 @@ public sealed class HotkeyService : IDisposable
     private readonly Dictionary<HotkeyAction, HotkeyBindingResult> _results = new();
 
     public event EventHandler? HotkeyPressed;
+    public event EventHandler? DockActiveWindowHotkeyPressed;
+    public event EventHandler? QuickSwitcherHotkeyPressed;
+    public event EventHandler? EmergencyReleaseHotkeyPressed;
     public event EventHandler? DiagnosticHotkeyPressed;
     public event EventHandler<HotkeyNavigationEventArgs>? TabNavigationHotkeyPressed;
     public event EventHandler<HotkeySplitRatioEventArgs>? SplitRatioHotkeyPressed;
@@ -347,6 +350,18 @@ public sealed class HotkeyService : IDisposable
             case HotkeyAction.SplitGrow:
                 handled = true;
                 SplitRatioHotkeyPressed?.Invoke(this, new HotkeySplitRatioEventArgs(grow: true));
+                break;
+            case HotkeyAction.DockActiveWindow:
+                handled = true;
+                DockActiveWindowHotkeyPressed?.Invoke(this, EventArgs.Empty);
+                break;
+            case HotkeyAction.QuickSwitcher:
+                handled = true;
+                QuickSwitcherHotkeyPressed?.Invoke(this, EventArgs.Empty);
+                break;
+            case HotkeyAction.EmergencyReleaseAll:
+                handled = true;
+                EmergencyReleaseHotkeyPressed?.Invoke(this, EventArgs.Empty);
                 break;
         }
         return IntPtr.Zero;

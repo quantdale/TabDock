@@ -37,6 +37,7 @@ public partial class App : Application
     private WinEventMonitor _events = null!;
     private GuestLifecycleService _guestLifecycle = null!;
     private HotkeyService _hotkey = null!;
+    private TrayIconService? _trayIcon;
     private ProductMutationLease? _singleInstanceLease;
     private StartupFirstPaintTracker? _startupFirstPaintTracker;
     private bool _isStartupRestoringContainers;
@@ -215,6 +216,7 @@ _shepherd.HideProvenance = hideProvenance;
             _mainViewModel = new MainViewModel(_groups, _templates);
             _mainViewModel.NewGroupRequested += OnNewGroupRequested;
             _mainViewModel.CaptureRequested += OnCaptureRequested;
+            _mainViewModel.EmergencyReleaseAllRequested += OnEmergencyReleaseAllRequested;
             _mainViewModel.ExitRequested += OnExitRequested;
             _mainViewModel.OpenSettingsRequested += OnOpenSettingsRequested;
             _mainViewModel.OpenGroupRequested += OnLauncherOpenGroupRequested;
@@ -225,6 +227,7 @@ _shepherd.HideProvenance = hideProvenance;
             _mainViewModel.RuleSuggestionDismissed += OnRuleSuggestionDismissed;
 
             _mainWindow = new MainWindow(_mainViewModel);
+            _mainWindow.Closing += OnMainWindowClosing;
             // Null the reference on close: the app can outlive the launcher
             // (ShutdownMode=OnLastWindowClose with containers open), and using a
             // closed Window as a picker Owner throws InvalidOperationException.
@@ -234,12 +237,16 @@ _shepherd.HideProvenance = hideProvenance;
                 _mainWindow = null;
             };
             _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
+            InitializeSystemTrayIfApplicable();
             _startupFirstPaintTracker = new StartupFirstPaintTracker(
                 RuntimeTelemetry.Instance,
                 message => _log.Log(message),
                 () => RuntimeTelemetry.Instance.PersistSnapshotInBackground());
             _startupFirstPaintTracker.ObserveWindow(_mainWindow);
             _hotkey.HotkeyPressed += (_, _) => OnCaptureRequested(this, EventArgs.Empty);
+            _hotkey.DockActiveWindowHotkeyPressed += (_, _) => OnDockActiveWindowRequested();
+            _hotkey.QuickSwitcherHotkeyPressed += (_, _) => OnGlobalQuickSwitcherRequested();
+            _hotkey.EmergencyReleaseHotkeyPressed += (_, _) => OnEmergencyReleaseAllRequested(this, EventArgs.Empty);
             _hotkey.DiagnosticHotkeyPressed += (_, _) => ExportDiagnosticsFromHotkey();
             _hotkey.TabNavigationHotkeyPressed += OnTabNavigationHotkeyPressed;
             _hotkey.SplitRatioHotkeyPressed += OnSplitRatioHotkeyPressed;
@@ -496,6 +503,8 @@ _shepherd.HideProvenance = hideProvenance;
             _events?.Dispose();
             _winEventMonitorDisposed = true;
             _hotkey?.Dispose();
+            _trayIcon?.Dispose();
+            _trayIcon = null;
             _theme?.Dispose();
             _startupFirstPaintTracker?.DetachAll();
             bool ownsLease = _singleInstanceLease != null;
@@ -1336,6 +1345,178 @@ _shepherd.HideProvenance = hideProvenance;
         // prompt instead of showing one modal per populated group (finding M6).
         ContainerWindow.IsAppShuttingDown = true;
         Shutdown();
+    }
+
+    private void InitializeSystemTrayIfApplicable()
+    {
+        if (ProductStorage.Current.IsValidationRoot
+            || string.Equals(Environment.GetEnvironmentVariable("TABDOCK_DISABLE_TRAY"), "1", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var tray = new TrayIconService(_log);
+        if (!tray.Initialize("TabDock — Window Workspaces"))
+        {
+            tray.Dispose();
+            return;
+        }
+
+        tray.OpenDashboardRequested += (_, _) => ShowOrFocusDashboard();
+        tray.CaptureWindowsRequested += (_, _) => OnCaptureRequested(this, EventArgs.Empty);
+        tray.DockActiveWindowRequested += (_, _) => OnDockActiveWindowRequested();
+        tray.QuickSwitcherRequested += (_, _) => OnGlobalQuickSwitcherRequested();
+        tray.EmergencyUndockAllRequested += (_, _) => OnEmergencyReleaseAllRequested(this, EventArgs.Empty);
+        tray.SettingsRequested += (_, _) => OnOpenSettingsRequested(this, EventArgs.Empty);
+        tray.ExitRequested += OnExitRequested;
+        _trayIcon = tray;
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+    }
+
+    private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_trayIcon is { IsActive: true } && !ContainerWindow.IsAppShuttingDown)
+        {
+            // Closing the Dashboard window hides it to the system tray rather than
+            // exiting TabDock or disturbing docked workspaces. Use "Exit & Restore All"
+            // from the tray or Dashboard footer to exit and release all windows.
+            e.Cancel = true;
+            _mainWindow?.Hide();
+        }
+    }
+
+    private void ShowOrFocusDashboard()
+    {
+        if (_mainWindow == null)
+        {
+            if (_mainViewModel == null)
+                return;
+            _mainWindow = new MainWindow(_mainViewModel);
+            _mainWindow.Closing += OnMainWindowClosing;
+            _mainWindow.Closed += (_, _) => _mainWindow = null;
+            _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
+        }
+
+        RefreshLauncherRecoveryAttention();
+        if (_mainWindow.WindowState == WindowState.Minimized)
+            _mainWindow.WindowState = WindowState.Normal;
+        _mainWindow.Show();
+        _mainWindow.Activate();
+    }
+
+    private void OnEmergencyReleaseAllRequested(object? sender, EventArgs e)
+    {
+        _log.Log("USER[emergency-undock-all] Releasing all captured windows back to desktop.");
+        _groups.EmergencyReleaseAll();
+        foreach (ContainerWindow container in _containers.Values.ToList())
+        {
+            try { container.ClearReleasedTabsAfterSessionEnding(); }
+            catch (Exception ex) { _log.LogException("Refresh container after emergency undock", ex); }
+        }
+        _groups.ClearCapturedMembersAfterSessionEnding();
+        RefreshLauncherRecoveryAttention();
+    }
+
+    private void OnDockActiveWindowRequested()
+    {
+        if (!_groups.CaptureAllowed)
+        {
+            _log.Log("Dock active window ignored because capture admission is blocked.");
+            return;
+        }
+
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        if (foreground == IntPtr.Zero || !NativeMethods.IsWindow(foreground))
+            return;
+
+        if (_groups.GetCapturedWindow(foreground) != null)
+        {
+            _log.Log($"Dock active window ignored: HWND 0x{foreground.ToInt64():X} is already captured.");
+            return;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(foreground, out uint pid);
+        if (pid == 0 || pid == NativeMethods.CurrentProcessId)
+            return;
+
+        if (NativeMethods.IsWindowCloaked(foreground)
+            || !WorkspaceRuleEngine.IsEligibleTopLevelWindow(foreground))
+        {
+            _log.Log($"Dock active window ignored: HWND 0x{foreground.ToInt64():X} is cloaked or ineligible.");
+            return;
+        }
+
+        // Dock into the most recently active open workspace, or create a new one.
+        Group? targetGroup = _containers.Values
+            .OrderByDescending(c => c.IsActive)
+            .Select(c => c.Group)
+            .FirstOrDefault()
+            ?? _groups.Groups.FirstOrDefault();
+
+        bool created = false;
+        if (targetGroup == null)
+        {
+            targetGroup = _groups.CreateGroup();
+            created = true;
+        }
+
+        string title = NativeMethods.GetWindowTextString(foreground) ?? string.Empty;
+        string className = NativeMethods.GetClassNameString(foreground) ?? string.Empty;
+        string exePath = NativeMethods.GetProcessImagePath(pid) ?? string.Empty;
+        var target = new WindowCaptureTarget(foreground, pid, className, title, exePath);
+
+        ContainerWindow container = OpenContainer(targetGroup);
+        string? error = container.CaptureWindow(target);
+        if (error != null)
+        {
+            _log.Log($"Dock active window failed for 0x{foreground.ToInt64():X}: {error}");
+            if (created)
+                DiscardFailedCaptureGroup(targetGroup, container);
+            return;
+        }
+
+        container.Activate();
+        _log.Log($"USER[dock-active] Captured foreground 0x{foreground.ToInt64():X} into workspace '{targetGroup.Name}'.");
+    }
+
+    private void OnGlobalQuickSwitcherRequested()
+    {
+        ContainerWindow? target = FindActiveOrTopmostContainer();
+        if (target == null)
+        {
+            ShowOrFocusDashboard();
+            return;
+        }
+
+        if (target.WindowState == WindowState.Minimized)
+            target.WindowState = WindowState.Normal;
+        target.Show();
+        target.Activate();
+        target.OpenQuickSwitcher();
+    }
+
+    private ContainerWindow? FindActiveOrTopmostContainer()
+    {
+        if (_containers.Count == 0)
+            return null;
+
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        if (foreground != IntPtr.Zero)
+        {
+            if (_groups.TryGetCapturedMember(foreground, out Group? fgGroup, out _)
+                && _containers.TryGetValue(fgGroup.Id, out ContainerWindow? fgGuestContainer))
+            {
+                return fgGuestContainer;
+            }
+
+            foreach (ContainerWindow container in _containers.Values)
+            {
+                if (container.NativeHandle == foreground)
+                    return container;
+            }
+        }
+
+        return _containers.Values.FirstOrDefault(c => c.IsActive) ?? _containers.Values.FirstOrDefault();
     }
 
     /// <summary>

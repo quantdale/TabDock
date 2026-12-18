@@ -123,11 +123,14 @@ public sealed class ShortcutPreferences
     public static Dictionary<string, string?> CreateDefaultBindings() => new(StringComparer.OrdinalIgnoreCase)
     {
         ["CaptureWindow"] = "Ctrl+Alt+G",
+        ["DockActiveWindow"] = "Ctrl+Alt+D",
+        ["QuickSwitcher"] = "Ctrl+Alt+P",
         ["DiagnosticExport"] = "Ctrl+Alt+Shift+D",
         ["PreviousTab"] = "Ctrl+Alt+PageUp",
         ["NextTab"] = "Ctrl+Alt+PageDown",
         ["SplitShrink"] = "Ctrl+Alt+[",
         ["SplitGrow"] = "Ctrl+Alt+]",
+        ["EmergencyReleaseAll"] = "Ctrl+Alt+Shift+R",
     };
 
     public ShortcutPreferences Clone()

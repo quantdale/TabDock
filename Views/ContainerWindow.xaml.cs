@@ -1522,17 +1522,18 @@ public partial class ContainerWindow : Window
         }
     }
 
+    internal IntPtr NativeHandle => _containerHwnd;
+
     /// <summary>
     /// Drops the presentation-side captured tabs after App has released the
-    /// native guests during session ending. The active/split references are
-    /// cleared first so closing an inline capture surface cannot trigger a
-    /// relayout against already-standalone windows.
+    /// native guests during session ending or emergency undock.
     /// </summary>
     internal void ClearReleasedTabsAfterSessionEnding()
     {
         // One controller commit clears relationship + active guest + settle
         // (generation bumped) without issuing native hides — the app has
-        // already released the guests during session ending.
+        // already released the guests.
+        HideSplitDividerPopup();
         _splitController.Clear();
         _guestMoveSizeActive = false;
         _guestMoveSizeGeneration++;

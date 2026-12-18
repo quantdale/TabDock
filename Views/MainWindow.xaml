@@ -519,10 +519,19 @@
                     </TextBlock.Style>
                 </TextBlock>
             </StackPanel>
-            <Button Grid.Column="1" Style="{StaticResource TdGhostButton}"
-                    Content="Exit TabDock" Padding="10,5" MinHeight="30"
-                    Command="{Binding ExitCommand}"
-                    AutomationProperties.Name="Exit TabDock" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource TdToolbarButton}"
+                        Content="Undock all" Padding="10,5" MinHeight="30" Margin="0,0,8,0"
+                        Command="{Binding EmergencyReleaseAllCommand}"
+                        ToolTip="Emergency release all docked windows back to the desktop (Ctrl+Alt+Shift+R)"
+                        AutomationProperties.AutomationId="EmergencyUndockAllButton"
+                        AutomationProperties.Name="Emergency undock all windows" />
+                <Button Style="{StaticResource TdGhostButton}"
+                        Content="Exit &amp; Restore All" Padding="10,5" MinHeight="30"
+                        Command="{Binding ExitCommand}"
+                        ToolTip="Exit TabDock and restore all docked windows to the desktop"
+                        AutomationProperties.Name="Exit TabDock" />
+            </StackPanel>
         </Grid>
     </Grid>
 </Window>
