@@ -2,7 +2,7 @@
 
 - **Scope:** Local daily-driver Windows desktop utility (no public code-signing, DigiCert HSM, or multi-stage external release ceremony).
 - **Branch:** `local-reboot` (branched from `main` at `pre-local-reboot` tag `6e45b9d`).
-- **Active Campaign:** Reboot & polish TabDock into a rock-solid local daily-driver app (Phases 2–5).
+- **Status:** Local daily-driver reboot complete (Phases 1–5 verified: 1,335/1,335 unit tests, all 5 projects 0 warnings/errors, Release installed at `%LOCALAPPDATA%\TabDock\app\TabDock.exe`, 0 binding errors, 9/9 global hotkeys + native Win32 system tray verified live).
 
 ## Distilled Win32, DPI, WPF & Performance Lessons (Preserve Always)
 

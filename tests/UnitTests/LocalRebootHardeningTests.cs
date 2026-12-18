@@ -83,6 +83,55 @@ public sealed class LocalRebootHardeningTests
     }
 
     [Fact]
+    public void HotkeyService_RegistersAndDispatchesAllNewDailyDriverActions()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "TabDock-hotkey-daily-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var log = new LoggingService(tempDir);
+            var api = new RecordingHotkeyApi();
+            using var service = new HotkeyService(log, api, new IntPtr(0xCAFE));
+
+            bool dockFired = false;
+            bool switcherFired = false;
+            bool rescueFired = false;
+            service.DockActiveWindowHotkeyPressed += (_, _) => dockFired = true;
+            service.QuickSwitcherHotkeyPressed += (_, _) => switcherFired = true;
+            service.EmergencyReleaseHotkeyPressed += (_, _) => rescueFired = true;
+
+            service.Register();
+
+            Assert.Equal(HotkeyRegistrationStatus.Registered, service.BindingResults[HotkeyAction.DockActiveWindow].Status);
+            Assert.Equal(HotkeyRegistrationStatus.Registered, service.BindingResults[HotkeyAction.QuickSwitcher].Status);
+            Assert.Equal(HotkeyRegistrationStatus.Registered, service.BindingResults[HotkeyAction.EmergencyReleaseAll].Status);
+
+            Assert.True(service.DispatchHotkeyForTest(HotkeyAction.DockActiveWindow));
+            Assert.True(service.DispatchHotkeyForTest(HotkeyAction.QuickSwitcher));
+            Assert.True(service.DispatchHotkeyForTest(HotkeyAction.EmergencyReleaseAll));
+            Assert.True(dockFired);
+            Assert.True(switcherFired);
+            Assert.True(rescueFired);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class RecordingHotkeyApi : IHotkeyNativeApi
+    {
+        public bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk, out int lastWin32Error, out string formattedError)
+        {
+            lastWin32Error = 0;
+            formattedError = string.Empty;
+            return true;
+        }
+
+        public bool UnregisterHotKey(IntPtr hWnd, int id) => true;
+    }
+
+    [Fact]
     public void CapturePickerWindowInfo_ExposesProcessDisplayNameFromFullExePath()
     {
         var info = new TabDock.ViewModels.CapturePickerViewModel.WindowInfo(

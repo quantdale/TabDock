@@ -190,11 +190,13 @@ public sealed class HotkeyService : IDisposable
             }
         }
 
-        // Register single-action bindings first (independent of PreviousTab/NextTab pair).
-        ApplySingleAction(hwnd, HotkeyAction.CaptureWindow, precheck);
-        ApplySingleAction(hwnd, HotkeyAction.DiagnosticExport, precheck);
-        ApplySingleAction(hwnd, HotkeyAction.SplitShrink, precheck);
-        ApplySingleAction(hwnd, HotkeyAction.SplitGrow, precheck);
+        // Register all single-action bindings first (independent of PreviousTab/NextTab pair).
+        foreach (HotkeyAction action in HotkeyRegistrationPolicy.AllActions)
+        {
+            if (action is HotkeyAction.PreviousTab or HotkeyAction.NextTab)
+                continue;
+            ApplySingleAction(hwnd, action, precheck);
+        }
 
         // Register PreviousTab/NextTab as an atomic pair: if either fails,
         // unregister both so the UI never advertises asymmetric global navigation.
