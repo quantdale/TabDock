@@ -2499,7 +2499,7 @@ internal static partial class Scenarios
 
     private static bool GuestMatchesHost(IntPtr guest, IntPtr host, out string description)
     {
-        NativeMethods.GetWindowRect(guest, out NativeMethods.RECT rcG);
+        NativeMethods.GetVisibleWindowRect(guest, out NativeMethods.RECT rcG);
         NativeMethods.RECT rcH = Discover.GetClientScreenRect(host);
         description = $"guest={Util.FormatRect(rcG)} hostClient={Util.FormatRect(rcH)}";
         return Util.RectNear(rcG, rcH, 4);

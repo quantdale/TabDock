@@ -81,12 +81,12 @@ public sealed class CrashWatchdogTests
         string tempDir = Path.Combine(Path.GetTempPath(), "TabDock-watchdog-kill-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
 
-        // Spawn a real dummy host process we can force-kill (simulating taskkill /F).
-        using var dummyHost = Process.Start(new ProcessStartInfo("timeout.exe", "/t 30 /nobreak")
+        // Spawn a real dummy host process (ping.exe directly, no shell wrapper)
+        // that stays alive until we force-kill it (simulating taskkill /F).
+        using var dummyHost = Process.Start(new ProcessStartInfo("ping.exe", "-n 30 127.0.0.1")
         {
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardInput = true,
             RedirectStandardOutput = true,
         })!;
 
@@ -197,8 +197,13 @@ public sealed class CrashWatchdogTests
                         }
                     });
 
-                    // Give WaitForSingleObject a moment to arm, then hard-kill dummy host!
+                    // Warm up JSON deserializer before timing so cold JIT under parallel xUnit
+                    // doesn't mask true WaitForSingleObject -> ShowWindowAsync latency.
+                    _ = CrashWatchdogService.HasPendingJournalWork(journalPath);
+
+                    // Give WaitForSingleObject a moment to arm, verify host is still alive, then hard-kill!
                     Thread.Sleep(60);
+                    Assert.False(dummyHost.HasExited, "Dummy host should still be alive before kill");
                     sw.Start();
                     dummyHost.Kill();
 

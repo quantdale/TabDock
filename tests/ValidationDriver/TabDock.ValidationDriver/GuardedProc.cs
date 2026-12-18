@@ -61,12 +61,22 @@ internal static class GuardedProc
             if (_totalSpawnCount >= MaxTotalSpawnsHard)
                 throw new InvalidOperationException($"Hard total spawn cap of {MaxTotalSpawnsHard} exceeded — aborting.");
 
+            string executableName = System.IO.Path.GetFileName(psi.FileName);
+            if (!psi.UseShellExecute
+                && executableName.Equals("TabDock.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!psi.Environment.ContainsKey("TABDOCK_DISABLE_TRAY"))
+                    psi.Environment["TABDOCK_DISABLE_TRAY"] = "1";
+                if (!psi.Environment.ContainsKey("TABDOCK_DISABLE_WATCHDOG"))
+                    psi.Environment["TABDOCK_DISABLE_WATCHDOG"] = "1";
+            }
+
             string argumentText = psi.ArgumentList.Count == 0
                 ? psi.Arguments
                 : string.Join(" ", psi.ArgumentList);
             _timeline?.Record("process-launch-request", "ValidationDriver", data: new Dictionary<string, string>
             {
-                ["executable"] = System.IO.Path.GetFileName(psi.FileName),
+                ["executable"] = executableName,
                 ["scenarioSpawn"] = (_scenarioSpawnCount + 1).ToString(),
                 ["runSpawn"] = (_totalSpawnCount + 1).ToString(),
             });

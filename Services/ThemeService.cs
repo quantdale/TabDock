@@ -202,6 +202,7 @@ public sealed class ThemeService : IDisposable
             var merged = app.Resources.MergedDictionaries;
             ResourceDictionary? existing = merged.FirstOrDefault(IsThemeDictionary);
             var replacement = new ResourceDictionary { Source = GetThemeResourceUri(theme) };
+            FreezeDictionaryResources(replacement);
 
             if (existing != null)
             {
@@ -222,6 +223,15 @@ public sealed class ThemeService : IDisposable
         catch (Exception ex)
         {
             _log.LogException($"THEME[apply] failed for {theme}", ex);
+        }
+    }
+
+    internal static void FreezeDictionaryResources(ResourceDictionary dictionary)
+    {
+        foreach (System.Collections.DictionaryEntry entry in dictionary)
+        {
+            if (entry.Value is Freezable { IsFrozen: false, CanFreeze: true } freezable)
+                freezable.Freeze();
         }
     }
 

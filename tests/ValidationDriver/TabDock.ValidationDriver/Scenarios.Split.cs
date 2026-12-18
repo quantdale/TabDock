@@ -2976,8 +2976,8 @@ internal static partial class Scenarios
             int leftW = content.Width / 2;
             if (!NativeMethods.IsWindowVisible(leftPig.Hwnd) || !NativeMethods.IsWindowVisible(rightPig.Hwnd))
                 return false;
-            NativeMethods.GetWindowRect(leftPig.Hwnd, out NativeMethods.RECT a);
-            NativeMethods.GetWindowRect(rightPig.Hwnd, out NativeMethods.RECT b);
+            NativeMethods.GetVisibleWindowRect(leftPig.Hwnd, out NativeMethods.RECT a);
+            NativeMethods.GetVisibleWindowRect(rightPig.Hwnd, out NativeMethods.RECT b);
             // Expected halves per SplitGeometry.Partition.
             bool aInLeft = Math.Abs(a.left - content.left) <= tolerance
                 && Math.Abs(a.top - content.top) <= tolerance

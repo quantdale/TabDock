@@ -245,6 +245,17 @@ internal static class Uia
     /// </summary>
     public static AutomationElement? FindMenuItemOnDesktop(uint pid, string name, int timeoutMs)
     {
+        System.Windows.Automation.Condition nameCondition = name switch
+        {
+            "Pop out" => new OrCondition(
+                new PropertyCondition(AutomationElement.NameProperty, "Pop out"),
+                new PropertyCondition(AutomationElement.NameProperty, "Undock to desktop")),
+            "Close window" => new OrCondition(
+                new PropertyCondition(AutomationElement.NameProperty, "Close window"),
+                new PropertyCondition(AutomationElement.NameProperty, "Close app window")),
+            _ => new PropertyCondition(AutomationElement.NameProperty, name),
+        };
+
         AutomationElement? found = null;
         Util.WaitUntilObserved(() =>
         {
@@ -260,7 +271,7 @@ internal static class Uia
                         TreeScope.Subtree,
                         new AndCondition(
                             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
-                            new PropertyCondition(AutomationElement.NameProperty, name)));
+                            nameCondition));
                     if (found != null)
                         return true;
                 }

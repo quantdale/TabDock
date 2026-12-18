@@ -807,9 +807,14 @@ public static partial class NativeMethods
     public const uint DWMWA_CLOAKED = 14;
     public const uint DWMWA_TRANSITIONS_FORCEDISABLED = 3;
     public const uint DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    public const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const uint DWMWA_BORDER_COLOR = 34;
     public const uint DWMWA_CAPTION_COLOR = 35;
     public const uint DWMWA_TEXT_COLOR = 36;
+    public const uint DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    public const int DWMWCP_DEFAULT = 0;
+    public const int DWMWCP_ROUND = 2;
+    public const int DWMSBT_NONE = 1;
     public const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
     public const int WM_ERASEBKGND = 0x0014;
 

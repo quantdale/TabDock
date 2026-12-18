@@ -1057,8 +1057,16 @@ public static class MotionProfile
 
         private void AnimateColor(SolidColorBrush brush, Color target)
         {
-            brush.BeginAnimation(SolidColorBrush.ColorProperty,
-                new ColorAnimation(target, State) { EasingFunction = StandardEase });
+            int generation = _generation;
+            var anim = new ColorAnimation(target, State) { EasingFunction = StandardEase };
+            anim.Completed += (_, _) =>
+            {
+                if (_disposed || generation != _generation)
+                    return;
+                brush.Color = target;
+                brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            };
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
             Track(brush, SolidColorBrush.ColorProperty);
         }
 

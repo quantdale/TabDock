@@ -49,9 +49,23 @@ public static class WindowChromeTheme
 
         DwmChromePalette palette = GetPalette(theme);
 
+        // Order matters on Windows 11: apply DWMWA_USE_IMMERSIVE_DARK_MODE (20)
+        // strictly BEFORE DWMWA_SYSTEMBACKDROP_TYPE (38) and corner preference
+        // (33) during SourceInitialized so dark-theme windows never flash a
+        // white non-client frame on first creation.
         int dark = palette.ImmersiveDarkMode;
         _ = NativeMethods.DwmSetWindowAttribute(
             hwnd, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+        int backdrop = NativeMethods.DWMSBT_NONE;
+        _ = NativeMethods.DwmSetWindowAttribute(
+            hwnd, NativeMethods.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+
+        int cornerPref = theme == ResolvedTheme.HighContrast
+            ? NativeMethods.DWMWCP_DEFAULT
+            : NativeMethods.DWMWCP_ROUND;
+        _ = NativeMethods.DwmSetWindowAttribute(
+            hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
 
         int caption = palette.CaptionColor;
         int text = palette.TextColor;
