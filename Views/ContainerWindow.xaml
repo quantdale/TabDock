@@ -83,8 +83,9 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="Margin" Value="7,0,0,0" />
             <Setter Property="Foreground" Value="{DynamicResource TdTextSubtleBrush}" />
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="ToolTip" Value="Pop out" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="ToolTip" Value="Undock to desktop (keeps app running)" />
             <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
         </Style>
     </Window.Resources>
@@ -380,7 +381,7 @@
                                         </Style>
                                     </TextBox.Style>
                                 </TextBox>
-                                <Button Content="×"
+                                <Button Content="&#xE8A7;"
                                         Click="TabClose_Click"
                                         AutomationProperties.AutomationId="TabClose"
                                         AutomationProperties.Name="{Binding CloseButtonAutomationName}">
@@ -399,8 +400,11 @@
                             </Grid>
                             <Border.ContextMenu>
                                 <ContextMenu>
-                                    <MenuItem Header="Pop out" Command="{Binding PopOutCommand}" />
-                                    <MenuItem Header="Close window" Command="{Binding CloseWindowCommand}" />
+                                    <MenuItem Header="Undock to desktop" Command="{Binding PopOutCommand}" />
+                                    <Separator />
+                                    <MenuItem Header="Close app window"
+                                              Foreground="{DynamicResource TdDangerBrush}"
+                                              Command="{Binding CloseWindowCommand}" />
                                 </ContextMenu>
                             </Border.ContextMenu>
                         </Border>
@@ -485,11 +489,22 @@
                                                 </Style>
                                             </TextBox.Style>
                                         </TextBox>
-                                        <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="LEFT"
+                                        <Button Content="&#xE8A7;" Tag="LEFT"
                                                 Click="SplitHalfClose_Click"
-                                                ToolTip="Pop out left window"
+                                                ToolTip="Undock left window to desktop"
                                                 AutomationProperties.AutomationId="SplitCloseLeft"
-                                                AutomationProperties.Name="{Binding Left.CloseButtonAutomationName}" />
+                                                AutomationProperties.Name="{Binding Left.CloseButtonAutomationName}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource TabCloseButtonStyle}">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Left.IsPinned}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
                                     </StackPanel>
                                     </Grid>
                                 </Border>
@@ -556,11 +571,22 @@
                                                 </Style>
                                             </TextBox.Style>
                                         </TextBox>
-                                        <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="RIGHT"
+                                        <Button Content="&#xE8A7;" Tag="RIGHT"
                                                 Click="SplitHalfClose_Click"
-                                                ToolTip="Pop out right window"
+                                                ToolTip="Undock right window to desktop"
                                                 AutomationProperties.AutomationId="SplitCloseRight"
-                                                AutomationProperties.Name="{Binding Right.CloseButtonAutomationName}" />
+                                                AutomationProperties.Name="{Binding Right.CloseButtonAutomationName}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource TabCloseButtonStyle}">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Right.IsPinned}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
                                     </StackPanel>
                                     </Grid>
                                 </Border>
@@ -628,11 +654,22 @@
                                                     </Style>
                                                 </TextBox.Style>
                                             </TextBox>
-                                            <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="SLOT2"
+                                            <Button Content="&#xE8A7;" Tag="SLOT2"
                                                     Click="SplitHalfClose_Click"
-                                                    ToolTip="Pop out pane 3"
+                                                    ToolTip="Undock pane 3 to desktop"
                                                     AutomationProperties.AutomationId="SplitCloseSlot3"
-                                                    AutomationProperties.Name="{Binding ThirdCloseButtonAutomationName}" />
+                                                    AutomationProperties.Name="{Binding ThirdCloseButtonAutomationName}">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource TabCloseButtonStyle}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ThirdIsPinned}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -700,11 +737,22 @@
                                                     </Style>
                                                 </TextBox.Style>
                                             </TextBox>
-                                            <Button Style="{StaticResource TabCloseButtonStyle}" Content="×" Tag="SLOT3"
+                                            <Button Content="&#xE8A7;" Tag="SLOT3"
                                                     Click="SplitHalfClose_Click"
-                                                    ToolTip="Pop out pane 4"
+                                                    ToolTip="Undock pane 4 to desktop"
                                                     AutomationProperties.AutomationId="SplitCloseSlot4"
-                                                    AutomationProperties.Name="{Binding FourthCloseButtonAutomationName}" />
+                                                    AutomationProperties.Name="{Binding FourthCloseButtonAutomationName}">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource TabCloseButtonStyle}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding FourthIsPinned}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -859,7 +907,7 @@
                                             <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TdTextBrush}"
                                                            FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
-                                                <TextBlock Text="{Binding ExePath}" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                                <TextBlock Text="{Binding ProcessDisplayName}" Foreground="{DynamicResource TdTextSubtleBrush}"
                                                            FontFamily="{StaticResource TdMonoFont}" FontSize="11"
                                                            TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding ExePath}" />
                                             </StackPanel>
@@ -1045,9 +1093,57 @@
                                                     </Style>
                                                 </CheckBox.Style>
                                             </CheckBox>
-                                            <Border Style="{StaticResource TdBadge}" ToolTip="{Binding StatusDetail}">
-                                                <TextBlock Text="{Binding StatusText}" FontSize="11"
-                                                           Foreground="{DynamicResource TdTextMutedBrush}" />
+                                            <Border ToolTip="{Binding StatusDetail}">
+                                                <Border.Style>
+                                                    <Style TargetType="Border" BasedOn="{StaticResource TdBadge}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding StatusText}" Value="Attached">
+                                                                <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusText}" Value="Matched">
+                                                                <Setter Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusText}" Value="Pick window">
+                                                                <Setter Property="Background" Value="{DynamicResource TdWarningSurfaceBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource TdWarningBorderBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusText}" Value="Refused">
+                                                                <Setter Property="Background" Value="{DynamicResource TdDangerSurfaceBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource TdDangerBorderBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding StatusText}" Value="Failed">
+                                                                <Setter Property="Background" Value="{DynamicResource TdDangerSurfaceBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource TdDangerBorderBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding StatusText}" FontSize="11">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TdTextMutedBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Attached">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Matched">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TdAccentTextBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Pick window">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TdWarningBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Refused">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TdDangerBrush}" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding StatusText}" Value="Failed">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TdDangerBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </Border>
                                         </StackPanel>
                                     </Grid>
@@ -1147,16 +1243,36 @@
                             <TextBlock Text="Empty workspace" Style="{StaticResource TdSubheading}"
                                        HorizontalAlignment="Center" Margin="0,0,0,14"
                                        AutomationProperties.AutomationId="EmptyWorkspaceHeading" />
-                            <Button x:Name="EmptyStateAddWindowsButton"
-                                    Style="{StaticResource TdPrimaryButton}"
-                                    Content="Add windows" MinWidth="124"
-                                    HorizontalAlignment="Center"
-                                    Click="AddWindow_Click"
-                                    IsEnabled="{Binding CaptureAllowed}"
-                                    ToolTip="{Binding AddWindowToolTip}"
-                                    AutomationProperties.AutomationId="EmptyStateAddWindowsButton"
-                                    AutomationProperties.Name="Add windows to empty workspace"
-                                    AutomationProperties.HelpText="{Binding AddWindowToolTip}" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button x:Name="EmptyStateRestoreButton"
+                                        Content="{Binding RestoreSavedTabsLabel}" MinWidth="136"
+                                        Margin="0,0,8,0"
+                                        Click="EmptyStateRestore_Click"
+                                        IsEnabled="{Binding CaptureAllowed}"
+                                        AutomationProperties.AutomationId="EmptyStateRestoreButton"
+                                        AutomationProperties.Name="Restore saved workspace tabs">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource TdPrimaryButton}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasSavedTabsToRestore}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button x:Name="EmptyStateAddWindowsButton"
+                                        Style="{StaticResource TdPrimaryButton}"
+                                        Content="Add windows" MinWidth="124"
+                                        HorizontalAlignment="Center"
+                                        Click="AddWindow_Click"
+                                        IsEnabled="{Binding CaptureAllowed}"
+                                        ToolTip="{Binding AddWindowToolTip}"
+                                        AutomationProperties.AutomationId="EmptyStateAddWindowsButton"
+                                        AutomationProperties.Name="Add windows to empty workspace"
+                                        AutomationProperties.HelpText="{Binding AddWindowToolTip}" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </Popup>

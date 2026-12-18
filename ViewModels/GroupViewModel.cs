@@ -109,6 +109,12 @@ public sealed class GroupViewModel : ViewModelBase
 
     public ObservableCollection<TabViewModel> Tabs { get; } = new();
 
+    public bool HasSavedTabsToRestore => _group.PersistedTabs.Count > 0;
+
+    public string RestoreSavedTabsLabel => _group.PersistedTabs.Count == 1
+        ? "Restore 1 saved tab"
+        : $"Restore {_group.PersistedTabs.Count} saved tabs";
+
     public int PinnedCount => GroupManager.CountPinned(_group);
 
     // Tab-strip projection: mirrors Tabs when no composite is active; while one

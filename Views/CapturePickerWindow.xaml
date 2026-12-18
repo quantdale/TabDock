@@ -56,11 +56,32 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
                     <TextBlock Style="{StaticResource TdSectionLabel}" Text="Search" Margin="1,0,0,6" />
-                    <TextBox Style="{StaticResource TdTextBox}"
-                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                             AutomationProperties.Name="Search capturable windows"
-                             AutomationProperties.HelpText="Filter by window title, executable path, or window class"
-                             ToolTip="Filter by window title, executable path, or window class" />
+                    <Grid>
+                        <TextBox x:Name="SearchBox"
+                                 Style="{StaticResource TdTextBox}"
+                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Search capturable windows"
+                                 AutomationProperties.HelpText="Filter by window title, executable path, or window class"
+                                 ToolTip="Filter by window title, executable path, or window class" />
+                        <TextBlock Text="Search open windows…"
+                                   Foreground="{DynamicResource TdTextSubtleBrush}"
+                                   FontSize="12" Margin="11,0,10,0"
+                                   VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SearchText}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding SearchText}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                     <TextBlock Style="{StaticResource TdSectionLabel}" Text="Workspace" Margin="1,0,0,6" />
@@ -182,7 +203,7 @@
                                             <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TdTextBrush}"
                                                        FontWeight="SemiBold" FontSize="12"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
-                                            <TextBlock Text="{Binding ExePath}" Foreground="{DynamicResource TdTextSubtleBrush}"
+                                            <TextBlock Text="{Binding ProcessDisplayName}" Foreground="{DynamicResource TdTextSubtleBrush}"
                                                        FontFamily="{StaticResource TdMonoFont}" FontSize="11"
                                                        TextTrimming="CharacterEllipsis" Margin="0,3,0,0" ToolTip="{Binding ExePath}" />
                                         </StackPanel>
@@ -245,13 +266,31 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Style="{StaticResource TdBadge}"
-                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,8,0" Padding="7,2">
-                    <TextBlock Text="{Binding SelectionSummary}"
-                               Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11"
-                               AutomationProperties.AutomationId="CaptureSelectionSummary"
-                               AutomationProperties.LiveSetting="Polite" />
-                </Border>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Border Style="{StaticResource TdBadge}"
+                            HorizontalAlignment="Left" VerticalAlignment="Center" Padding="7,2">
+                        <TextBlock Text="{Binding SelectionSummary}"
+                                   Foreground="{DynamicResource TdTextMutedBrush}" FontSize="11"
+                                   AutomationProperties.AutomationId="CaptureSelectionSummary"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </Border>
+                    <TextBlock Text="{Binding ElevatedSkippedHintText}"
+                               Foreground="{DynamicResource TdTextSubtleBrush}" FontSize="11"
+                               VerticalAlignment="Center" Margin="8,0,0,0"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ElevatedSkippedHintText}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasElevatedSkipped}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button Style="{StaticResource TdSecondaryButton}"
                             Content="Cancel" MinWidth="82" IsCancel="True"

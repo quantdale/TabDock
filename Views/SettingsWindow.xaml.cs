@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using TabDock.Infrastructure;
 using TabDock.Services;
 using TabDock.ViewModels;
@@ -29,10 +31,39 @@ public partial class SettingsWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (e.Key != Key.Escape)
+            return;
+
+        // Don't dismiss the entire Settings window if a ComboBox dropdown is
+        // currently open or the user is actively editing a TextBox.
+        if (Keyboard.FocusedElement is DependencyObject focused)
         {
+            for (DependencyObject? cur = focused; cur != null; cur = VisualTreeHelper.GetParent(cur))
+            {
+                if (cur is ComboBox { IsDropDownOpen: true })
+                    return;
+            }
+            if (focused is TextBox)
+            {
+                Keyboard.ClearFocus();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        e.Handled = true;
+        Close();
+    }
+
+    private void ShortcutGestureBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter
+            && sender is TextBox box
+            && DataContext is SettingsViewModel vm
+            && vm.ApplyShortcutCommand.CanExecute(box.DataContext))
+        {
+            vm.ApplyShortcutCommand.Execute(box.DataContext);
             e.Handled = true;
-            Close();
         }
     }
 }

@@ -211,6 +211,75 @@ public sealed class IconService
         }
     }
 
+    /// <summary>
+    /// Attempts to extract a window's own live HICON (for PWAs, Chrome/Edge apps,
+    /// and Electron windows that override their executable icon) via non-blocking
+    /// <c>SendMessageTimeout(WM_GETICON)</c> and <c>GetClassLongPtr</c>, falling
+    /// back to the bounded exe-path LRU cache.
+    /// </summary>
+    public async Task<ImageSource?> GetWindowOrFileIconAsync(
+        IntPtr hwnd,
+        string exePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return null;
+
+        if (_testExtractor == null && hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
+        {
+            ImageSource? windowIcon = TryExtractWindowIcon(hwnd);
+            if (windowIcon != null)
+                return windowIcon;
+        }
+
+        return await GetFileIconAsync(exePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static ImageSource? TryExtractWindowIcon(IntPtr hwnd)
+    {
+        try
+        {
+            IntPtr hIcon = QueryWindowIconHandle(hwnd, NativeMethods.ICON_SMALL2);
+            if (hIcon == IntPtr.Zero)
+                hIcon = QueryWindowIconHandle(hwnd, NativeMethods.ICON_SMALL);
+            if (hIcon == IntPtr.Zero)
+                hIcon = NativeMethods.GetClassLongPtr(hwnd, NativeMethods.GCLP_HICONSM);
+            if (hIcon == IntPtr.Zero)
+                hIcon = QueryWindowIconHandle(hwnd, NativeMethods.ICON_BIG);
+            if (hIcon == IntPtr.Zero)
+                hIcon = NativeMethods.GetClassLongPtr(hwnd, NativeMethods.GCLP_HICON);
+
+            if (hIcon == IntPtr.Zero)
+                return null;
+
+            // WM_GETICON / GetClassLongPtr return a shared HICON owned by the
+            // target window/class — do NOT call DestroyIcon on it.
+            var image = Imaging.CreateBitmapSourceFromHIcon(
+                hIcon,
+                Int32Rect.Empty,
+                BitmapSizeOptions.FromEmptyOptions());
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static IntPtr QueryWindowIconHandle(IntPtr hwnd, int iconKind)
+    {
+        IntPtr sent = NativeMethods.SendMessageTimeout(
+            hwnd,
+            NativeMethods.WM_GETICON,
+            new IntPtr(iconKind),
+            IntPtr.Zero,
+            NativeMethods.SMTO_ABORTIFHUNG,
+            50,
+            out IntPtr result);
+        return sent != IntPtr.Zero ? result : IntPtr.Zero;
+    }
+
     private ImageSource? ExtractFileIcon(string exePath)
     {
         // Try the small icon first; fall back to large.

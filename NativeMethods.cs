@@ -1133,6 +1133,22 @@ public static partial class NativeMethods
         public ulong SharedCommitUsage;
     }
 
+    public const uint WM_GETICON = 0x007F;
+    public const int ICON_SMALL = 0;
+    public const int ICON_BIG = 1;
+    public const int ICON_SMALL2 = 2;
+    public const int GCLP_HICON = -14;
+    public const int GCLP_HICONSM = -34;
+
+    [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW", SetLastError = true)]
+    private static extern IntPtr GetClassLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetClassLongW", SetLastError = true)]
+    private static extern int GetClassLong32(IntPtr hWnd, int nIndex);
+
+    public static IntPtr GetClassLongPtr(IntPtr hWnd, int nIndex)
+        => IntPtr.Size == 8 ? GetClassLongPtr64(hWnd, nIndex) : new IntPtr(GetClassLong32(hWnd, nIndex));
+
     // -------------------------------------------------------------------------
     // System tray (Shell_NotifyIconW) interop
     // -------------------------------------------------------------------------

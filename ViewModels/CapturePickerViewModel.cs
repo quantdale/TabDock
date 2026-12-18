@@ -96,6 +96,40 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private static readonly HashSet<string> s_shellHostClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "Windows.UI.Core.CoreWindow",
+    };
+
+    private int _elevatedSkippedCount;
+
+    public int ElevatedSkippedCount
+    {
+        get => _elevatedSkippedCount;
+        private set
+        {
+            if (SetProperty(ref _elevatedSkippedCount, value))
+            {
+                OnPropertyChanged(nameof(HasElevatedSkipped));
+                OnPropertyChanged(nameof(ElevatedSkippedHintText));
+            }
+        }
+    }
+
+    public bool HasElevatedSkipped => _elevatedSkippedCount > 0;
+
+    public string ElevatedSkippedHintText => _elevatedSkippedCount switch
+    {
+        0 => string.Empty,
+        1 => "1 admin window hidden — run TabDock as administrator to capture",
+        _ => $"{_elevatedSkippedCount} admin windows hidden — run TabDock as administrator to capture",
+    };
+
     public bool HasFilteredWindows => _filteredWindows.Count > 0;
 
     public string EmptyFilterHeading => Windows.Count == 0
@@ -242,6 +276,7 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
         }
         else
         {
+            int elevatedSkipped = 0;
             NativeMethods.EnumWindows((hwnd, _) =>
             {
                 windowsSeen++;
@@ -259,32 +294,16 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
                         return true;
 
                     string? className = NativeMethods.GetClassNameString(hwnd);
-                    if (string.IsNullOrEmpty(className))
+                    if (string.IsNullOrEmpty(className) || s_shellHostClasses.Contains(className))
                         return true;
 
                     if (_manager.IsOwnWindow(hwnd))
                         return true;
 
-                    // A window that is already a member of some group must not be
-                    // offered again. Capturing the same HWND twice produces two
-                    // CapturedWindow members for one window — two tabs (possibly in two
-                    // different containers) each positioning, hiding, and releasing it
-                    // independently — and the WinEvent handlers resolve an HWND to a
-                    // single member, so only one duplicate would ever receive the
-                    // destroy/hide bookkeeping and the other is stranded as a tab
-                    // pointing at a dead window. An INACTIVE tab's guest is hidden and
-                    // so already filtered out by IsWindowVisible above; this catches the
-                    // ACTIVE tab of every open group, which is genuinely on screen and
-                    // would otherwise be listed like any other window.
                     if (_manager.IsCapturedWindow(hwnd))
                         return true;
 
-                    // Cloaked windows (suspended UWP apps, hidden ApplicationFrameHost
-                    // ghosts) are reported visible by IsWindowVisible but aren't actually
-                    // on screen; capturing one produces a tab with nothing behind it.
-                    // Last, because it is the most expensive check here.
-                    int hr = NativeMethods.DwmGetWindowAttribute(hwnd, NativeMethods.DWMWA_CLOAKED, out bool cloaked, sizeof(uint));
-                    if (hr == 0 && cloaked)
+                    if (NativeMethods.IsWindowCloaked(hwnd))
                         return true;
 
                     uint threadId = NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
@@ -297,7 +316,10 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
                         processImagePathCache[pid] = exe;
                     }
                     if (string.IsNullOrWhiteSpace(exe))
+                    {
+                        elevatedSkipped++;
                         return true;
+                    }
 
                     // Shepherd requires a process-instance identity before it
                     // can durably admit a guest. Do not offer a row that can
@@ -309,7 +331,10 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
                         processStartCache[pid] = processStart;
                     }
                     if (processStart == 0)
+                    {
+                        elevatedSkipped++;
                         return true;
+                    }
 
                     var info = new WindowInfo(hwnd, pid, className, title, exe, threadId, processStart);
                     AddCandidate(info, previouslySelected, uncachedIcons, ref candidates);
@@ -324,6 +349,7 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
                     return true;
                 }
             }, IntPtr.Zero);
+            ElevatedSkippedCount = elevatedSkipped;
         }
 
         ApplyFilter();
@@ -495,7 +521,7 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
                 ImageSource? icon = null;
                 try
                 {
-                    icon = await _icons.GetFileIconAsync(request.ExePath, cancellationToken).ConfigureAwait(false);
+                    icon = await _icons.GetWindowOrFileIconAsync(request.Row.Hwnd, request.ExePath, cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -694,6 +720,7 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
         public string ClassName { get; }
         public string Title { get; }
         public string ExePath { get; }
+        public string ProcessDisplayName { get; }
 
         public bool IsSelected
         {
@@ -723,6 +750,10 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
             ClassName = className;
             Title = title;
             ExePath = exePath ?? string.Empty;
+            string fileName = string.IsNullOrWhiteSpace(ExePath)
+                ? string.Empty
+                : System.IO.Path.GetFileName(ExePath);
+            ProcessDisplayName = string.IsNullOrWhiteSpace(fileName) ? ExePath : fileName;
         }
 
         public WindowCaptureTarget ToCaptureTarget()

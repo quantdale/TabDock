@@ -202,11 +202,31 @@
                                         AutomationProperties.AutomationId="SettingsRestoreDefaultShortcuts" />
                             </Grid>
 
-                            <TextBox Style="{StaticResource TdTextBox}"
-                                     Text="{Binding ShortcutSearch, UpdateSourceTrigger=PropertyChanged}"
-                                     MinHeight="34" Margin="0,0,0,12"
-                                     AutomationProperties.AutomationId="SettingsShortcutSearch"
-                                     AutomationProperties.Name="Search shortcuts" />
+                            <Grid Margin="0,0,0,12">
+                                <TextBox Style="{StaticResource TdTextBox}"
+                                         Text="{Binding ShortcutSearch, UpdateSourceTrigger=PropertyChanged}"
+                                         MinHeight="34"
+                                         AutomationProperties.AutomationId="SettingsShortcutSearch"
+                                         AutomationProperties.Name="Search shortcuts" />
+                                <TextBlock Text="Filter shortcuts…"
+                                           Foreground="{DynamicResource TdTextSubtleBrush}"
+                                           FontSize="12" Margin="11,0,10,0"
+                                           VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShortcutSearch}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding ShortcutSearch}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
 
                             <ItemsControl ItemsSource="{Binding FilteredShortcuts}"
                                           AutomationProperties.AutomationId="SettingsShortcutsList">
@@ -259,6 +279,8 @@
                                                          FontFamily="{StaticResource TdMonoFont}" FontSize="12"
                                                          MinHeight="32" Padding="8,4" Margin="0,0,6,0"
                                                          VerticalAlignment="Center"
+                                                         KeyDown="ShortcutGestureBox_KeyDown"
+                                                         ToolTip="Type a shortcut (e.g. Ctrl+Alt+G) and press Enter to apply"
                                                          AutomationProperties.Name="{Binding DisplayName, StringFormat='Shortcut for {0}'}" />
 
                                                 <Button Grid.Column="2" Style="{StaticResource TdToolbarButton}"

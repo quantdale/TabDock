@@ -402,7 +402,18 @@ public partial class ContainerWindow : Window
             _settingsChangedHandler = (_, updated) =>
             {
                 if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
-                    Dispatcher.BeginInvoke(new Action(() => ApplyDensity(updated.Appearance.DensityMode)));
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        ApplyDensity(updated.Appearance.DensityMode);
+                        var (preset, ratio, dividerDip) = LayoutPersistenceMapper.ResolveDefaults(
+                            Group.PersistedLayout,
+                            updated.Layout);
+                        _splitController.ConfigureLayoutDefaults(preset, ratio, dividerDip);
+                        if (IsSplitPresented)
+                            LayoutSplitPanes();
+                    }));
+                }
             };
             _settings.SettingsChanged += _settingsChangedHandler;
         }
@@ -1110,12 +1121,7 @@ public partial class ContainerWindow : Window
         _modalElevation.BeginElevatedModal(containerHwnd, _shepherd.RaiseContainerForChrome, ArmClosePromptRaise);
         try
         {
-            result = MessageBox.Show(
-                this,
-                "Do you want to close the grouped applications?\n\nYes = close all apps\nNo = release windows back to standalone",
-                "Close group",
-                MessageBoxButton.YesNoCancel,
-                MessageBoxImage.Question);
+            result = WorkspaceCloseDialog.ShowPrompt(this, _viewModel.Name, _viewModel.Tabs.Count);
         }
         finally
         {
@@ -1577,9 +1583,17 @@ public partial class ContainerWindow : Window
             FrameworkElement? half = null;
             for (DependencyObject? cur = src; cur != null; cur = VisualTreeHelper.GetParent(cur))
             {
-                if (cur is Border { Tag: string tag } b && (tag == "LEFT" || tag == "RIGHT"))
+                if (cur is Border { Tag: string tag } b
+                    && (tag is "LEFT" or "RIGHT" or "SLOT2" or "SLOT3"))
                 {
-                    member = tag == "LEFT" ? composite.Left : composite.Right;
+                    member = tag switch
+                    {
+                        "LEFT" => composite.Left,
+                        "RIGHT" => composite.Right,
+                        "SLOT2" => composite.Third,
+                        "SLOT3" => composite.Fourth,
+                        _ => null,
+                    };
                     half = b;
                     break;
                 }
@@ -1691,7 +1705,15 @@ public partial class ContainerWindow : Window
                 var child = new MenuItem
                 {
                     Header = candidate.Title,
-                    Icon = candidate.Icon,
+                    Icon = candidate.Icon != null
+                        ? new System.Windows.Controls.Image
+                        {
+                            Source = candidate.Icon,
+                            Width = 16,
+                            Height = 16,
+                            Stretch = Stretch.Uniform,
+                        }
+                        : null,
                     Tag = "SPLIT-CANDIDATE",
                     DataContext = candidate,
                 };
@@ -2661,14 +2683,21 @@ public partial class ContainerWindow : Window
         RequestRelayout();
     }
 
+    private void EmptyStateRestore_Click(object sender, RoutedEventArgs e)
+    {
+        RestoreWorkspaceRequested?.Invoke(this, Group);
+    }
+
     private ContextMenu CreateSplitCompositeContextMenu(TabViewModel member)
     {
         var menu = new ContextMenu();
-        var popOut = new MenuItem { Header = "Pop out", Command = member.PopOutCommand };
+        var popOut = new MenuItem { Header = "Undock to desktop", Command = member.PopOutCommand };
         System.Windows.Automation.AutomationProperties.SetAutomationId(popOut, "PopOut");
-        var closeWindow = new MenuItem { Header = "Close window", Command = member.CloseWindowCommand };
+        var closeWindow = new MenuItem { Header = "Close app window", Command = member.CloseWindowCommand };
+        closeWindow.SetResourceReference(Control.ForegroundProperty, "TdDangerBrush");
         System.Windows.Automation.AutomationProperties.SetAutomationId(closeWindow, "CloseWindow");
         menu.Items.Add(popOut);
+        menu.Items.Add(new Separator());
         menu.Items.Add(closeWindow);
         _chromePopups.TrackMenu(menu);
         menu.Closed += TabContextMenu_Closed;
@@ -2692,9 +2721,8 @@ public partial class ContainerWindow : Window
         ContextMenu menu;
         if (selectedItem is SplitCompositeViewModel composite)
         {
-            tab = ReferenceEquals(_splitController.Foreground, composite.Right.Model)
-                ? composite.Right
-                : composite.Left;
+            tab = composite.Members.FirstOrDefault(m => ReferenceEquals(_splitController.Foreground, m.Model))
+                ?? composite.Left;
             placementTarget = item;
             menu = CreateSplitCompositeContextMenu(tab);
         }

@@ -78,6 +78,8 @@ public sealed class SplitCompositeViewModel : ViewModelBase
     public bool FourthIsActive => Fourth?.IsActive ?? false;
     public bool ThirdIsRenaming => Third?.IsRenaming ?? false;
     public bool FourthIsRenaming => Fourth?.IsRenaming ?? false;
+    public bool ThirdIsPinned => Third?.IsPinned ?? false;
+    public bool FourthIsPinned => Fourth?.IsPinned ?? false;
     public string ThirdAutomationName => Third?.AutomationName ?? string.Empty;
     public string FourthAutomationName => Fourth?.AutomationName ?? string.Empty;
     public string ThirdCloseButtonAutomationName => Third?.CloseButtonAutomationName ?? string.Empty;
@@ -163,6 +165,13 @@ public sealed class SplitCompositeViewModel : ViewModelBase
                 OnPropertyChanged(nameof(ThirdIsRenaming));
             else if (ReferenceEquals(sender, Fourth))
                 OnPropertyChanged(nameof(FourthIsRenaming));
+        }
+        else if (e.PropertyName == nameof(TabViewModel.IsPinned))
+        {
+            if (ReferenceEquals(sender, Third))
+                OnPropertyChanged(nameof(ThirdIsPinned));
+            else if (ReferenceEquals(sender, Fourth))
+                OnPropertyChanged(nameof(FourthIsPinned));
         }
     }
 

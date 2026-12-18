@@ -158,12 +158,12 @@
                                 </Grid>
                             </Border>
                             <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                                     <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource TdAccentSoftBrush}" />
                                     <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource TdAccentBrush}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource TdSurfaceHoverBrush}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>

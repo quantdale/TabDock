@@ -30,6 +30,7 @@ public partial class CapturePickerWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         SourceInitialized += (_, _) => WindowChromeTheme.ApplyTheme(this, ThemeService.ActiveTheme);
+        Loaded += (_, _) => SearchBox.Focus();
 
         viewModel.GroupingRequested += OnGroupingRequested;
         viewModel.Canceled += OnCanceled;
