@@ -1248,8 +1248,7 @@ public partial class ContainerWindow : Window
         NativeMethods.EnumWindows((candidate, _) =>
         {
             if (!NativeMethods.IsWindowVisible(candidate)
-                || !string.Equals(NativeMethods.GetClassNameString(candidate), "#32770", StringComparison.Ordinal)
-                || !string.Equals(NativeMethods.GetWindowTextString(candidate), "Close group", StringComparison.Ordinal))
+                || !string.Equals(NativeMethods.GetClassNameString(candidate), "#32770", StringComparison.Ordinal))
             {
                 return true;
             }
@@ -3126,6 +3125,8 @@ public partial class ContainerWindow : Window
         if (newWindow != null && NativeMethods.IsWindow(newWindow.Hwnd))
         {
             LayoutShepherdActiveWindow();
+            if (oldWindow == null && IsLoaded)
+                RequestRelayout(ensureFinalPass: true);
             // Mirror the WM_ACTIVATE reassert and the split-member switch path:
             // an ordinary switch performed while this container already holds
             // the OS foreground (tab click / Ctrl+Tab on active chrome) fires
@@ -3926,7 +3927,28 @@ public partial class ContainerWindow : Window
                 requestedRect: bottomRect);
             if (topSuppressed || bottomSuppressed)
             {
-                if (forceZOrder)
+                // Never leave a hidden or non-suppressed sibling pane blank just
+                // because its partner previously refused its rect.
+                bool positionedSibling = false;
+                if (!topSuppressed && NeedsPanePosition(top, topRect))
+                {
+                    _shepherd.PositionAndShow(top, containerHwnd, topRect);
+                    positionedSibling = true;
+                    if (!ObservedMatches(top.Hwnd, topRect))
+                        MarkRefusingPane(top, topRect);
+                    else
+                        ClearRefusingPane(top);
+                }
+                if (!bottomSuppressed && NeedsPanePosition(bottom, bottomRect))
+                {
+                    _shepherd.PositionAndShow(bottom, containerHwnd, bottomRect);
+                    positionedSibling = true;
+                    if (!ObservedMatches(bottom.Hwnd, bottomRect))
+                        MarkRefusingPane(bottom, bottomRect);
+                    else
+                        ClearRefusingPane(bottom);
+                }
+                if (forceZOrder || positionedSibling)
                     _shepherd.PairVisibleGuestsInOrder(containerHwnd, top, bottom);
                 else
                     _shepherd.PairZOrderBehind(containerHwnd, bottom);
@@ -3979,21 +4001,38 @@ public partial class ContainerWindow : Window
         }
 
         bool anySuppressed = false;
+        bool anyHiddenSibling = false;
+        Span<bool> suppressedFlags = stackalloc bool[orderedPlacements.Count];
         for (int i = 0; i < orderedPlacements.Count; i++)
         {
             GuestPanePlacement p = orderedPlacements[i];
-            if (_paneContainment.ShouldSuppressRepositioning(
-                    p.Guest,
-                    guestCurrentlyVisible: NativeMethods.IsWindowVisible(p.Guest.Hwnd),
-                    requestedRect: p.Rect))
-            {
+            bool visible = NativeMethods.IsWindowVisible(p.Guest.Hwnd);
+            if (!visible)
+                anyHiddenSibling = true;
+            suppressedFlags[i] = _paneContainment.ShouldSuppressRepositioning(
+                p.Guest,
+                guestCurrentlyVisible: visible,
+                requestedRect: p.Rect);
+            if (suppressedFlags[i])
                 anySuppressed = true;
-                break;
-            }
         }
         if (anySuppressed)
         {
-            if (forceZOrder)
+            for (int i = 0; i < orderedPlacements.Count; i++)
+            {
+                if (suppressedFlags[i])
+                    continue;
+                GuestPanePlacement p = orderedPlacements[i];
+                if (NeedsPanePosition(p.Guest, p.Rect))
+                {
+                    _shepherd.PositionAndShow(p.Guest, containerHwnd, p.Rect);
+                    if (!ObservedMatches(p.Guest.Hwnd, p.Rect))
+                        MarkRefusingPane(p.Guest, p.Rect);
+                    else
+                        ClearRefusingPane(p.Guest);
+                }
+            }
+            if (forceZOrder || anyHiddenSibling)
             {
                 var orderedGuests = new CapturedWindow[orderedPlacements.Count];
                 for (int i = 0; i < orderedPlacements.Count; i++)

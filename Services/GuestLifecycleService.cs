@@ -149,16 +149,17 @@ public sealed class GuestLifecycleService
             return;
         if (!NativeMethods.IsWindow(hwnd))
             return; // EVENT_OBJECT_DESTROY owns this case.
-        // A hide event is posted to the UI thread because the WinEvent callback
-        // cannot mutate WPF state directly. A guest can be re-shown by a
-        // synchronous activation/reassert path before this queued event runs;
-        // in that case the current visibility is no longer evidence that the
-        // original hide was transient. Preserve the native observation from
-        // the callback and only apply the current-visibility filter when the
-        // callback did not observe a hidden state.
-        bool wasHiddenAtCallback = visibleAtCallback == false;
-        if (!wasHiddenAtCallback && NativeMethods.IsWindowVisible(hwnd))
-            return; // Transient hide; the window is visible again.
+        // If the window is currently visible at UI dispatch time, it either
+        // transiently hid-and-reshowed itself (e.g. Electron/DPI recreation) or
+        // was already re-presented. Never call RemoveDeadMember(show: false)
+        // which would issue SW_HIDE on a live visible window; keep the tab
+        // attached and reconcile layout instead.
+        if (NativeMethods.IsWindowVisible(hwnd))
+        {
+            if (visibleAtCallback == false)
+                _log.Log($"WinEvent: captured window 0x{hwnd.ToInt64():X} transiently hid and re-showed before UI dispatch; retaining tab.");
+            return;
+        }
 
         // A hide arriving while the container itself is minimized is treated
         // as part of the minimize transition even without a consumable
@@ -492,10 +493,11 @@ public sealed class GuestLifecycleService
 
         if (group.Members.Count == 0)
         {
-            // Close the container for the empty group.
+            // Close the container for the empty group. Leave _containers removal
+            // to App.OnContainerClosed so every ContainerWindow event handler is
+            // cleanly unsubscribed.
             if (_containers.TryGetValue(group.Id, out var emptyContainer))
             {
-                _containers.Remove(group.Id);
                 try { emptyContainer.Close(); }
                 catch (Exception ex) { _log.LogException("Close empty container", ex); }
             }

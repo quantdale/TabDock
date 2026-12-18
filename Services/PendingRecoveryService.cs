@@ -131,10 +131,26 @@ internal static class PendingRecoveryService
     {
         PendingRecoveryCatalog catalog = Discover(directory);
         int pendingFileCount = catalog.Files.Count(file => file.HasUnresolvedEvidence);
+        int corruptJournalCount = CountQuarantinedCorruptJournals(catalog.Directory);
         return new PendingRecoveryAttention(
             pendingFileCount,
             InspectionFailed: catalog.Error != null,
-            catalog.Error);
+            catalog.Error,
+            corruptJournalCount);
+    }
+
+    private static int CountQuarantinedCorruptJournals(string directory)
+    {
+        try
+        {
+            if (!Directory.Exists(directory))
+                return 0;
+            return Directory.GetFiles(directory, "hidden-windows.json.corrupt.*").Length;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     internal static string FormatDiscovery(string? directory = null)
@@ -2136,14 +2152,17 @@ internal sealed class PendingRecoveryCatalog
 internal readonly record struct PendingRecoveryAttention(
     int PendingFileCount,
     bool InspectionFailed,
-    string? InspectionError)
+    string? InspectionError,
+    int QuarantinedCorruptJournalCount = 0)
 {
-    public bool HasAttention => PendingFileCount > 0 || InspectionFailed;
+    public bool HasAttention => PendingFileCount > 0 || InspectionFailed || QuarantinedCorruptJournalCount > 0;
 
     public string SummaryText => PendingFileCount switch
     {
         1 => "Recovery attention required — 1 pending recovery item was found.",
         > 1 => $"Recovery attention required — {PendingFileCount} pending recovery items were found.",
+        _ when QuarantinedCorruptJournalCount == 1 => "Recovery attention required — 1 corrupt recovery journal was quarantined; check if any hidden windows remain.",
+        _ when QuarantinedCorruptJournalCount > 1 => $"Recovery attention required — {QuarantinedCorruptJournalCount} corrupt recovery journals were quarantined; check if any hidden windows remain.",
         _ => "Recovery attention required — pending recovery evidence could not be fully inspected.",
     };
 }

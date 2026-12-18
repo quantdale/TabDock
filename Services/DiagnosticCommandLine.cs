@@ -15,6 +15,7 @@ public enum DiagnosticCommandKind
     SelfTestNativeAbi,
     PendingRecovery,
     RecoverPending,
+    Rescue,
     ValidationStorageProbe,
 }
 
@@ -46,6 +47,7 @@ public static class DiagnosticCommandLine
             "--selftest-native-abi" => DiagnosticCommandKind.SelfTestNativeAbi,
             "--pending-recovery" => DiagnosticCommandKind.PendingRecovery,
             "--recover-pending" => DiagnosticCommandKind.RecoverPending,
+            "--rescue" or "--recover" => DiagnosticCommandKind.Rescue,
             // Qualification-only read-only storage proof (A02): runs the same
             // bootstrap storage validation as a mutating child and prints a
             // machine-readable effective-root/run/candidate report. It creates
@@ -79,6 +81,7 @@ public static class DiagnosticCommandLine
             && kind is DiagnosticCommandKind.Version
                 or DiagnosticCommandKind.SelfTestNativeAbi
                 or DiagnosticCommandKind.RecoverPending
+                or DiagnosticCommandKind.Rescue
                 or DiagnosticCommandKind.ValidationStorageProbe)
         {
             error = $"--output is not supported for {values[0]}";
@@ -167,6 +170,19 @@ public static class DiagnosticCommandLine
                         ConsoleSession interactiveSession = session!;
                         using (interactiveSession)
                             return PendingRecoveryService.RunInteractive(interactiveSession.Input, interactiveSession.Output);
+                    }
+                case DiagnosticCommandKind.Rescue:
+                    if (!ProductMutationLease.TryAcquire(out ProductMutationLease? rescueLease))
+                    {
+                        Write("Orphan window rescue refused: another TabDock instance is running. Use TabDock's 'Emergency Undock All' action or exit TabDock first.");
+                        return 3;
+                    }
+                    using (rescueLease!)
+                    using (var rescueLog = new LoggingService())
+                    {
+                        WindowShepherdService.RescueOrphanedWindows(rescueLog);
+                        Write("TabDock orphan window rescue completed. Check logs for details if any legacy .pending recovery files remain.");
+                        return 0;
                     }
                 default:
                     return 0;

@@ -456,6 +456,16 @@ public static partial class NativeMethods
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, uint dwAttribute, out bool pvAttribute, uint cbAttribute);
 
+    /// <summary>
+    /// Returns true when DWM reports <c>DWMWA_CLOAKED</c> non-zero (suspended UWP
+    /// shell windows or windows living on another Virtual Desktop). Minimized
+    /// normal Win32 windows on the active desktop are not cloaked.
+    /// </summary>
+    public static bool IsWindowCloaked(IntPtr hwnd)
+        => hwnd != IntPtr.Zero
+            && DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out bool cloaked, sizeof(uint)) == 0
+            && cloaked;
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, uint dwAttribute, ref int pvAttribute, uint cbAttribute);
 
@@ -665,6 +675,8 @@ public static partial class NativeMethods
     public const uint VK_OEM_4 = 0xDB;
     public const uint VK_OEM_6 = 0xDD;
     public const uint VK_MENU = 0x12;
+    /// <summary>Unassigned virtual key used to mask Alt/menu-bar activation in SendInput nudges.</summary>
+    public const uint VK_MENU_MASK = 0xE8;
     public const int ERROR_HOTKEY_ALREADY_REGISTERED = 1409;
     public const int ASFW_ANY = -1;
     public const uint ATTACH_PARENT_PROCESS = 0xFFFFFFFF;

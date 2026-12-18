@@ -507,6 +507,12 @@ public sealed class WindowShepherdService
             error = "The window no longer exists.";
             return null;
         }
+        if (NativeMethods.IsWindowCloaked(hwnd))
+        {
+            error = "Cannot capture a cloaked or hidden desktop window.";
+            _log.Log($"SHEPHERD[capture-blocked] HWND 0x{hwnd.ToInt64():X}: window is DWM-cloaked.");
+            return null;
+        }
         if (_captureApi.GetPendingRecoveryToken(hwnd) != IntPtr.Zero)
         {
             error = "Cannot capture a window carrying a pending-recovery transaction token.";
@@ -786,10 +792,12 @@ public sealed class WindowShepherdService
                 out bool tokenInstalled,
                 out bool closeNonceInstalled))
         {
+            bool tokenCleaned = true;
             if (tokenInstalled
                 && _captureApi.GetCaptureIdentityToken(hwnd) == identityTokenValue
                 && !_identityApi.RemoveCaptureIdentityToken(hwnd, identityTokenValue))
             {
+                tokenCleaned = false;
                 _log.Log($"SHEPHERD[identity-token] token cleanup failed after capture-boundary rejection for 0x{hwnd.ToInt64():X}; future capture remains fail-closed.");
             }
 
@@ -798,9 +806,16 @@ public sealed class WindowShepherdService
                 _log.Log($"SHEPHERD[released-close-nonce] nonce cleanup failed after capture-boundary rejection for 0x{hwnd.ToInt64():X}.");
             }
 
-            bool journalCleared = captureFailure != WindowIdentityResult.Unverifiable && JournalClear(cw);
+            // TryCompleteCaptureAfterJournal never mutates DWM transitions before
+            // returning false. Whenever the token was never installed or was
+            // cleanly removed, clear the aborted journal entry so no zombie
+            // record lingers in hidden-windows.json or the durable-token set.
+            bool canClearJournal = !tokenInstalled || tokenCleaned;
+            bool journalCleared = canClearJournal && JournalClear(cw);
+            if (journalCleared)
+                _durablyJournaledCaptureTokens.Remove(cw.WindowIdentityToken);
             UnregisterCapturedIdentity(cw);
-            if (captureFailure != WindowIdentityResult.Unverifiable && !journalCleared)
+            if (canClearJournal && !journalCleared)
                 _log.Log($"SHEPHERD[capture-blocked] HWND 0x{hwnd.ToInt64():X}: capture identity failed but journal cleanup was not proven.");
             error = captureFailure == WindowIdentityResult.Mismatch
                 ? "The window changed identity before capture presentation could begin."
@@ -1585,7 +1600,7 @@ public sealed class WindowShepherdService
             }
 
             if (needsRestore && !RestoreForMutation(pane.Guest, "position-split"))
-                return;
+                continue;
 
             readyPanes.Add(pane);
         }
@@ -2169,7 +2184,8 @@ public sealed class WindowShepherdService
 
         IntPtr previous = NativeMethods.GetWindow(containerHwnd, NativeMethods.GW_HWNDPREV);
         int probes = 0;
-        while (previous != IntPtr.Zero && !NativeMethods.IsWindowVisible(previous))
+        while (previous != IntPtr.Zero
+            && (!NativeMethods.IsWindowVisible(previous) || IsGuestOwnedPopup(previous, guestHwnd)))
         {
             if (++probes >= ZOrder.MaximumTraversalSteps)
                 return false;
@@ -2177,6 +2193,17 @@ public sealed class WindowShepherdService
         }
 
         return previous == guestHwnd;
+    }
+
+    private static bool IsGuestOwnedPopup(IntPtr candidateHwnd, IntPtr guestHwnd)
+    {
+        if (candidateHwnd == IntPtr.Zero || candidateHwnd == guestHwnd)
+            return false;
+        IntPtr directOwner = NativeMethods.GetWindow(candidateHwnd, NativeMethods.GW_OWNER);
+        if (directOwner == guestHwnd)
+            return true;
+        IntPtr rootOwner = NativeMethods.GetAncestor(candidateHwnd, NativeMethods.GA_ROOTOWNER);
+        return rootOwner == guestHwnd;
     }
 
     /// <summary>
@@ -2319,10 +2346,10 @@ public sealed class WindowShepherdService
         if (!fg && NativeMethods.GetForegroundWindow() != window.Hwnd)
         {
             // Windows' focus-stealing guard can still reject this even though
-            // the container just legitimately activated (the WM_ACTIVATE that
-            // triggers this call). A benign key-up is the standard,
-            // documented way to (re-)grant this process foreground-change
-            // rights before retrying once.
+            // the container just legitimately activated. Send a single atomic
+            // menu-masked key nudge (VK_MENU_MASK down/up immediately before
+            // VK_MENU up) which unlocks SetForegroundWindow across processes
+            // without activating classic or Electron menu bars.
             SendBenignKeyNudge();
             if (!IsCurrentMutationGeneration(window, mutationGatePrefix + "-retry"))
                 return ForegroundGrantOutcome.StaleMidSequence;
@@ -2395,19 +2422,51 @@ public sealed class WindowShepherdService
 
     private static void SendBenignKeyNudge()
     {
-        var input = new NativeMethods.INPUT
-        {
-            type = NativeMethods.INPUT_KEYBOARD,
-            u = new NativeMethods.INPUTUNION
+        // Send an unassigned menu-mask key (VK_MENU_MASK = 0xE8) down+up
+        // immediately before VK_MENU keyup in one atomic SendInput batch.
+        // Because a non-Alt key occurs before Alt release, Windows suppresses
+        // classic/Electron menu-bar activation while still clearing the
+        // cross-process SetForegroundWindow foreground lock.
+        NativeMethods.INPUT[] maskedAlt =
+        [
+            new NativeMethods.INPUT
             {
-                ki = new NativeMethods.KEYBDINPUT
+                type = NativeMethods.INPUT_KEYBOARD,
+                u = new NativeMethods.INPUTUNION
                 {
-                    wVk = (ushort)NativeMethods.VK_MENU,
-                    dwFlags = NativeMethods.KEYEVENTF_KEYUP,
+                    ki = new NativeMethods.KEYBDINPUT
+                    {
+                        wVk = (ushort)NativeMethods.VK_MENU_MASK,
+                        dwFlags = 0,
+                    },
                 },
             },
-        };
-        NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf<NativeMethods.INPUT>());
+            new NativeMethods.INPUT
+            {
+                type = NativeMethods.INPUT_KEYBOARD,
+                u = new NativeMethods.INPUTUNION
+                {
+                    ki = new NativeMethods.KEYBDINPUT
+                    {
+                        wVk = (ushort)NativeMethods.VK_MENU_MASK,
+                        dwFlags = NativeMethods.KEYEVENTF_KEYUP,
+                    },
+                },
+            },
+            new NativeMethods.INPUT
+            {
+                type = NativeMethods.INPUT_KEYBOARD,
+                u = new NativeMethods.INPUTUNION
+                {
+                    ki = new NativeMethods.KEYBDINPUT
+                    {
+                        wVk = (ushort)NativeMethods.VK_MENU,
+                        dwFlags = NativeMethods.KEYEVENTF_KEYUP,
+                    },
+                },
+            },
+        ];
+        NativeMethods.SendInput((uint)maskedAlt.Length, maskedAlt, Marshal.SizeOf<NativeMethods.INPUT>());
     }
 
     /// <summary>
@@ -2845,6 +2904,9 @@ public sealed class WindowShepherdService
     private static HiddenWindowEntry ToJournalEntry(CapturedWindow window)
     {
         NativeMethods.WINDOWPLACEMENT placement = window.OriginalPlacement;
+        NativeMethods.RECT normalBounds = window.HasValidPlacement
+            ? placement.rcNormalPosition
+            : window.OriginalBounds;
         return new HiddenWindowEntry
         {
             Hwnd = window.Hwnd.ToInt64(),
@@ -2862,10 +2924,10 @@ public sealed class WindowShepherdService
             OriginalMinPositionY = placement.ptMinPosition.y,
             OriginalMaxPositionX = placement.ptMaxPosition.x,
             OriginalMaxPositionY = placement.ptMaxPosition.y,
-            OriginalNormalLeft = placement.rcNormalPosition.left,
-            OriginalNormalTop = placement.rcNormalPosition.top,
-            OriginalNormalRight = placement.rcNormalPosition.right,
-            OriginalNormalBottom = placement.rcNormalPosition.bottom,
+            OriginalNormalLeft = normalBounds.left,
+            OriginalNormalTop = normalBounds.top,
+            OriginalNormalRight = normalBounds.right,
+            OriginalNormalBottom = normalBounds.bottom,
             HasOriginalTransitionsState = window.HasOriginalTransitionsState,
             OriginalTransitionsDisabled = window.OriginalTransitionsDisabled,
         };

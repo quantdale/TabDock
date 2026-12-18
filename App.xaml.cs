@@ -152,6 +152,12 @@ public partial class App : Application
             }
             RuntimeTelemetry.Instance.AutoPersistEnabled = true;
 
+            // Run orphan-window rescue immediately after acquiring the
+            // single-instance lease — before Settings/Theme/Templates/WPF chrome
+            // initialization — so an early startup failure can never strand
+            // windows hidden by a prior crashed session.
+            WindowShepherdService.RescueOrphanedWindows(_log);
+
             // Remove orphaned atomic-write temp files on post-paint background
             // priority below rather than blocking first paint; safety-critical
             // single-instance lease, orphan rescue, and state restore remain
@@ -200,7 +206,6 @@ _shepherd.HideProvenance = hideProvenance;
             // The hooks observe the whole desktop, so they only earn their cost
             // while something is actually captured (PERF25-03).
             _groups.MonitoringNeededChanged += (_, _) => SyncWinEventMonitor();
-            WindowShepherdService.RescueOrphanedWindows(_log);
             _groups.RestoreState();
 
             _mainViewModel = new MainViewModel(_groups, _templates);
@@ -1727,7 +1732,7 @@ _shepherd.HideProvenance = hideProvenance;
             window.RestoreWorkspaceRequested += OnContainerRestoreWorkspaceRequested;
             window.TabTransferRequested += OnContainerTabTransferRequested;
             window.TabActivationRequested += OnContainerTabActivationRequested;
-            window.Closed += (_, _) => OnContainerClosed(group.Id, window);
+            window.Closed += (_, _) => OnContainerClosed(group.Id, window, vm);
             // Register before Show: WPF can synchronously raise lifecycle
             // events while a window is being shown. A Closed callback must see
             // the same instance in the registry, or a just-closed window can
@@ -1773,6 +1778,7 @@ _shepherd.HideProvenance = hideProvenance;
                 registered.TabActivationRequested -= OnContainerTabActivationRequested;
                 _containers.Remove(group.Id);
             }
+            vm.MemberManuallyDetachedOrClosed -= OnMemberManuallyDetachedOrClosed;
             vm.Detach();
             throw;
         }
@@ -1781,14 +1787,16 @@ _shepherd.HideProvenance = hideProvenance;
         return window!;
     }
 
-    private void OnContainerClosed(Guid groupId, ContainerWindow closedWindow)
+    private void OnContainerClosed(Guid groupId, ContainerWindow closedWindow, GroupViewModel vm)
     {
+        vm.MemberManuallyDetachedOrClosed -= OnMemberManuallyDetachedOrClosed;
         if (_containers.TryGetValue(groupId, out ContainerWindow? registered)
             && ReferenceEquals(registered, closedWindow))
         {
             registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
             registered.NewGroupRequested -= OnContainerNewGroupRequested;
             registered.DashboardRequested -= OnContainerDashboardRequested;
+            registered.SettingsRequested -= OnOpenSettingsRequested;
             registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
             registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
             registered.TabTransferRequested -= OnContainerTabTransferRequested;
