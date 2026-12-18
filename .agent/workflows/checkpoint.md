@@ -1,6 +1,6 @@
 # Checkpoint workflow
 
-Update `.agent/STATE.md` when a meaningful unit of work completes, an investigation concludes, an architectural decision is made, validation changes, a blocker or strategy change appears, before likely context compaction, before handoff, or before ending an incomplete session.
+Update `.agent/LOCAL_STATE.md` when a meaningful unit of work completes, an investigation concludes, an architectural decision is made, validation changes, a blocker or strategy change appears, before likely context compaction, before handoff, or before ending an incomplete session.
 
 The checkpoint must state:
 
