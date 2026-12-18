@@ -204,7 +204,7 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
         CancelCommand = new RelayCommand(_ => Canceled?.Invoke(this, EventArgs.Empty));
         SelectAllVisibleCommand = new RelayCommand(
             _ => SelectAllVisible(),
-            _ => _filteredWindows.Any(w => !w.IsSelected));
+            _ => _filteredWindows.Any(w => w.IsCapturable && !w.IsSelected));
         ClearSelectionCommand = new RelayCommand(
             _ => ClearSelection(),
             _ => HasSelection);
@@ -315,28 +315,43 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
                         exe = _icons.GetProcessImagePath(pid);
                         processImagePathCache[pid] = exe;
                     }
-                    if (string.IsNullOrWhiteSpace(exe))
-                    {
-                        elevatedSkipped++;
+
+                    if (NativeMethods.IsPhantomApplicationFrameHost(hwnd, className, exe))
                         return true;
+
+                    bool isElevatedBlocked = NativeMethods.IsHigherIntegrityThanCurrentProcess(pid);
+
+                    if (!isElevatedBlocked && string.IsNullOrWhiteSpace(exe))
+                    {
+                        isElevatedBlocked = true;
                     }
 
                     // Shepherd requires a process-instance identity before it
-                    // can durably admit a guest. Do not offer a row that can
-                    // never pass that authoritative gate, and never treat an
-                    // inaccessible process as a wildcard identity.
+                    // can durably admit a guest. Elevated/UIPI windows stay
+                    // visible in the list with an explicit "Admin (Elevated)"
+                    // badge and disabled checkbox rather than failing mid-capture.
                     if (!processStartCache.TryGetValue(pid, out long processStart))
                     {
                         processStart = NativeMethods.GetProcessStartTimeUtcTicks(pid);
                         processStartCache[pid] = processStart;
                     }
-                    if (processStart == 0)
+                    if (!isElevatedBlocked && processStart == 0)
                     {
-                        elevatedSkipped++;
-                        return true;
+                        isElevatedBlocked = true;
                     }
 
-                    var info = new WindowInfo(hwnd, pid, className, title, exe, threadId, processStart);
+                    if (isElevatedBlocked)
+                        elevatedSkipped++;
+
+                    var info = new WindowInfo(
+                        hwnd,
+                        pid,
+                        className,
+                        title,
+                        exe ?? string.Empty,
+                        threadId,
+                        processStart,
+                        isElevatedBlocked);
                     AddCandidate(info, previouslySelected, uncachedIcons, ref candidates);
                     return true;
                 }
@@ -424,7 +439,10 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
         try
         {
             foreach (WindowInfo row in _filteredWindows)
-                row.IsSelected = true;
+            {
+                if (row.IsCapturable)
+                    row.IsSelected = true;
+            }
         }
         finally
         {
@@ -721,11 +739,22 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
         public string Title { get; }
         public string ExePath { get; }
         public string ProcessDisplayName { get; }
+        public bool IsElevatedBlocked { get; }
+        public bool IsCapturable => !IsElevatedBlocked;
+        public string ElevatedBadgeText => IsElevatedBlocked ? "Admin (Elevated)" : string.Empty;
+        public string CaptureRowToolTip => IsElevatedBlocked
+            ? "Running as Administrator — run TabDock as administrator to capture this window"
+            : Title;
 
         public bool IsSelected
         {
             get => _isSelected;
-            set => SetProperty(ref _isSelected, value);
+            set
+            {
+                if (IsElevatedBlocked && value)
+                    return;
+                SetProperty(ref _isSelected, value);
+            }
         }
 
         public ImageSource? Icon
@@ -741,7 +770,8 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
             string title,
             string? exePath,
             uint windowThreadId = 0,
-            long processStartTimeUtcTicks = 0)
+            long processStartTimeUtcTicks = 0,
+            bool isElevatedBlocked = false)
         {
             Hwnd = hwnd;
             ProcessId = processId;
@@ -750,10 +780,13 @@ public sealed class CapturePickerViewModel : ViewModelBase, IDisposable
             ClassName = className;
             Title = title;
             ExePath = exePath ?? string.Empty;
+            IsElevatedBlocked = isElevatedBlocked;
             string fileName = string.IsNullOrWhiteSpace(ExePath)
                 ? string.Empty
                 : System.IO.Path.GetFileName(ExePath);
-            ProcessDisplayName = string.IsNullOrWhiteSpace(fileName) ? ExePath : fileName;
+            ProcessDisplayName = string.IsNullOrWhiteSpace(fileName)
+                ? (isElevatedBlocked ? "Elevated process" : ExePath)
+                : fileName;
         }
 
         public WindowCaptureTarget ToCaptureTarget()

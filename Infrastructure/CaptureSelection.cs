@@ -42,7 +42,7 @@ public static class CaptureSelection
             || item.DataContext is not CapturePickerViewModel.WindowInfo candidate)
             return;
 
-        if (!e.IsRepeat)
+        if (!e.IsRepeat && candidate.IsCapturable)
             candidate.IsSelected = !candidate.IsSelected;
         e.Handled = true;
     }
@@ -73,6 +73,11 @@ public static class CaptureSelection
         }
 
         item.Focus();
+        if (!candidate.IsCapturable)
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.ClickCount >= 2)
         {
             candidate.IsSelected = true;

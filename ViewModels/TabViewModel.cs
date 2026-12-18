@@ -51,6 +51,14 @@ public sealed class TabViewModel : ViewModelBase
         set => SetProperty(ref _icon, value);
     }
 
+    public ImageSource? PreviewSnapshot => Model.PreviewSnapshot;
+
+    public bool HasPreviewSnapshot => Model.PreviewSnapshot != null;
+
+    public string PreviewStatusLabel => Model.WasCapturedMinimized && Model.PreviewSnapshot == null
+        ? "Minimized"
+        : string.Empty;
+
     public ICommand PopOutCommand { get; }
     public ICommand CloseWindowCommand { get; }
 

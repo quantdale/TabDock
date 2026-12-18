@@ -1015,9 +1015,29 @@ public static partial class NativeMethods
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
     }
 
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern IntPtr GetSidSubAuthorityCount(IntPtr pSid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
+
     public enum TOKEN_INFORMATION_CLASS
     {
         TokenElevation = 20,
+        TokenIntegrityLevel = 25,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SID_AND_ATTRIBUTES
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TOKEN_MANDATORY_LABEL
+    {
+        public SID_AND_ATTRIBUTES Label;
     }
 
     // -------------------------------------------------------------------------
@@ -1205,6 +1225,133 @@ public static partial class NativeMethods
     public static bool IsCurrentProcessElevated(out bool elevated)
     {
         return IsProcessElevated(GetCurrentProcessId(), out elevated);
+    }
+
+    private static readonly uint s_currentProcessIntegrityRid =
+        TryGetProcessIntegrityLevel(CurrentProcessId, out uint rid) ? rid : 0x2000u;
+
+    public static bool TryGetProcessIntegrityLevel(uint pid, out uint integrityRid)
+    {
+        integrityRid = 0;
+        if (pid == 0)
+            return false;
+
+        IntPtr hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProcess == IntPtr.Zero)
+            return false;
+        try
+        {
+            if (!OpenProcessToken(hProcess, TOKEN_QUERY, out IntPtr hToken))
+                return false;
+            try
+            {
+                uint len = 0;
+                GetTokenInformation(hToken, TOKEN_INFORMATION_CLASS.TokenIntegrityLevel, IntPtr.Zero, 0, out len);
+                if (len == 0)
+                    return false;
+
+                IntPtr buf = Marshal.AllocHGlobal((int)len);
+                try
+                {
+                    if (!GetTokenInformation(hToken, TOKEN_INFORMATION_CLASS.TokenIntegrityLevel, buf, len, out _))
+                        return false;
+
+                    var label = Marshal.PtrToStructure<TOKEN_MANDATORY_LABEL>(buf);
+                    if (label.Label.Sid == IntPtr.Zero)
+                        return false;
+
+                    IntPtr countPtr = GetSidSubAuthorityCount(label.Label.Sid);
+                    if (countPtr == IntPtr.Zero)
+                        return false;
+
+                    byte subAuthorityCount = Marshal.ReadByte(countPtr);
+                    if (subAuthorityCount == 0)
+                        return false;
+
+                    IntPtr ridPtr = GetSidSubAuthority(label.Label.Sid, (uint)(subAuthorityCount - 1));
+                    if (ridPtr == IntPtr.Zero)
+                        return false;
+
+                    integrityRid = unchecked((uint)Marshal.ReadInt32(ridPtr));
+                    return true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buf);
+                }
+            }
+            finally
+            {
+                CloseHandle(hToken);
+            }
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            CloseHandle(hProcess);
+        }
+    }
+
+    /// <summary>
+    /// Detects whether <paramref name="pid"/> runs at a higher UIPI integrity level
+    /// or elevated token than TabDock's current process. Returns true when a UIPI
+    /// boundary blocks standard-user TabDock from controlling the window.
+    /// </summary>
+    public static bool IsHigherIntegrityThanCurrentProcess(uint pid)
+    {
+        if (pid == 0 || pid == CurrentProcessId)
+            return false;
+
+        IsCurrentProcessElevated(out bool selfElevated);
+        if (selfElevated)
+            return false;
+
+        if (TryGetProcessIntegrityLevel(pid, out uint targetRid) && targetRid > s_currentProcessIntegrityRid)
+            return true;
+
+        bool elevCheckOk = IsProcessElevated(pid, out bool targetElevated);
+        if (!elevCheckOk)
+            return true;
+
+        return targetElevated;
+    }
+
+    /// <summary>
+    /// Returns true when <paramref name="hwnd"/> is a suspended/preloaded phantom
+    /// <c>ApplicationFrameHost.exe</c> (<c>ApplicationFrameWindow</c>) shell that
+    /// does not currently host an active, visible, uncloaked UWP <c>CoreWindow</c>.
+    /// Active UWP windows return false so they remain capturable.
+    /// </summary>
+    public static bool IsPhantomApplicationFrameHost(IntPtr hwnd, string? className, string? exePath)
+    {
+        bool isFrameClass = string.Equals(className, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase);
+        bool isFrameExe = !string.IsNullOrWhiteSpace(exePath)
+            && string.Equals(System.IO.Path.GetFileName(exePath), "ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
+        if (!isFrameClass && !isFrameExe)
+            return false;
+
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+            return true;
+
+        bool hasActiveCoreWindow = false;
+        EnumChildWindows(hwnd, (child, _) =>
+        {
+            if (IsWindowVisible(child) && !IsWindowCloaked(child))
+            {
+                string? childClass = GetClassNameString(child);
+                if (string.Equals(childClass, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasActiveCoreWindow = true;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        return !hasActiveCoreWindow;
     }
 
     [DllImport("psapi.dll", SetLastError = true)]

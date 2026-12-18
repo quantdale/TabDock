@@ -539,6 +539,12 @@ public sealed partial class WindowShepherdService
             error = "Could not verify the window's class identity.";
             return null;
         }
+        if (NativeMethods.IsPhantomApplicationFrameHost(hwnd, initialClass, _identityApi.GetProcessImagePath(pid)))
+        {
+            error = "Cannot capture a suspended or empty ApplicationFrameHost shell window.";
+            _log.Log($"SHEPHERD[capture-blocked] HWND 0x{hwnd.ToInt64():X}: phantom ApplicationFrameHost shell.");
+            return null;
+        }
 
         bool checkOk = NativeMethods.IsProcessElevated(pid, out bool targetElevated, out string? elevError);
         if (!checkOk)
@@ -825,6 +831,7 @@ public sealed partial class WindowShepherdService
         }
 
         _log.Log($"Shepherd-captured 0x{hwnd.ToInt64():X} ({cw.OriginalTitle}) without reparenting; guest={NativeMethods.DescribeWindow(hwnd)}");
+        GuestPreviewSnapshotService.CapturePreviewIfVisible(cw);
         return cw;
     }
 
@@ -1580,6 +1587,10 @@ public sealed partial class WindowShepherdService
                 ? WindowHideOutcome.TargetGoneOrRecycled
                 : WindowHideOutcome.RecoveryPending;
         }
+
+        // Capture a non-blank frozen preview frame BEFORE SW_HIDE hides the guest
+        // (skipped automatically if hung, iconic, or already invisible).
+        GuestPreviewSnapshotService.CapturePreviewIfVisible(window);
 
         // If the guest is currently hung, use ShowWindowAsync(SW_HIDE) so
         // switching away to a healthy tab never blocks TabDock's UI thread.

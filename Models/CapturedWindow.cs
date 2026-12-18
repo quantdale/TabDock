@@ -85,6 +85,12 @@ public sealed class CapturedWindow
 
     public bool OriginalTransitionsDisabled { get; set; }
 
+    /// <summary>Last verified non-blank frozen preview snapshot captured before SW_HIDE.</summary>
+    public System.Windows.Media.ImageSource? PreviewSnapshot { get; set; }
+
+    /// <summary>True when the guest was minimized/iconic at the time of capture or preview check.</summary>
+    public bool WasCapturedMinimized { get; set; }
+
     public string DisplayLabel => string.IsNullOrWhiteSpace(CustomLabel) ? OriginalTitle : CustomLabel;
 
     public override string ToString() => $"{DisplayLabel} (0x{Hwnd.ToInt64():X})";

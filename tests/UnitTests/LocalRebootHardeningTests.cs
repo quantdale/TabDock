@@ -152,6 +152,59 @@ public sealed class LocalRebootHardeningTests
     }
 
     [Fact]
+    public void GuestPreviewSnapshot_RejectsPureBlackAndTransparentFrames_AcceptsRenderedContent()
+    {
+        const int w = 32, h = 32, stride = w * 4;
+
+        // Pure black opaque frame (R=G=B=0, A=255) -> rejected
+        byte[] pureBlack = new byte[stride * h];
+        for (int i = 3; i < pureBlack.Length; i += 4)
+            pureBlack[i] = 255;
+        Assert.True(GuestPreviewSnapshotService.IsFrameBlankOrPureBlack(pureBlack, w, h, stride));
+
+        // Fully transparent frame (R=G=B=255, A=0) -> rejected
+        byte[] transparent = new byte[stride * h];
+        for (int i = 0; i < transparent.Length; i += 4)
+        {
+            transparent[i] = 255;
+            transparent[i + 1] = 255;
+            transparent[i + 2] = 255;
+            transparent[i + 3] = 0;
+        }
+        Assert.True(GuestPreviewSnapshotService.IsFrameBlankOrPureBlack(transparent, w, h, stride));
+
+        // Non-blank rendered frame -> accepted
+        byte[] rendered = new byte[stride * h];
+        for (int i = 0; i < rendered.Length; i += 4)
+        {
+            rendered[i] = 48;
+            rendered[i + 1] = 36;
+            rendered[i + 2] = 24;
+            rendered[i + 3] = 255;
+        }
+        Assert.False(GuestPreviewSnapshotService.IsFrameBlankOrPureBlack(rendered, w, h, stride));
+    }
+
+    [Fact]
+    public void CapturePickerWindowInfo_ElevatedBlockedRow_CannotBeSelectedAndShowsBadge()
+    {
+        var elevated = new TabDock.ViewModels.CapturePickerViewModel.WindowInfo(
+            new IntPtr(0x9999),
+            999,
+            "ConsoleWindowClass",
+            "Administrator: Command Prompt",
+            @"C:\Windows\System32\cmd.exe",
+            isElevatedBlocked: true);
+
+        Assert.True(elevated.IsElevatedBlocked);
+        Assert.False(elevated.IsCapturable);
+        Assert.Equal("Admin (Elevated)", elevated.ElevatedBadgeText);
+
+        elevated.IsSelected = true;
+        Assert.False(elevated.IsSelected);
+    }
+
+    [Fact]
     public void CapturePickerWindowInfo_ExposesProcessDisplayNameFromFullExePath()
     {
         var info = new TabDock.ViewModels.CapturePickerViewModel.WindowInfo(
