@@ -304,7 +304,7 @@ public sealed class SettingsViewModel : ViewModelBase
             if (_startup == null || _startup.IsBlockedByValidationRoot)
                 return;
 
-            if (_startup.SetRegistered(value, out string? error))
+            if (_startup.SetRegistered(value, startMinimizedToTray: true, out string? error))
             {
                 SetProperty(ref _runAtStartup, value);
                 StatusMessage = string.Empty;

@@ -240,11 +240,24 @@ _shepherd.HideProvenance = hideProvenance;
             };
             _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
             InitializeSystemTrayIfApplicable();
+            StartupOptions startupOptions = StartupOptions.Parse(e.Args);
+            PendingRecoveryAttention initialRecoveryAttention = startupOptions.StartMinimizedToTray
+                ? PendingRecoveryService.GetLauncherAttention()
+                : default;
+            bool hasStorageWarning = !_log.IsFileBacked
+                || !_persistence.IsStorageAvailable
+                || !_shepherd.RecoveryJournalStorageAvailable;
+            bool startQuietlyInTray = startupOptions.StartMinimizedToTray
+                && _trayIcon is { IsActive: true }
+                && !initialRecoveryAttention.HasAttention
+                && !hasStorageWarning;
+
             _startupFirstPaintTracker = new StartupFirstPaintTracker(
                 RuntimeTelemetry.Instance,
                 message => _log.Log(message),
                 () => RuntimeTelemetry.Instance.PersistSnapshotInBackground());
-            _startupFirstPaintTracker.ObserveWindow(_mainWindow);
+            if (!startQuietlyInTray)
+                _startupFirstPaintTracker.ObserveWindow(_mainWindow);
             _hotkey.HotkeyPressed += (_, _) => OnCaptureRequested(this, EventArgs.Empty);
             _hotkey.DockActiveWindowHotkeyPressed += (_, _) => OnDockActiveWindowRequested();
             _hotkey.QuickSwitcherHotkeyPressed += (_, _) => OnGlobalQuickSwitcherRequested();
@@ -252,37 +265,45 @@ _shepherd.HideProvenance = hideProvenance;
             _hotkey.DiagnosticHotkeyPressed += (_, _) => ExportDiagnosticsFromHotkey();
             _hotkey.TabNavigationHotkeyPressed += OnTabNavigationHotkeyPressed;
             _hotkey.SplitRatioHotkeyPressed += OnSplitRatioHotkeyPressed;
-            _mainWindow.Show();
 
-            ShowStorageCapabilityWarningIfNeeded();
-
-            // Open containers for groups restored from persistence. Live HWNDs are not
-            // restored across reboots, so these groups start empty; the container is kept
-            // open so the user can re-populate it.
-            _isStartupRestoringContainers = true;
-            try
+            if (startQuietlyInTray)
             {
-                foreach (var group in _groups.Groups.ToList())
+                _log.Log("STARTUP[tray] Launched quietly into the system tray (--tray/--minimized); workspace groups remain ready on demand.");
+            }
+            else
+            {
+                _mainWindow.Show();
+                ShowStorageCapabilityWarningIfNeeded();
+
+                // Open containers for groups restored from persistence. Live HWNDs are not
+                // restored across reboots, so these groups start empty; the container is kept
+                // open so the user can re-populate it.
+                _isStartupRestoringContainers = true;
+                try
                 {
-                    try
+                    foreach (var group in _groups.Groups.ToList())
                     {
-                        OpenContainer(group);
-                    }
-                    catch (Exception ex)
-                    {
-                        // A container that fails to open must not abort startup: the group
-                        // is re-saved on exit, so an unguarded throw here locks the app into
-                        // crashing at every launch until state.json is deleted by hand.
-                        _log.LogException($"OpenContainer for restored group {group.Id}", ex);
+                        try
+                        {
+                            OpenContainer(group);
+                        }
+                        catch (Exception ex)
+                        {
+                            // A container that fails to open must not abort startup: the group
+                            // is re-saved on exit, so an unguarded throw here locks the app into
+                            // crashing at every launch until state.json is deleted by hand.
+                            _log.LogException($"OpenContainer for restored group {group.Id}", ex);
+                        }
                     }
                 }
-            }
-            finally
-            {
-                _isStartupRestoringContainers = false;
+                finally
+                {
+                    _isStartupRestoringContainers = false;
+                }
+
+                ReconcileRestoredContainerZOrder();
             }
 
-            ReconcileRestoredContainerZOrder();
             SyncWinEventMonitor();
             _startupFirstPaintTracker.MarkStartupComplete();
             _log.Log("TabDock startup complete.");
@@ -416,7 +437,10 @@ _shepherd.HideProvenance = hideProvenance;
         _log.Log("STARTUP[storage-warning] " + string.Join("; ", warnings));
         try
         {
-            MessageBox.Show(_mainWindow, message, "TabDock storage warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (_mainWindow is { IsVisible: true })
+                MessageBox.Show(_mainWindow, message, "TabDock storage warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+            else
+                MessageBox.Show(message, "TabDock storage warning", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {

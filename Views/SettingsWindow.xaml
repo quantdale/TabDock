@@ -382,7 +382,7 @@
                                       AutomationProperties.AutomationId="SettingsAutoGroupRulesCheck" />
 
                             <CheckBox Style="{StaticResource TdCheckBox}"
-                                      Content="Start TabDock with Windows"
+                                      Content="Launch TabDock at Windows sign-in (minimized to tray)"
                                       IsChecked="{Binding RunAtStartup, Mode=TwoWay}"
                                       IsEnabled="{Binding CanToggleStartupRegistration}"
                                       FontSize="13"

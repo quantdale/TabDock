@@ -217,4 +217,65 @@ public sealed class LocalRebootHardeningTests
         Assert.Equal("Code.exe", info.ProcessDisplayName);
         Assert.Equal(@"C:\Users\someone\AppData\Local\Programs\Microsoft VS Code\Code.exe", info.ExePath);
     }
+
+    [Fact]
+    public void StartupOptions_Parse_RecognizesTrayAndMinimizedFlags()
+    {
+        Assert.False(StartupOptions.Parse(null).StartMinimizedToTray);
+        Assert.False(StartupOptions.Parse(Array.Empty<string>()).StartMinimizedToTray);
+        Assert.False(StartupOptions.Parse(new[] { "--unknown" }).StartMinimizedToTray);
+        Assert.True(StartupOptions.Parse(new[] { "--tray" }).StartMinimizedToTray);
+        Assert.True(StartupOptions.Parse(new[] { "--TRAY" }).StartMinimizedToTray);
+        Assert.True(StartupOptions.Parse(new[] { "--minimized" }).StartMinimizedToTray);
+        Assert.True(StartupOptions.Parse(new[] { "foo", "--Minimized" }).StartMinimizedToTray);
+    }
+
+    [Fact]
+    public void StartupRegistrationService_TrayMode_AppendsTrayArgument_AndSettingsViewModelUsesIt()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "TabDock-StartupTray-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            using var log = new LoggingService(Path.Combine(tempRoot, "test.log"));
+            var registry = new InMemoryStartupRegistryStore();
+            var startup = new StartupRegistrationService(
+                log,
+                registry,
+                isValidationRoot: () => false,
+                getExecutablePath: () => @"C:\Users\test\AppData\Local\TabDock\app\TabDock.exe");
+
+            Assert.True(startup.SetRegistered(true, startMinimizedToTray: true, out string? error), error);
+            Assert.Equal("\"C:\\Users\\test\\AppData\\Local\\TabDock\\app\\TabDock.exe\" --tray", registry.StoredValue);
+            Assert.True(startup.IsRegistered());
+
+            Assert.True(startup.SetRegistered(false, out string? removeError), removeError);
+            Assert.Null(registry.StoredValue);
+
+            var settings = new SettingsService(log, Path.Combine(tempRoot, "settings.json"));
+            settings.Load();
+            var vm = new TabDock.ViewModels.SettingsViewModel(settings, startup: startup);
+            Assert.False(vm.RunAtStartup);
+
+            vm.RunAtStartup = true;
+            Assert.True(vm.RunAtStartup);
+            Assert.Equal("\"C:\\Users\\test\\AppData\\Local\\TabDock\\app\\TabDock.exe\" --tray", registry.StoredValue);
+
+            vm.RunAtStartup = false;
+            Assert.False(vm.RunAtStartup);
+            Assert.Null(registry.StoredValue);
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class InMemoryStartupRegistryStore : IStartupRegistryStore
+    {
+        public string? StoredValue { get; private set; }
+        public string? ReadRunValue(string valueName) => StoredValue;
+        public void WriteRunValue(string valueName, string commandLine) => StoredValue = commandLine;
+        public void DeleteRunValue(string valueName) => StoredValue = null;
+    }
 }

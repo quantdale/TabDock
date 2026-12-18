@@ -52,6 +52,7 @@ internal sealed class WindowsStartupRegistryStore : IStartupRegistryStore
 public sealed class StartupRegistrationService
 {
     public const string RegistryValueName = "TabDock";
+    public const string TrayStartupArgument = "--tray";
 
     private readonly LoggingService _log;
     private readonly IStartupRegistryStore _registry;
@@ -99,6 +100,9 @@ public sealed class StartupRegistrationService
     }
 
     public bool SetRegistered(bool enabled, out string? error)
+        => SetRegistered(enabled, startMinimizedToTray: false, out error);
+
+    public bool SetRegistered(bool enabled, bool startMinimizedToTray, out string? error)
     {
         error = null;
         if (_isValidationRoot())
@@ -133,9 +137,13 @@ public sealed class StartupRegistrationService
                 return false;
             }
 
-            string commandLine = $"\"{canonicalExe}\"";
+            string commandLine = startMinimizedToTray
+                ? $"\"{canonicalExe}\" {TrayStartupArgument}"
+                : $"\"{canonicalExe}\"";
             _registry.WriteRunValue(RegistryValueName, commandLine);
-            _log.Log("STARTUP[registry] Registered HKCU Run\\TabDock startup entry.");
+            _log.Log(startMinimizedToTray
+                ? "STARTUP[registry] Registered HKCU Run\\TabDock startup entry (--tray)."
+                : "STARTUP[registry] Registered HKCU Run\\TabDock startup entry.");
             return true;
         }
         catch (Exception ex)
