@@ -150,7 +150,11 @@ public partial class App : Application
                 Shutdown(0);
                 return;
             }
-            RuntimeTelemetry.Instance.AutoPersistEnabled = true;
+            RuntimeTelemetry.Instance.AutoPersistEnabled = RuntimeTelemetry.Enabled;
+            DiagnosticRuntime.IsEnabled = string.Equals(
+                Environment.GetEnvironmentVariable("TABDOCK_DIAGNOSTIC_TRACE"),
+                "1",
+                StringComparison.Ordinal);
 
             // Run orphan-window rescue immediately after acquiring the
             // single-instance lease — before Settings/Theme/Templates/WPF chrome

@@ -16,7 +16,7 @@
     <Compile Include="..\..\..\Services\ProductStorage.cs" Link="ProductStorage.cs" />
     <Compile Include="..\..\..\Services\MonitorDpiService.cs" Link="MonitorDpiService.cs" />
     <Compile Include="..\..\..\Services\WinEventRoutingPolicy.cs" Link="WinEventRoutingPolicy.cs" />
-    <Compile Include="..\..\..\Services\NativeInteractionReplay.cs" Link="NativeInteractionReplay.cs" />
+    <Compile Include="..\..\UnitTests\TestInfrastructure\NativeInteractionReplay.cs" Link="NativeInteractionReplay.cs" />
     <Compile Include="..\..\..\Services\SplitGeometry.cs" Link="SplitGeometry.cs" />
     <Compile Include="..\..\..\Services\LayoutGeometryEngine.cs" Link="LayoutGeometryEngine.cs" />
     <Compile Include="..\..\..\Models\Group.cs" Link="Group.cs" />

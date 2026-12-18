@@ -61,12 +61,21 @@ public static class DiagnosticEnvironmentService
     public static string FormatTitleMarker(string? title)
         => TitleMarkerPrefix + (title ?? string.Empty).Replace("'", string.Empty) + TitleMarkerSuffix;
 
-    // The raw username is replaced only as a whole token (path segments,
-    // quoted values, standalone words). A plain substring replace corrupted
-    // unrelated words that merely contained the username.
-    private static Regex UsernameTokenRegex(string userName)
-        => new("(?i)(?<![A-Za-z0-9_])" + Regex.Escape(userName) + "(?![A-Za-z0-9_])",
-            RegexOptions.CultureInvariant);
+    // Compiled once per process so routine log-path RedactPath calls never
+    // allocate fresh uncompiled Regex instances per invocation.
+    private static readonly Regex? s_userNameRegex = CreateTokenRegex(Environment.UserName, minLength: 1);
+    private static readonly Regex? s_machineNameRegex = CreateTokenRegex(Environment.MachineName, minLength: 3);
+    private static readonly Regex? s_userDomainNameRegex =
+        !string.Equals(Environment.UserDomainName, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(Environment.UserDomainName, Environment.UserName, StringComparison.OrdinalIgnoreCase)
+            ? CreateTokenRegex(Environment.UserDomainName, minLength: 3)
+            : null;
+
+    private static Regex? CreateTokenRegex(string? token, int minLength)
+        => !string.IsNullOrWhiteSpace(token) && token.Length >= minLength
+            ? new Regex("(?i)(?<![A-Za-z0-9_])" + Regex.Escape(token) + "(?![A-Za-z0-9_])",
+                RegexOptions.Compiled | RegexOptions.CultureInvariant)
+            : null;
 
     public static WindowsEnvironmentSnapshot CaptureWindows()
     {
@@ -331,22 +340,14 @@ public static class DiagnosticEnvironmentService
             result = ReplacePathVariants(result, domainUser, "<user>");
         }
 
-        string userName = Environment.UserName;
-        if (!string.IsNullOrWhiteSpace(userName))
-            result = UsernameTokenRegex(userName).Replace(result, "<user>");
+        if (s_userNameRegex != null)
+            result = s_userNameRegex.Replace(result, "<user>");
 
-        string machineName = Environment.MachineName;
-        if (!string.IsNullOrWhiteSpace(machineName) && machineName.Length >= 3)
-            result = UsernameTokenRegex(machineName).Replace(result, "<machine>");
+        if (s_machineNameRegex != null)
+            result = s_machineNameRegex.Replace(result, "<machine>");
 
-        string userDomainName = Environment.UserDomainName;
-        if (!string.IsNullOrWhiteSpace(userDomainName)
-            && userDomainName.Length >= 3
-            && !string.Equals(userDomainName, machineName, StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(userDomainName, userName, StringComparison.OrdinalIgnoreCase))
-        {
-            result = UsernameTokenRegex(userDomainName).Replace(result, "<domain>");
-        }
+        if (s_userDomainNameRegex != null)
+            result = s_userDomainNameRegex.Replace(result, "<domain>");
 
         result = s_absolutePath.Replace(result, static match =>
         {

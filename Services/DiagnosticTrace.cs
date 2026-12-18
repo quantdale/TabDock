@@ -106,6 +106,13 @@ public sealed class DiagnosticTrace
 /// <summary>Process-wide diagnostic sinks used by normal TabDock runtime paths.</summary>
 public static class DiagnosticRuntime
 {
+    /// <summary>
+    /// Controls whether <see cref="Record"/> writes to the in-memory ring buffer.
+    /// Defaults to true for unit tests; normal GUI startup disables it unless
+    /// <c>TABDOCK_DIAGNOSTIC_TRACE=1</c> is set so idle/WinEvent paths stay allocation-free.
+    /// </summary>
+    public static bool IsEnabled { get; set; } = true;
+
     public static DiagnosticTrace Trace { get; } = new();
 
     public static Func<System.Threading.Tasks.Task<LogicalSnapshotCapture>>? LogicalSnapshotProvider { get; set; }
@@ -115,5 +122,9 @@ public static class DiagnosticRuntime
     public static void Record(string kind, IntPtr container = default, IntPtr guest = default,
         IntPtr foreground = default, string? group = null, string? action = null,
         string? result = null, IReadOnlyDictionary<string, string>? data = null)
-        => Trace.Record(kind, container, guest, foreground, group, action, result, data);
+    {
+        if (!IsEnabled)
+            return;
+        Trace.Record(kind, container, guest, foreground, group, action, result, data);
+    }
 }

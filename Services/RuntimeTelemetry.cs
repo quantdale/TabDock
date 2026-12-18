@@ -424,6 +424,8 @@ public sealed class RuntimeTelemetry
     /// </summary>
     public bool PersistSnapshot(string? explicitPath = null)
     {
+        if (string.IsNullOrWhiteSpace(explicitPath) && !Enabled)
+            return false;
         string? path = string.IsNullOrWhiteSpace(explicitPath)
             ? TryGetSnapshotPath()
             : Path.GetFullPath(explicitPath);
@@ -468,7 +470,7 @@ public sealed class RuntimeTelemetry
     /// <summary>Queues a best-effort background snapshot flush without blocking the UI thread.</summary>
     public void PersistSnapshotInBackground()
     {
-        if (!ProductStorage.Current.IsUsable)
+        if (!Enabled || !ProductStorage.Current.IsUsable)
             return;
         ThreadPool.QueueUserWorkItem(static state =>
         {

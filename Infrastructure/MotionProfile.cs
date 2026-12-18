@@ -164,7 +164,7 @@ public static class MotionProfile
     {
         for (DependencyObject? current = VisualTreeHelper.GetParent(element); current is not null; current = VisualTreeHelper.GetParent(current))
         {
-            if (current is ListBoxItem or ListViewItem)
+            if (current is ListBoxItem or ListViewItem or ComboBoxItem)
                 return (FrameworkElement)current;
         }
         return null;
@@ -334,13 +334,48 @@ public static class MotionProfile
     {
         if (IsReducedMotion)
             return;
-        double targetOpacity = element.Opacity;
-        var translate = new TranslateTransform();
-        element.RenderTransform = translate;
-        translate.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(6, 0, Navigation) { EasingFunction = StandardEase });
-        element.BeginAnimation(UIElement.OpacityProperty,
-            new DoubleAnimation(0, targetOpacity, Navigation) { EasingFunction = StandardEase });
+
+        void RunAnimation()
+        {
+            if (IsReducedMotion)
+                return;
+            double targetOpacity = element.Opacity;
+            var translate = new TranslateTransform();
+            element.RenderTransform = translate;
+
+            var slideAnim = new DoubleAnimation(6, 0, Navigation)
+            {
+                EasingFunction = StandardEase,
+                FillBehavior = FillBehavior.Stop,
+            };
+            slideAnim.Completed += (_, _) =>
+            {
+                if (ReferenceEquals(element.RenderTransform, translate))
+                    element.ClearValue(UIElement.RenderTransformProperty);
+            };
+            var opacityAnim = new DoubleAnimation(0, targetOpacity, Navigation)
+            {
+                EasingFunction = StandardEase,
+                FillBehavior = FillBehavior.Stop,
+            };
+
+            translate.BeginAnimation(TranslateTransform.YProperty, slideAnim);
+            element.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
+        }
+
+        if (element.IsLoaded)
+        {
+            RunAnimation();
+            return;
+        }
+
+        RoutedEventHandler? onLoaded = null;
+        onLoaded = (_, _) =>
+        {
+            element.Loaded -= onLoaded;
+            RunAnimation();
+        };
+        element.Loaded += onLoaded;
     }
 
     public static readonly DependencyProperty EnableChevronRotateProperty =
@@ -444,6 +479,8 @@ public static class MotionProfile
         {
             if (_disposed || action is null)
                 return false;
+            _queued.RemoveAll(static op =>
+                op.Status is DispatcherOperationStatus.Completed or DispatcherOperationStatus.Aborted);
             int generation = _generation;
             DispatcherOperation operation = _element.Dispatcher.BeginInvoke(
                 DispatcherPriority.ContextIdle,
@@ -889,12 +926,15 @@ public static class MotionProfile
                 bool selected = HasSelectionSource(border) && IsSelectedNow();
                 bool hovered = _pointerOver || border.IsMouseOver;
                 bool focused = IsFocusNow();
-                Color hoverBackground = (GetHoverBackground(border) as SolidColorBrush)?.Color ?? _baseBackground;
-                Color selectedBackground = (GetSelectedBackground(border) as SolidColorBrush)?.Color ?? _baseBackground;
-                bool showFill = fillBrush is not null && (selected || hovered);
+                SolidColorBrush? hoverBrush = GetHoverBackground(border) as SolidColorBrush;
+                SolidColorBrush? selectedBrush = GetSelectedBackground(border) as SolidColorBrush;
+                Color hoverBackground = hoverBrush?.Color ?? _baseBackground;
+                Color selectedBackground = selectedBrush?.Color ?? _baseBackground;
+                bool showFill = fillBrush is not null
+                    && ((selected && selectedBrush is not null) || (hovered && hoverBrush is not null));
                 if (fillBrush is not null && fillOverlay is not null)
                 {
-                    AnimateColor(fillBrush, selected ? selectedBackground : hoverBackground);
+                    AnimateColor(fillBrush, selected && selectedBrush is not null ? selectedBackground : hoverBackground);
                     Fade(fillOverlay, showFill ? 1 : 0, State);
                 }
                 if (edgeBrush is null || edgeOverlay is null)
@@ -915,7 +955,8 @@ public static class MotionProfile
                     return explicitSelection;
                 FrameworkElement? row = FindAncestorRow(border);
                 return row is ListBoxItem listBoxItem && listBoxItem.IsSelected
-                    || row is ListViewItem listViewItem && listViewItem.IsSelected;
+                    || row is ListViewItem listViewItem && listViewItem.IsSelected
+                    || row is ComboBoxItem comboBoxItem && comboBoxItem.IsSelected;
             }
 
             bool IsFocusNow()
