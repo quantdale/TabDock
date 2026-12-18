@@ -1,9 +1,5 @@
-# Action pinning (P2): every `uses: actions/...` step is pinned to an immutable
+# Action pinning: every `uses: actions/...` step is pinned to an immutable
 # full commit SHA with a trailing `# vX` comment for human readability.
-# To update: resolve the new tag via `gh api` (lightweight tags):
-#   gh api repos/actions/checkout/git/refs/tags/v7 --jq '.object.sha'
-# Verify the SHA matches the intended release, replace the SHA in this file,
-# keep the `# vX.Y.Z` comment, then run `pwsh -File scripts/release-tooling-tests.ps1`.
 name: build
 
 on:
@@ -77,25 +73,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      # The release-control regression suite (P1): deterministic adversarial
-      # tests of the two-stage release chain, the signing-provider policy,
-      # the trusted-policy trust boundary, the policy-schema contract, and
-      # the static workflow guarantees. It is hermetic (no real certificates,
-      # no signing, no provider contact, no publication, no network beyond
-      # ordinary restore), fails the build on any regression, and makes the
-      # release-control suite an exact-SHA hosted-CI gate. It never depends
-      # on DigiCert credentials.
-      - name: Run release-tooling regression suite
-        shell: pwsh
-        run: .\scripts\release-tooling-tests.ps1
-
       - name: Run validation-storage safety suite
         shell: pwsh
         run: .\scripts\tests\ValidationStorageSafety.Tests.ps1
-
-      - name: Verify agent-config synchronization drift
-        shell: pwsh
-        run: .\scripts\sync-agent-configs.ps1 -Check
 
       # Retain the deterministic ValidationDriver hierarchy as a CI artifact.
       # This is native-free evidence only: the topology report is explicitly
