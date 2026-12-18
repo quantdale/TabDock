@@ -48,6 +48,7 @@ public static class Program
         // short-circuiting; every other command exits before any product
         // storage/native recovery work when validation inputs are invalid.
         if (command.Kind != DiagnosticCommandKind.ValidationStorageProbe
+            && command.Kind != DiagnosticCommandKind.Watchdog
             && !ProductStorage.Current.IsUsable)
         {
             WriteStorageRefusal();

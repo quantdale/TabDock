@@ -1,0 +1,233 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Interop;
+using TabDock.Models;
+using TabDock.Services;
+using Xunit;
+
+namespace TabDock.UnitTests;
+
+public sealed class CrashWatchdogTests
+{
+    [Fact]
+    public void DiagnosticCommandLine_ParsesWatchdogArgumentsAndStartTicks()
+    {
+        bool parsed = DiagnosticCommandLine.TryParse(
+            ["--watchdog", "12345", @"C:\temp\hidden-windows.json", "639000000000000000"],
+            out DiagnosticCommandRequest request,
+            out string? error);
+
+        Assert.True(parsed);
+        Assert.Null(error);
+        Assert.Equal(DiagnosticCommandKind.Watchdog, request.Kind);
+        Assert.Equal(12345u, request.WatchdogHostPid);
+        Assert.Equal(@"C:\temp\hidden-windows.json", request.WatchdogJournalPath);
+        Assert.Equal(639000000000000000L, request.WatchdogHostStartTicks);
+    }
+
+    [Theory]
+    [InlineData("--watchdog")]
+    [InlineData("--watchdog", "0", @"C:\temp\hidden-windows.json")]
+    [InlineData("--watchdog", "notapid", @"C:\temp\hidden-windows.json")]
+    [InlineData("--watchdog", "123", "")]
+    public void DiagnosticCommandLine_RejectsMalformedWatchdogArguments(params string[] args)
+    {
+        bool parsed = DiagnosticCommandLine.TryParse(args, out _, out string? error);
+        Assert.True(parsed);
+        Assert.NotNull(error);
+    }
+
+    [Fact]
+    public void Watchdog_CleanExitEmptyJournal_ExitsZeroWithoutCreatingLogs()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "TabDock-watchdog-clean-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string journalPath = Path.Combine(tempDir, "hidden-windows.json");
+            var cleanJournal = new HiddenWindowJournalFile
+            {
+                Version = HiddenWindowJournalFile.CurrentVersion,
+                Entries = new List<HiddenWindowEntry>(),
+                SourceInstanceId = Guid.NewGuid().ToString("N"),
+            };
+            File.WriteAllText(journalPath, JsonSerializer.Serialize(cleanJournal, TabDockJsonContext.Default.HiddenWindowJournalFile));
+
+            // Use a non-existent PID so WaitForHostExit returns immediately.
+            int rc = CrashWatchdogService.RunWatchdog(
+                hostPid: uint.MaxValue - 1,
+                journalPath: journalPath,
+                expectedHostStartTicks: 0,
+                acquireMutationLease: false);
+
+            Assert.Equal(0, rc);
+            Assert.False(Directory.Exists(Path.Combine(tempDir, "logs")));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Watchdog_KilledHostProcess_RestoresHiddenNativeWindowUnder500Ms()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "TabDock-watchdog-kill-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+
+        // Spawn a real dummy host process we can force-kill (simulating taskkill /F).
+        using var dummyHost = Process.Start(new ProcessStartInfo("timeout.exe", "/t 30 /nobreak")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+        })!;
+
+        IntPtr guestHwnd = IntPtr.Zero;
+        HwndSource? guestSource = null;
+        long captureToken = 0x5150_7777;
+        long elapsedMs = -1;
+        bool visibleAfterRescue = false;
+
+        try
+        {
+            uint hostPid = (uint)dummyHost.Id;
+            long hostStartTicks = NativeMethods.GetProcessStartTimeUtcTicks(hostPid);
+            string journalPath = Path.Combine(tempDir, "hidden-windows.json");
+
+            // Create and hide a real Win32 top-level window on an STA thread so its message pump
+            // can process ShowWindowAsync cleanly while the watchdog runs on a background thread.
+            using var ready = new ManualResetEventSlim(false);
+            using var done = new ManualResetEventSlim(false);
+            Exception? staError = null;
+            uint guestTid = 0;
+
+            var staThread = new Thread(() =>
+            {
+                try
+                {
+                    var parms = new HwndSourceParameters("TabDockWatchdogTestGuest")
+                    {
+                        Width = 220,
+                        Height = 140,
+                        PositionX = -3200,
+                        PositionY = -3200,
+                        WindowStyle = unchecked((int)NativeMethods.WS_OVERLAPPEDWINDOW),
+                    };
+                    guestSource = new HwndSource(parms);
+                    guestHwnd = guestSource.Handle;
+                    guestTid = NativeMethods.GetWindowThreadProcessId(guestHwnd, out uint guestPid);
+                    string className = NativeMethods.GetClassNameString(guestHwnd) ?? string.Empty;
+                    string exePath = NativeMethods.GetProcessImagePath(guestPid) ?? Environment.ProcessPath ?? string.Empty;
+                    long processStartTicks = NativeMethods.GetProcessStartTimeUtcTicks(guestPid);
+
+                    Assert.True(NativeMethods.SetProp(guestHwnd, NativeWindowIdentityApi.CaptureIdentityPropertyName, new IntPtr(captureToken)));
+                    NativeMethods.ShowWindow(guestHwnd, NativeMethods.SW_HIDE);
+                    Assert.False(NativeMethods.IsWindowVisible(guestHwnd));
+
+                    var placement = new NativeMethods.WINDOWPLACEMENT
+                    {
+                        length = (uint)Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>(),
+                        showCmd = NativeMethods.SW_SHOWNOACTIVATE,
+                        rcNormalPosition = new NativeMethods.RECT { left = -3200, top = -3200, right = -2980, bottom = -3060 },
+                    };
+
+                    var journal = new HiddenWindowJournalFile
+                    {
+                        Version = HiddenWindowJournalFile.CurrentVersion,
+                        SourceInstanceId = Guid.NewGuid().ToString("N"),
+                        Entries = new List<HiddenWindowEntry>
+                        {
+                            new()
+                            {
+                                Hwnd = guestHwnd.ToInt64(),
+                                Pid = guestPid,
+                                WindowThreadId = guestTid,
+                                WindowIdentityToken = captureToken,
+                                ExePath = exePath,
+                                ClassName = className,
+                                ProcessStartTimeUtcTicks = processStartTicks,
+                                OriginallyVisible = true,
+                                HasOriginalPlacement = true,
+                                OriginalShowCommand = NativeMethods.SW_SHOWNOACTIVATE,
+                                OriginalNormalLeft = placement.rcNormalPosition.left,
+                                OriginalNormalTop = placement.rcNormalPosition.top,
+                                OriginalNormalRight = placement.rcNormalPosition.right,
+                                OriginalNormalBottom = placement.rcNormalPosition.bottom,
+                            },
+                        },
+                    };
+                    File.WriteAllText(journalPath, JsonSerializer.Serialize(journal, TabDockJsonContext.Default.HiddenWindowJournalFile));
+
+                    ready.Set();
+
+                    // Pump messages so ShowWindowAsync & SetWindowPlacement process immediately.
+                    var frame = new System.Windows.Threading.DispatcherFrame();
+                    var watchdogTask = Task.Run(() =>
+                    {
+                        try
+                        {
+                            return CrashWatchdogService.RunWatchdog(
+                                hostPid,
+                                journalPath,
+                                hostStartTicks,
+                                acquireMutationLease: false);
+                        }
+                        finally
+                        {
+                            frame.Continue = false;
+                        }
+                    });
+
+                    // Give WaitForSingleObject a moment to arm, then hard-kill dummy host!
+                    Thread.Sleep(60);
+                    var sw = Stopwatch.StartNew();
+                    dummyHost.Kill();
+
+                    System.Windows.Threading.Dispatcher.PushFrame(frame);
+                    int rc = watchdogTask.GetAwaiter().GetResult();
+                    sw.Stop();
+                    elapsedMs = sw.ElapsedMilliseconds;
+                    visibleAfterRescue = NativeMethods.IsWindowVisible(guestHwnd);
+                    Assert.Equal(0, rc);
+                }
+                catch (Exception ex)
+                {
+                    staError = ex;
+                    ready.Set();
+                }
+                finally
+                {
+                    if (guestHwnd != IntPtr.Zero)
+                    {
+                        NativeMethods.RemoveProp(guestHwnd, NativeWindowIdentityApi.CaptureIdentityPropertyName);
+                        NativeMethods.ShowWindow(guestHwnd, NativeMethods.SW_HIDE);
+                    }
+                    guestSource?.Dispose();
+                    done.Set();
+                }
+            });
+            staThread.SetApartmentState(ApartmentState.STA);
+            staThread.Start();
+
+            Assert.True(ready.Wait(TimeSpan.FromSeconds(5)), "STA guest setup timed out");
+            Assert.True(done.Wait(TimeSpan.FromSeconds(5)), "Watchdog recovery timed out");
+            Assert.Null(staError);
+            Assert.True(visibleAfterRescue, "Hidden guest window was not restored by watchdog after host kill");
+            Assert.True(elapsedMs >= 0 && elapsedMs < 500, $"Watchdog recovery took {elapsedMs} ms (expected < 500 ms)");
+            Assert.False(File.Exists(journalPath), "Journal should be cleared after rescuing all entries");
+        }
+        finally
+        {
+            try { if (!dummyHost.HasExited) dummyHost.Kill(entireProcessTree: true); } catch { }
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+}

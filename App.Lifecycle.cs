@@ -204,6 +204,12 @@ public partial class App : Application
 
         if (_groups.IsMonitoringNeeded)
         {
+            // Lazily spawn a single zero-CPU out-of-process crash watchdog as
+            // soon as the first guest window is docked so even taskkill /F
+            // restores hidden guests within ~250 ms without waiting for relaunch.
+            _watchdogLauncher?.EnsureRunning(
+                Path.Combine(ProductStorage.Current.EffectiveDirectory, "hidden-windows.json"));
+
             // Install immediately: the notification that brings us here is
             // raised as the member is added to its group, before the guest is
             // positioned and shown, so the hooks are live before there is

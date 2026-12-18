@@ -38,6 +38,7 @@ public partial class App : Application
     private GuestLifecycleService _guestLifecycle = null!;
     private HotkeyService _hotkey = null!;
     private TrayIconService? _trayIcon;
+    private WatchdogHostLauncher? _watchdogLauncher;
     private ProductMutationLease? _singleInstanceLease;
     private StartupFirstPaintTracker? _startupFirstPaintTracker;
     private bool _isStartupRestoringContainers;
@@ -170,6 +171,7 @@ public partial class App : Application
 
             _icons = new IconService(_log);
             _shepherd = new WindowShepherdService(_log);
+            _watchdogLauncher = new WatchdogHostLauncher(_log);
             _persistence = new PersistenceService(_log);
             _settings = new SettingsService(_log);
             _settings.Load();

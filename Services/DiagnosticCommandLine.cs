@@ -16,6 +16,7 @@ public enum DiagnosticCommandKind
     PendingRecovery,
     RecoverPending,
     Rescue,
+    Watchdog,
     ValidationStorageProbe,
 }
 
@@ -23,6 +24,9 @@ public sealed class DiagnosticCommandRequest
 {
     public DiagnosticCommandKind Kind { get; init; }
     public string? OutputPath { get; init; }
+    public uint WatchdogHostPid { get; init; }
+    public string? WatchdogJournalPath { get; init; }
+    public long WatchdogHostStartTicks { get; init; }
 }
 
 /// <summary>Small dependency-free parser for the supported diagnostic commands.</summary>
@@ -48,6 +52,7 @@ public static class DiagnosticCommandLine
             "--pending-recovery" => DiagnosticCommandKind.PendingRecovery,
             "--recover-pending" => DiagnosticCommandKind.RecoverPending,
             "--rescue" or "--recover" => DiagnosticCommandKind.Rescue,
+            "--watchdog" => DiagnosticCommandKind.Watchdog,
             // Qualification-only read-only storage proof (A02): runs the same
             // bootstrap storage validation as a mutating child and prints a
             // machine-readable effective-root/run/candidate report. It creates
@@ -58,6 +63,41 @@ public static class DiagnosticCommandLine
         };
         if (kind == DiagnosticCommandKind.None)
             return false;
+
+        if (kind == DiagnosticCommandKind.Watchdog)
+        {
+            if (values.Length < 3 || values.Length > 4)
+            {
+                error = "--watchdog requires <hostPid> <journalPath> [hostStartTicks]";
+                return true;
+            }
+            if (!uint.TryParse(values[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out uint hostPid) || hostPid == 0)
+            {
+                error = $"--watchdog requires a valid positive host PID, got '{values[1]}'";
+                return true;
+            }
+            if (string.IsNullOrWhiteSpace(values[2]))
+            {
+                error = "--watchdog requires a non-empty journal path";
+                return true;
+            }
+            long hostStartTicks = 0;
+            if (values.Length == 4
+                && (!long.TryParse(values[3], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out hostStartTicks) || hostStartTicks < 0))
+            {
+                error = $"--watchdog hostStartTicks must be a non-negative integer, got '{values[3]}'";
+                return true;
+            }
+
+            request = new DiagnosticCommandRequest
+            {
+                Kind = DiagnosticCommandKind.Watchdog,
+                WatchdogHostPid = hostPid,
+                WatchdogJournalPath = values[2],
+                WatchdogHostStartTicks = hostStartTicks,
+            };
+            return true;
+        }
 
         string? output = null;
         for (int i = 1; i < values.Length; i++)
@@ -184,6 +224,11 @@ public static class DiagnosticCommandLine
                         Write("TabDock orphan window rescue completed. Check logs for details if any legacy .pending recovery files remain.");
                         return 0;
                     }
+                case DiagnosticCommandKind.Watchdog:
+                    return CrashWatchdogService.RunWatchdog(
+                        request.WatchdogHostPid,
+                        request.WatchdogJournalPath ?? string.Empty,
+                        request.WatchdogHostStartTicks);
                 default:
                     return 0;
             }

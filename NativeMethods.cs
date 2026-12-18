@@ -147,6 +147,9 @@ public static partial class NativeMethods
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
     public static extern bool UpdateWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -357,6 +360,20 @@ public static partial class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool CloseHandle(IntPtr hObject);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    public const uint SYNCHRONIZE = 0x00100000;
+    public const uint INFINITE = 0xFFFFFFFF;
+    public const uint WAIT_OBJECT_0 = 0x00000000;
+    public const uint WAIT_TIMEOUT = 0x00000102;
+    public const uint WAIT_FAILED = 0xFFFFFFFF;
+    public const uint STILL_ACTIVE = 259;
+
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
 
@@ -533,6 +550,7 @@ public static partial class NativeMethods
     public const uint SWP_NOCOPYBITS = 0x0100;
     public const uint SWP_NOOWNERZORDER = 0x0200;
     public const uint SWP_NOSENDCHANGING = 0x0400;
+    public const uint SWP_ASYNCWINDOWPOS = 0x4000;
 
     public static readonly IntPtr HWND_TOP = new IntPtr(0);
     public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
@@ -1000,12 +1018,8 @@ public static partial class NativeMethods
     /// CapturedWindow and the recovery journal. A zero result is unavailable
     /// and callers that use it as an identity must fail closed.
     /// </summary>
-    public static long GetProcessStartTimeUtcTicks(uint pid)
+    public static long GetProcessStartTimeUtcTicksFromHandle(IntPtr process)
     {
-        if (pid == 0)
-            return 0;
-
-        IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (process == IntPtr.Zero)
             return 0;
         try
@@ -1021,6 +1035,20 @@ public static partial class NativeMethods
         catch
         {
             return 0;
+        }
+    }
+
+    public static long GetProcessStartTimeUtcTicks(uint pid)
+    {
+        if (pid == 0)
+            return 0;
+
+        IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (process == IntPtr.Zero)
+            return 0;
+        try
+        {
+            return GetProcessStartTimeUtcTicksFromHandle(process);
         }
         finally
         {
