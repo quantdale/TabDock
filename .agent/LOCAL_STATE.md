@@ -2,7 +2,7 @@
 
 - **Scope:** Local daily-driver Windows desktop utility (no public code-signing, DigiCert HSM, or multi-stage external release ceremony).
 - **Branch:** `local-reboot` (branched from `main` at `pre-local-reboot` tag `6e45b9d`).
-- **Status:** Phase 6 hardening complete on `local-reboot` (`1,353/1,353` xUnit tests, `214/214` ValidationDriver selftests, `50`-cycle headless resource profile `0` leak deltas, `Performance` benchmarks green, `5/5` live `ValidationDriver` + `GuineaPig` scenarios green, out-of-process `--watchdog` live kill-recovery verified in `144 ms` at `7.6 MB` private RAM, slim `2.9 MB` framework-dependent R2R Release installed at `%LOCALAPPDATA%\TabDock\app\TabDock.exe`, 0 binding errors, 9/9 global hotkeys + `--tray` quiet launch verified live).
+- **Status:** Phase 7 finalization ready to merge to `main` (`1,353/1,353` xUnit tests, `214/214` ValidationDriver selftests, `50`-cycle headless resource profile `0` leak deltas, `Performance` benchmarks green, `5/5` live `ValidationDriver` + `GuineaPig` scenarios green, live full-stack GUI-spawned `--watchdog` kill-recovery verified in `139 ms`, mixed standard-overlapped + custom-chrome 2-pane split alignment verified at `0 px` edge error before/after divider nudge, slim `2.9 MB` framework-dependent R2R Release installed at `%LOCALAPPDATA%\TabDock\app\TabDock.exe`, 0 binding errors, 9/9 global hotkeys + `--tray` quiet launch verified live).
 
 ## Distilled Win32, DPI, WPF & Performance Lessons (Preserve Always)
 

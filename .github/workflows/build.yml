@@ -115,9 +115,7 @@ jobs:
   # windows-2022 runner image): proves the WINDOWPLACEMENT 44-byte user32
   # contract on a Windows version different from windows-latest and prints the
   # per-machine environment report. The self-test is hermetic (a never-shown
-  # probe window, no input), so it is safe on the hosted runner. This is
-  # evidence for docs/release/compatibility-matrix.md, not a substitute for
-  # the external Windows 10 x64 qualification.
+  # probe window, no input), so it is safe on the hosted runner.
   native-abi-evidence:
     runs-on: windows-2022
     steps:
