@@ -160,11 +160,8 @@ public sealed class TrayIconService : IDisposable
 
     private ContextMenu BuildContextMenu()
     {
+        // Implicit ContextMenu and MenuItem styles in App.xaml apply automatically.
         var menu = new ContextMenu();
-        if (Application.Current?.TryFindResource("TdContextMenuStyle") is Style menuStyle)
-            menu.Style = menuStyle;
-
-        Style? itemStyle = Application.Current?.TryFindResource("TdMenuItemStyle") as Style;
 
         MenuItem MakeItem(string header, string? shortcut, EventHandler? handler, bool isBold = false)
         {
@@ -174,8 +171,6 @@ public sealed class TrayIconService : IDisposable
                 InputGestureText = shortcut ?? string.Empty,
                 FontWeight = isBold ? FontWeights.SemiBold : FontWeights.Normal,
             };
-            if (itemStyle != null)
-                item.Style = itemStyle;
             item.Click += (_, _) => handler?.Invoke(this, EventArgs.Empty);
             return item;
         }

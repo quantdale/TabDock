@@ -1,7 +1,10 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 
 namespace TabDock.Services;
@@ -13,6 +16,7 @@ namespace TabDock.Services;
 internal sealed class ProductMutationLease : IDisposable
 {
     internal const string NamePrefix = @"Global\TabDock-";
+    internal const string ValidationScopeSuffix = "-val-";
     internal const MutexRights RequiredMutexRights =
         MutexRights.Synchronize | MutexRights.Modify | MutexRights.ReadPermissions;
 
@@ -50,7 +54,7 @@ internal sealed class ProductMutationLease : IDisposable
             string mutexName;
             if (string.IsNullOrWhiteSpace(name))
             {
-                if (!TryBuildUserScopedName(currentUserSid.Value, out mutexName))
+                if (!TryBuildStorageScopedName(currentUserSid.Value, ProductStorage.Current, out mutexName))
                     return false;
             }
             else
@@ -133,7 +137,7 @@ internal sealed class ProductMutationLease : IDisposable
         try
         {
             SecurityIdentifier? sid = GetCurrentUserSid();
-            return sid != null && TryBuildUserScopedName(sid.Value, out name);
+            return sid != null && TryBuildStorageScopedName(sid.Value, ProductStorage.Current, out name);
         }
         catch
         {
@@ -239,6 +243,54 @@ internal sealed class ProductMutationLease : IDisposable
             string canonicalSid = new SecurityIdentifier(trimmed).Value;
             name = NamePrefix + canonicalSid;
             return name.Length <= MaximumNameLength;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryBuildStorageScopedName(
+        string? sidText,
+        ProductStorage? storage,
+        out string name)
+    {
+        name = string.Empty;
+        if (storage == null)
+            return TryBuildUserScopedName(sidText, out name);
+
+        if (!storage.IsUsable)
+            return false;
+
+        if (!storage.IsValidationRoot)
+            return TryBuildUserScopedName(sidText, out name);
+
+        return TryBuildValidationScopedName(sidText, storage.EffectiveDirectory, out name);
+    }
+
+    internal static bool TryBuildValidationScopedName(
+        string? sidText,
+        string? effectiveDirectory,
+        out string name)
+    {
+        name = string.Empty;
+        if (!TryBuildUserScopedName(sidText, out string baseName))
+            return false;
+        if (string.IsNullOrWhiteSpace(effectiveDirectory))
+            return false;
+
+        try
+        {
+            string canonicalDir = Path.TrimEndingDirectorySeparator(
+                Path.GetFullPath(effectiveDirectory.Trim())).ToLowerInvariant();
+            byte[] hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(canonicalDir));
+            string hash16 = Convert.ToHexString(hashBytes, 0, 8).ToLowerInvariant();
+            string candidate = baseName + ValidationScopeSuffix + hash16;
+            if (candidate.Length > MaximumNameLength)
+                return false;
+
+            name = candidate;
+            return true;
         }
         catch
         {

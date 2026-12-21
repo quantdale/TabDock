@@ -130,8 +130,8 @@ internal sealed class NativeWindowCaptureNativeApi : IWindowCaptureNativeApi
 }
 
 /// <summary>
-/// TabDock's only capture backend (docs/internal/deep-audit-2026-07-17.md,
-/// section 6). A shepherded guest is never restyled, reparented, or re-owned
+/// TabDock's only capture backend. A shepherded guest is never restyled,
+/// reparented, or re-owned
 /// for its entire captured lifetime: no SetParent, no style/ex-style mutation,
 /// no owner change, no DPI-message forwarding, no cross-thread input
 /// attachment. The only mutations are reversible presentation state —
@@ -154,14 +154,13 @@ internal sealed class NativeWindowCaptureNativeApi : IWindowCaptureNativeApi
 /// input exactly as if it were never touched. This is
 /// what eliminates the keyboard-input bug class the project used to have:
 /// there is no attach/detach state machine, no synthetic WM_ACTIVATE, no
-/// shared input queue for anything to race on. See the audit doc's root
-/// cause analysis (RC1-RC3) for the full history of the backend this
-/// replaced (Services/WindowCaptureService.cs, deleted).
+/// shared input queue for anything to race on. This replaced the legacy
+/// reparenting backend (Services/WindowCaptureService.cs, deleted).
 ///
-/// A guest keeps its own real, visible title bar while docked (the audit's
-/// §6.4 notes this as a v1 cosmetic tradeoff, deliberately not addressed by
-/// reversibly stripping WS_CAPTION — that reintroduces the exact
-/// style-mutation risk this backend exists to avoid). Dragging it by that
+/// A guest keeps its own real, visible title bar while docked (a deliberate
+/// v1 cosmetic tradeoff, not addressed by reversibly stripping WS_CAPTION —
+/// that reintroduces the exact style-mutation risk this backend exists to
+/// avoid). Dragging it by that
 /// title bar and z-order pairing on external foreground changes are handled
 /// by ContainerWindow's NoteGuestMoveSize/PairZOrderBehindGuest.
 /// </summary>

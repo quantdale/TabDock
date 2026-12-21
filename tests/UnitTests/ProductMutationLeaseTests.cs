@@ -1,6 +1,10 @@
 using System;
+using System.IO;
+using System.Linq;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using TabDock.Services;
 using Xunit;
@@ -225,10 +229,221 @@ public class ProductMutationLeaseTests
         }
     }
 
+    [Fact]
+    public void TryBuildStorageScopedName_OrdinaryProductionKeepsExactSidMutexName()
+    {
+        using var fixture = new TempValidationRootsFixture();
+        ProductStorage production = fixture.CreateProductionStorage();
+
+        Assert.False(production.IsValidationRoot);
+        Assert.True(ProductMutationLease.TryBuildStorageScopedName(UserSidA, production, out string scopedName));
+        Assert.Equal(ProductMutationLease.NamePrefix + UserSidA, scopedName);
+
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        string currentSid = identity.User!.Value;
+        using (ProductStorage.OverrideForTests(production))
+        {
+            Assert.True(ProductMutationLease.TryGetCurrentUserName(out string currentName));
+            Assert.Equal(ProductMutationLease.NamePrefix + currentSid, currentName);
+
+            var capturing = new CountingPlatform();
+            Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? lease, platform: capturing));
+            using (lease)
+            {
+                Assert.Equal(ProductMutationLease.NamePrefix + currentSid, capturing.LastName);
+            }
+        }
+    }
+
+    [Fact]
+    public void TryBuildStorageScopedName_ValidationRootUsesDeterministicShortSha256Suffix()
+    {
+        using var fixture = new TempValidationRootsFixture();
+        ProductStorage valA = fixture.CreateValidationStorage("root-a", "run-a");
+        ProductStorage valB = fixture.CreateValidationStorage("root-b", "run-b");
+
+        Assert.True(ProductMutationLease.TryBuildStorageScopedName(UserSidA, valA, out string nameA));
+        Assert.True(ProductMutationLease.TryBuildStorageScopedName(UserSidA, valB, out string nameB));
+
+        string expectedCanonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(valA.EffectiveDirectory))
+            .ToLowerInvariant();
+        string expectedHash16 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(expectedCanonical)), 0, 8)
+            .ToLowerInvariant();
+        string expectedNameA = ProductMutationLease.NamePrefix + UserSidA + ProductMutationLease.ValidationScopeSuffix + expectedHash16;
+
+        Assert.Equal(expectedNameA, nameA);
+        Assert.NotEqual(nameA, nameB);
+        Assert.NotEqual(ProductMutationLease.NamePrefix + UserSidA, nameA);
+
+        // Case and trailing separator differences canonicalize to the same mutex name.
+        Assert.True(ProductMutationLease.TryBuildValidationScopedName(
+            UserSidA,
+            valA.EffectiveDirectory.ToUpperInvariant() + Path.DirectorySeparatorChar,
+            out string altSpellingNameA));
+        Assert.Equal(nameA, altSpellingNameA);
+    }
+
+    [Fact]
+    public void TryAcquire_RefusedStorage_FailsClosedWithoutTouchingMutex()
+    {
+        using var fixture = new TempValidationRootsFixture();
+        ProductStorage refused = fixture.CreateRefusedStorage();
+        Assert.False(refused.IsUsable);
+
+        Assert.False(ProductMutationLease.TryBuildStorageScopedName(UserSidA, refused, out _));
+
+        using (ProductStorage.OverrideForTests(refused))
+        {
+            var platform = new CountingPlatform();
+            Assert.False(ProductMutationLease.TryAcquire(out ProductMutationLease? lease, platform: platform));
+            Assert.Null(lease);
+            Assert.False(platform.OpenCalled);
+            Assert.False(platform.CreateCalled);
+        }
+    }
+
+    [Fact]
+    public void ValidationRoots_CanAcquireSimultaneouslyWithEachOtherAndProduction()
+    {
+        using var fixture = new TempValidationRootsFixture();
+        ProductStorage production = fixture.CreateProductionStorage();
+        ProductStorage valA = fixture.CreateValidationStorage("root-a", "run-a");
+        ProductStorage valB = fixture.CreateValidationStorage("root-b", "run-b");
+
+        // Distinct mutex names across production + two validation roots can all be held simultaneously.
+        Assert.True(ProductMutationLease.TryBuildStorageScopedName(UserSidA, production, out string prodName));
+        Assert.True(ProductMutationLease.TryBuildStorageScopedName(UserSidA, valA, out string valNameA));
+        Assert.True(ProductMutationLease.TryBuildStorageScopedName(UserSidA, valB, out string valNameB));
+        Assert.NotEqual(prodName, valNameA);
+        Assert.NotEqual(prodName, valNameB);
+        Assert.NotEqual(valNameA, valNameB);
+
+        Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? prodLease, prodName));
+        using (prodLease)
+        {
+            Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? valLeaseA, valNameA));
+            using (valLeaseA)
+            {
+                Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? valLeaseB, valNameB));
+                valLeaseB!.Dispose();
+            }
+        }
+
+        // Default storage-driven TryAcquire (name: null) isolates two A02 validation roots from each other.
+        using (ProductStorage.OverrideForTests(valA))
+        {
+            Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? leaseA));
+            using (leaseA)
+            {
+                bool acquiredB = false;
+                Thread otherRootThread = new(() =>
+                {
+                    using (ProductStorage.OverrideForTests(valB))
+                    {
+                        if (ProductMutationLease.TryAcquire(out ProductMutationLease? leaseB))
+                        {
+                            acquiredB = true;
+                            leaseB?.Dispose();
+                        }
+                    }
+                });
+                otherRootThread.Start();
+                otherRootThread.Join();
+                Assert.True(acquiredB, "a distinct A02 validation root must acquire its own isolated lease concurrently");
+            }
+        }
+    }
+
+    [Fact]
+    public void SameValidationRoot_MutuallyExcludesConcurrentAcquisitions()
+    {
+        using var fixture = new TempValidationRootsFixture();
+        ProductStorage valA = fixture.CreateValidationStorage("root-shared", "run-shared");
+
+        using (ProductStorage.OverrideForTests(valA))
+        {
+            Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? first));
+            using (first)
+            {
+                bool secondAcquired = false;
+                Thread contender = new(() =>
+                {
+                    using (ProductStorage.OverrideForTests(valA))
+                    {
+                        if (ProductMutationLease.TryAcquire(out ProductMutationLease? second))
+                        {
+                            secondAcquired = true;
+                            second?.Dispose();
+                        }
+                    }
+                });
+                contender.Start();
+                contender.Join();
+                Assert.False(secondAcquired, "two owners targeting the same A02 validation root must mutually exclude each other");
+            }
+
+            // Once released, the same validation root lease can be re-acquired.
+            Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? reacquired));
+            reacquired!.Dispose();
+        }
+    }
+
+    private sealed class TempValidationRootsFixture : IDisposable
+    {
+        private readonly string _baseDir;
+        private readonly string _productionDir;
+        private readonly string _candidatePath;
+
+        public TempValidationRootsFixture()
+        {
+            _baseDir = Path.Combine(Path.GetTempPath(), "TabDock-LeaseTests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_baseDir);
+            _productionDir = Path.Combine(_baseDir, "production-profile");
+            Directory.CreateDirectory(_productionDir);
+            _candidatePath = Path.Combine(_baseDir, "TabDock.exe");
+            File.WriteAllText(_candidatePath, string.Empty);
+        }
+
+        public ProductStorage CreateProductionStorage()
+            => ProductStorage.Resolve(null, null, _candidatePath, _productionDir);
+
+        public ProductStorage CreateValidationStorage(string folderName, string runId)
+        {
+            string root = Path.Combine(_baseDir, folderName);
+            Directory.CreateDirectory(root);
+            ProductStorage.WriteRunMarker(root, runId, _candidatePath);
+            ProductStorage resolved = ProductStorage.Resolve(root, runId, _candidatePath, _productionDir);
+            Assert.True(resolved.IsUsable, $"Expected usable validation root, got refusal: {resolved.RefusalReason}");
+            Assert.True(resolved.IsValidationRoot);
+            return resolved;
+        }
+
+        public ProductStorage CreateRefusedStorage()
+        {
+            string root = Path.Combine(_baseDir, "refused-root");
+            Directory.CreateDirectory(root);
+            return ProductStorage.Resolve(root, null, _candidatePath, _productionDir);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                if (Directory.Exists(_baseDir))
+                    Directory.Delete(_baseDir, recursive: true);
+            }
+            catch
+            {
+                // Best-effort temp cleanup.
+            }
+        }
+    }
+
     private sealed class CountingPlatform : ProductMutationLease.IProductMutationLeasePlatform
     {
         public bool OpenCalled { get; private set; }
         public bool CreateCalled { get; private set; }
+        public string? LastName { get; private set; }
         public bool OpenResult { get; init; }
         public Mutex? HandleToReturn { get; init; }
         public bool SecurityMatches { get; init; } = true;
@@ -236,6 +451,7 @@ public class ProductMutationLeaseTests
         public bool TryOpenExisting(string name, MutexRights rights, out Mutex? mutex)
         {
             OpenCalled = true;
+            LastName = name;
             mutex = HandleToReturn;
             return OpenResult;
         }
@@ -247,6 +463,7 @@ public class ProductMutationLeaseTests
             MutexSecurity security)
         {
             CreateCalled = true;
+            LastName = name;
             createdNew = true;
             return HandleToReturn ?? new Mutex(initiallyOwned: false);
         }

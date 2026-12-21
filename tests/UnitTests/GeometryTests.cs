@@ -198,6 +198,7 @@ public class GeometryTests
     /// zero gap, and no overflow for every rect.
     /// </summary>
     [Fact]
+    [Trait("Category", "Slow")]
     public void Partition_ExhaustiveMatrixSeededFuzzAndConstraintMath_AllInvariantsHold()
     {
         void VerifyRect(NativeMethods.RECT content)

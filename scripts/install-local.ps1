@@ -32,25 +32,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $projectPath = Join-Path $repoRoot "TabDock.csproj"
 $stagingDir = Join-Path $env:TEMP ("TabDock-publish-" + [Guid]::NewGuid().ToString("N"))
 
-function Resolve-DotNet10 {
-    $candidates = @()
-    $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
-    if ($cmd) { $candidates += $cmd.Source }
-    $userDotnet = Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"
-    if (Test-Path -LiteralPath $userDotnet) { $candidates += $userDotnet }
-    $profileDotnet = Join-Path $env:USERPROFILE ".dotnet\dotnet.exe"
-    if (Test-Path -LiteralPath $profileDotnet) { $candidates += $profileDotnet }
-
-    foreach ($exe in ($candidates | Select-Object -Unique)) {
-        try {
-            $sdks = & $exe --list-sdks 2>$null
-            if ($sdks -match '^10\.') {
-                return $exe
-            }
-        } catch { }
-    }
-    throw "No .NET 10 SDK found. Install via 'winget install Microsoft.DotNet.SDK.10' or dotnet-install.ps1 -Channel 10.0."
-}
+. (Join-Path $PSScriptRoot 'Resolve-DotNet.ps1')
 
 function Find-WindowsDesktopRuntime10 {
     param([string]$PrimaryDotNetExe)
@@ -93,10 +75,7 @@ function New-Shortcut {
 }
 
 try {
-    $dotnetExe = Resolve-DotNet10
-    $dotnetRoot = Split-Path -Parent $dotnetExe
-    $env:DOTNET_ROOT = $dotnetRoot
-    $env:PATH = "$dotnetRoot;$env:PATH"
+    $dotnetExe = Use-TabDockDotNet -RepoRoot $repoRoot
 
     Write-Host "Using .NET SDK: $(& $dotnetExe --version) ($dotnetExe)" -ForegroundColor Cyan
 

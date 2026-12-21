@@ -21,9 +21,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'Resolve-DotNet.ps1')
+$null = Use-TabDockDotNet -RepoRoot $repoRoot
+
 $project = Join-Path $repoRoot 'tests\Performance\TabDock.Performance.csproj'
 $runner = Join-Path $repoRoot "tests\Performance\bin\$Configuration\net10.0-windows\win-x64\TabDock.Performance.exe"
-$sha = (git -C $repoRoot rev-parse HEAD).Trim()
+$shaOutput = & git -C $repoRoot rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($shaOutput)) {
+    throw "git rev-parse HEAD failed with exit code $LASTEXITCODE"
+}
+$sha = ([string]$shaOutput).Trim()
 $env:TABDOCK_PERF_CONFIGURATION = $Configuration
 $env:TABDOCK_PERF_GIT_SHA = $sha
 $matrixRoot = Join-Path ([IO.Path]::GetTempPath()) "TabDock-perf-build-$PID-$([Guid]::NewGuid().ToString('N'))"
@@ -35,6 +42,7 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 function Measure-CommandDuration {
     param([string]$Name, [scriptblock]$Body)
 
+    $global:LASTEXITCODE = 0
     $timer = [Diagnostics.Stopwatch]::StartNew()
     & $Body
     $exitCode = $LASTEXITCODE
@@ -82,9 +90,33 @@ try {
             dotnet build (Join-Path $repoRoot 'tests\ValidationDriver\TabDock.GuineaPig\TabDock.GuineaPig.csproj') -c $Configuration --no-restore --nologo | Out-Host
         }
         $buildMeasurements += Measure-CommandDuration 'openspec-install-locked' {
-            Push-Location (Join-Path $repoRoot 'tools\openspec')
-            try { npm ci --ignore-scripts | Out-Host }
-            finally { Pop-Location }
+            $mutex = [System.Threading.Mutex]::new($false, 'Local\TabDock-OpenSpec-NpmCi')
+            $acquired = $false
+            try {
+                try {
+                    $acquired = $mutex.WaitOne([TimeSpan]::FromSeconds(120))
+                }
+                catch [System.Threading.AbandonedMutexException] {
+                    $acquired = $true
+                }
+                if (-not $acquired) {
+                    throw 'Timed out waiting for cross-process lock Local\TabDock-OpenSpec-NpmCi.'
+                }
+                Push-Location (Join-Path $repoRoot 'tools\openspec')
+                try {
+                    $global:LASTEXITCODE = 0
+                    npm ci --ignore-scripts | Out-Host
+                }
+                finally {
+                    Pop-Location
+                }
+            }
+            finally {
+                if ($acquired) {
+                    $mutex.ReleaseMutex()
+                }
+                $mutex.Dispose()
+            }
         }
         $openSpecLocal = Join-Path $repoRoot 'tools\openspec\node_modules\.bin\openspec.cmd'
         $env:OPENSPEC_NO_UPDATE_CHECK = '1'

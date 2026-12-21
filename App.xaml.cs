@@ -77,9 +77,10 @@ public partial class App : Application
             // A refused validation override fails closed here — no fallback
             // log, no production-profile fallback, diagnostic output only.
             ProductStorage storage = ProductStorage.Current;
-            // Diagnostic commands must not touch product state, including the
-            // normal rotating log. WPF still constructs the Application object,
-            // but no windows, hooks, mutex, persistence, or services are started.
+            // Diagnostic commands are handled pre-WPF in Program.Main so they
+            // never instantiate App or touch product state. Keep this guard as
+            // defense-in-depth so direct App construction still avoids creating
+            // the rotating log on diagnostic command lines.
             if (storage.IsUsable
                 && !DiagnosticCommandLine.IsDiagnosticCommand(Environment.GetCommandLineArgs().Skip(1)))
             {
@@ -538,6 +539,7 @@ _shepherd.HideProvenance = hideProvenance;
             if (ownsLease)
                 RuntimeTelemetry.Instance.PersistSnapshot();
             _singleInstanceLease?.Dispose();
+            DiagnosticRuntime.HotkeySummaryProvider = null;
             DiagnosticRuntime.LogicalSnapshotProvider = null;
             _log?.Dispose();
         }
@@ -619,30 +621,7 @@ _shepherd.HideProvenance = hideProvenance;
         });
     }
 
-    private void ShowDashboard()
-    {
-        if (_mainViewModel == null)
-            return;
-
-        if (_mainWindow == null)
-        {
-            _mainWindow = new MainWindow(_mainViewModel);
-            _mainWindow.Closed += (_, _) =>
-            {
-                _log.Log("MainWindow closed.");
-                _mainWindow = null;
-            };
-            _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
-        }
-
-        RefreshLauncherRecoveryAttention();
-        if (_mainWindow.WindowState == WindowState.Minimized)
-            _mainWindow.WindowState = WindowState.Normal;
-        _mainWindow.Show();
-        _mainWindow.Activate();
-    }
-
-    private void OnContainerDashboardRequested(object? sender, EventArgs e) => ShowDashboard();
+    private void OnContainerDashboardRequested(object? sender, EventArgs e) => ShowOrFocusDashboard();
 
     private void OnContainerSaveAsTemplateRequested(object? sender, Group group)
     {
@@ -831,19 +810,7 @@ _shepherd.HideProvenance = hideProvenance;
                     _log.LogException($"CreateAndOpenGroup cleanup failed for group {group.Id}", closeEx);
                 }
             }
-            if (_containers.TryGetValue(group.Id, out ContainerWindow? registered)
-                && ReferenceEquals(registered, window))
-            {
-                registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
-                registered.NewGroupRequested -= OnContainerNewGroupRequested;
-                registered.DashboardRequested -= OnContainerDashboardRequested;
-                registered.SettingsRequested -= OnOpenSettingsRequested;
-                registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
-                registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
-                registered.TabTransferRequested -= OnContainerTabTransferRequested;
-                registered.TabActivationRequested -= OnContainerTabActivationRequested;
-                _containers.Remove(group.Id);
-            }
+            DetachAndUnregisterContainer(group.Id, window);
             _log.LogException("OpenContainer for new group", ex);
             ShowOwnedMessageBox(owner ?? _mainWindow, "Could not open the container for the new group.", "TabDock", MessageBoxButton.OK, MessageBoxImage.Error);
         }
@@ -1413,13 +1380,18 @@ _shepherd.HideProvenance = hideProvenance;
 
     private void ShowOrFocusDashboard()
     {
+        if (_mainViewModel == null)
+            return;
+
         if (_mainWindow == null)
         {
-            if (_mainViewModel == null)
-                return;
             _mainWindow = new MainWindow(_mainViewModel);
             _mainWindow.Closing += OnMainWindowClosing;
-            _mainWindow.Closed += (_, _) => _mainWindow = null;
+            _mainWindow.Closed += (_, _) =>
+            {
+                _log.Log("MainWindow closed.");
+                _mainWindow = null;
+            };
             _mainWindow.Activated += (_, _) => RefreshLauncherRecoveryAttention();
         }
 
@@ -1629,19 +1601,7 @@ _shepherd.HideProvenance = hideProvenance;
                     _log?.LogException($"OpenContainer cleanup failed for group {group.Id}", closeEx);
                 }
             }
-            if (_containers.TryGetValue(group.Id, out ContainerWindow? registered)
-                && ReferenceEquals(registered, window))
-            {
-                registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
-                registered.NewGroupRequested -= OnContainerNewGroupRequested;
-                registered.DashboardRequested -= OnContainerDashboardRequested;
-                registered.SettingsRequested -= OnOpenSettingsRequested;
-                registered.SaveAsTemplateRequested -= OnContainerSaveAsTemplateRequested;
-                registered.RestoreWorkspaceRequested -= OnContainerRestoreWorkspaceRequested;
-                registered.TabTransferRequested -= OnContainerTabTransferRequested;
-                registered.TabActivationRequested -= OnContainerTabActivationRequested;
-                _containers.Remove(group.Id);
-            }
+            DetachAndUnregisterContainer(group.Id, window);
             vm.MemberManuallyDetachedOrClosed -= OnMemberManuallyDetachedOrClosed;
             vm.Detach();
             throw;
@@ -1651,11 +1611,12 @@ _shepherd.HideProvenance = hideProvenance;
         return window!;
     }
 
-    private void OnContainerClosed(Guid groupId, ContainerWindow closedWindow, GroupViewModel vm)
+    private void DetachAndUnregisterContainer(Guid groupId, ContainerWindow? window)
     {
-        vm.MemberManuallyDetachedOrClosed -= OnMemberManuallyDetachedOrClosed;
+        if (window == null)
+            return;
         if (_containers.TryGetValue(groupId, out ContainerWindow? registered)
-            && ReferenceEquals(registered, closedWindow))
+            && ReferenceEquals(registered, window))
         {
             registered.GroupSelectedRequested -= OnContainerGroupSelectedRequested;
             registered.NewGroupRequested -= OnContainerNewGroupRequested;
@@ -1667,6 +1628,12 @@ _shepherd.HideProvenance = hideProvenance;
             registered.TabActivationRequested -= OnContainerTabActivationRequested;
             _containers.Remove(groupId);
         }
+    }
+
+    private void OnContainerClosed(Guid groupId, ContainerWindow closedWindow, GroupViewModel vm)
+    {
+        vm.MemberManuallyDetachedOrClosed -= OnMemberManuallyDetachedOrClosed;
+        DetachAndUnregisterContainer(groupId, closedWindow);
         _log.Log($"Container closed for group {groupId}.");
 
         // A closed container that never represented any real layout intent must

@@ -230,3 +230,7 @@ if ($valid.Count -gt 0) {
 }
 Write-Host "Report: $OutputPath" -ForegroundColor Gray
 Write-Host 'No startup threshold was enforced; report the spread, not a single run.' -ForegroundColor Gray
+if ($valid.Count -eq 0) {
+    Write-Host "ERROR: 0 of $Runs startup run(s) reached '$startupCompleteMarker' within $TimeoutSeconds s." -ForegroundColor Red
+    exit 1
+}

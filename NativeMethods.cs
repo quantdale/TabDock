@@ -24,7 +24,7 @@ public static partial class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
-    // DRIVER-ONLY: used by tests/ValidationDriver via link-include
+    // Used by IsPhantomApplicationFrameHost (production) and tests/ValidationDriver via link-include
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
@@ -59,8 +59,7 @@ public static partial class NativeMethods
     /// DPI-unaware included. Do NOT switch the thread to the unaware context
     /// here: that returns the 96-DPI logical rectangle (physical ÷ monitor
     /// scale) and previously hid a 1.25× over-placement of unaware guests on
-    /// 125% monitors from every self-check
-    /// (.agent/investigations/dpi-unaware-guest-overscale-2026-12-14.md).
+    /// 125% monitors from every self-check.
     /// </summary>
     public static bool GetWindowRect(IntPtr hWnd, out RECT lpRect)
         => GetWindowRectNative(hWnd, out lpRect);
@@ -199,15 +198,15 @@ public static partial class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-    // DRIVER-ONLY: used by tests/ValidationDriver via link-include
+    // Used by GuestPreviewSnapshotService (production) and tests/ValidationDriver via link-include
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr GetDC(IntPtr hWnd);
 
-    // DRIVER-ONLY: used by tests/ValidationDriver via link-include
+    // Used by GuestPreviewSnapshotService (production) and tests/ValidationDriver via link-include
     [DllImport("user32.dll")]
     public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
-    // DRIVER-ONLY: used by tests/ValidationDriver via link-include
+    // Used by GuestPreviewSnapshotService (production) and tests/ValidationDriver via link-include
     [DllImport("user32.dll")]
     public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
 

@@ -10,6 +10,7 @@ using Xunit;
 namespace TabDock.UnitTests;
 
 [Collection("MotionFeedbackLifecycle")]
+[Trait("Category", "Slow")]
 public sealed class MotionColorStateTests
 {
     private static readonly Color BaseFill = Color.FromRgb(0x20, 0x20, 0x20);

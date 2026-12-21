@@ -430,22 +430,6 @@ internal sealed class ProductStorage
         return true;
     }
 
-    private static bool TryCanonical(string path, out string canonical)
-    {
-        canonical = string.Empty;
-        try
-        {
-            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path.Trim()))
-                return false;
-            canonical = TrimmedFullPath(path.Trim());
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
     internal static bool HasReparsePointComponent(string path, Func<string, FileAttributes>? getAttributes = null)
     {
         Func<string, FileAttributes> attributes = getAttributes ?? File.GetAttributes;

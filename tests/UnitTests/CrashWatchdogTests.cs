@@ -76,6 +76,7 @@ public sealed class CrashWatchdogTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void Watchdog_KilledHostProcess_RestoresHiddenNativeWindowUnder500Ms()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "TabDock-watchdog-kill-" + Guid.NewGuid().ToString("N"));
@@ -181,21 +182,35 @@ public sealed class CrashWatchdogTests
                     });
 
                     var frame = new System.Windows.Threading.DispatcherFrame();
-                    var watchdogTask = Task.Run(() =>
+                    int watchdogRc = -1;
+                    Exception? watchdogError = null;
+                    using var watchdogStarted = new ManualResetEventSlim(false);
+                    var watchdogThread = new Thread(() =>
                     {
                         try
                         {
-                            return CrashWatchdogService.RunWatchdog(
+                            watchdogStarted.Set();
+                            watchdogRc = CrashWatchdogService.RunWatchdog(
                                 hostPid,
                                 journalPath,
                                 hostStartTicks,
                                 acquireMutationLease: false);
                         }
+                        catch (Exception ex)
+                        {
+                            watchdogError = ex;
+                        }
                         finally
                         {
                             frame.Continue = false;
                         }
-                    });
+                    })
+                    {
+                        IsBackground = true,
+                        Name = "TabDock-WatchdogTest",
+                    };
+                    watchdogThread.Start();
+                    Assert.True(watchdogStarted.Wait(TimeSpan.FromSeconds(5)), "Watchdog thread failed to start");
 
                     // Warm up JSON deserializer before timing so cold JIT under parallel xUnit
                     // doesn't mask true WaitForSingleObject -> ShowWindowAsync latency.
@@ -208,7 +223,9 @@ public sealed class CrashWatchdogTests
                     dummyHost.Kill();
 
                     System.Windows.Threading.Dispatcher.PushFrame(frame);
-                    int rc = watchdogTask.GetAwaiter().GetResult();
+                    Assert.True(watchdogThread.Join(TimeSpan.FromSeconds(5)), "Watchdog thread did not exit");
+                    Assert.Null(watchdogError);
+                    int rc = watchdogRc;
                     sw.Stop();
                     elapsedMs = showWindowMs >= 0 ? showWindowMs : sw.ElapsedMilliseconds;
                     visibleAfterRescue = NativeMethods.IsWindowVisible(guestHwnd);

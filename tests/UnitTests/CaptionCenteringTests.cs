@@ -25,7 +25,9 @@ public sealed class CaptionCenteringTests
         // Rename TextBox must also be centered in the same column.
         int renameIdx = xaml.IndexOf("x:Name=\"RenameBox\"", StringComparison.Ordinal);
         Assert.True(renameIdx > 0, "RenameBox must exist");
-        string renameSlice = xaml.Substring(Math.Max(0, renameIdx - 400), 400);
+        int renameStart = Math.Max(0, renameIdx - 400);
+        int renameLength = Math.Min(400, xaml.Length - renameStart);
+        string renameSlice = xaml.Substring(renameStart, renameLength);
         Assert.Contains("HorizontalAlignment=\"Center\"", renameSlice, StringComparison.Ordinal);
     }
 
@@ -40,7 +42,9 @@ public sealed class CaptionCenteringTests
         int idx = 0;
         while ((idx = xaml.IndexOf("Text=\"{Binding Name}\"", idx, StringComparison.Ordinal)) >= 0)
         {
-            string window = xaml.Substring(Math.Max(0, idx - 300), 500);
+            int start = Math.Max(0, idx - 300);
+            int length = Math.Min(500, xaml.Length - start);
+            string window = xaml.Substring(start, length);
             if (window.Contains("HorizontalAlignment=\"Center\""))
                 count++;
             idx += 10;

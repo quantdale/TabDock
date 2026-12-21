@@ -1,7 +1,7 @@
 # Claude Code adapter
 
-Use the root `AGENTS.md` as the canonical repository instructions; do not maintain a second copy here.
+Use the root [AGENTS.md](AGENTS.md) as the canonical repository instructions; do not maintain a second copy here.
 
-At session start, read `.agent/STATE.md` and any plan it references. Use `.agent/README.md` and the relevant workflow under `.agent/workflows/` for durable execution and checkpoints.
+At session start, read [.agent/LOCAL_STATE.md](.agent/LOCAL_STATE.md) for current checkpoint status and distilled Win32/WPF lessons, and [docs/CODEBASE_MAP.md](docs/CODEBASE_MAP.md) for single-read project, linked-compile, subsystem, and test lookup.
 
-For broad repository discovery, use the project-local Repowise MCP registration in `.mcp.json` when available, then verify retrieved locations against source. Load `docs/internal/AGENT_GUIDE.md`, `docs/TESTING.md`, or other project references only when the task requires their detail.
+Load [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TESTING.md](docs/TESTING.md), [docs/FRONTEND.md](docs/FRONTEND.md), or [docs/internal/AGENT_GUIDE.md](docs/internal/AGENT_GUIDE.md) only when the task requires deeper subsystem detail, and verify all claims directly against source.

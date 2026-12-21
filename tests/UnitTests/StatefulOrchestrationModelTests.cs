@@ -18,6 +18,7 @@ namespace TabDock.UnitTests;
 /// WinEvent, topology-change, and crash+rescue sequences against an abstract
 /// oracle, verifying all 6 safety & presentation invariants after every step.
 /// </summary>
+[Trait("Category", "Slow")]
 public sealed class StatefulOrchestrationModelTests
 {
     private const int SeedCount = 512;

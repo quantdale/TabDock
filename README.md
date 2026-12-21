@@ -58,9 +58,9 @@ All 9 global hotkeys register with `MOD_NOREPEAT` and can be customized or clear
 
 ## Local Data, Logs & CLI Commands
 
-All user data and logs live in `%APPDATA%\TabDock\` (overridable via `TABDOCK_DATA_DIR`):
+All user data and logs live in `%APPDATA%\TabDock\`. Isolated validation/qualification runs never touch `%APPDATA%\TabDock\`; instead they bind a marker-verified temporary root via the paired A02 environment variables `TABDOCK_VALIDATION_STATE_ROOT` and `TABDOCK_VALIDATION_RUN_ID` (enforced fail-closed by `Services/ProductStorage.cs` and `scripts/ValidationStorage.ps1`):
 
-- `state.json` — workspace groups, accent colors, tab order, and saved layout metadata
+- `state.json` — v3 workspace groups, accent colors, tab order, and saved layout metadata
 - `settings.json` — theme, density, reduced motion, split defaults, and custom shortcuts
 - `templates.json` — saved workspace templates and auto-group rules
 - `hidden-windows.json` — v3 crash-recovery journal (empty when no windows are captured)
@@ -97,37 +97,34 @@ TabDock.exe --recover-pending       # Supervised interactive recovery for legacy
 - PowerShell 7 (`pwsh`)
 - Node.js / npm (only required for CI OpenSpec validation under `tools/openspec/`)
 
-Run the preflight check if setting up a fresh machine:
+Run the preflight check if setting up a fresh machine (all scripts resolve the .NET 10 SDK automatically via `scripts/Resolve-DotNet.ps1`):
 
 ```powershell
-.\scripts\dev-doctor.ps1
+pwsh -NoProfile -File scripts\dev-doctor.ps1
 ```
 
-### Build & Unit Tests
+### Verification Commands (Headless, Safe Anytime)
 
 ```powershell
-dotnet build TabDock.sln -c Release
-dotnet test TabDock.sln -c Release
-```
+# Fast local loop (solution build, Category!=Slow unit tests, native ABI probe)
+pwsh -NoProfile -File scripts\validate.ps1 -Fast
 
-### Standalone Verification Harnesses
+# Default validation gate (builds all 5 projects, full xUnit suite, ABI & privacy smokes)
+pwsh -NoProfile -File scripts\validate.ps1
 
-```powershell
-# Headless deterministic self-tests (214 contract assertions, no desktop input)
-dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj -c Release -- --selftest all
+# Full offline CI-parity gate (adds --resource-headless, storage-safety tests, ValidationDriver --selftest all)
+pwsh -NoProfile -File scripts\validate.ps1 -Configuration Release -Full
 
-# Headless resource-leak & visual-performance profile (50 cycles, no desktop input)
-dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj -c Release -- --resource-headless --cycles 50
+# Publish smokes (self-contained + framework-dependent Release single-file)
+pwsh -NoProfile -File scripts\validate.ps1 -Configuration Release -Publish
 
-# Performance benchmarks
-dotnet run --project tests\Performance\TabDock.Performance.csproj -c Release -- --scenario all
-
-# Full validation pipeline (build, tests, ABI check, privacy smoke, publish smoke)
-.\scripts\validate.ps1 -Configuration Release -Publish
+# Performance micro-benchmarks (non-gating)
+pwsh -NoProfile -File scripts\perf.ps1
 ```
 
 ### Documentation Map
 
-- [AGENTS.md](AGENTS.md) — product philosophy, repository layout, and engineering rules
+- [AGENTS.md](AGENTS.md) — product philosophy, fastest workflow, and engineering rules
+- [docs/CODEBASE_MAP.md](docs/CODEBASE_MAP.md) — single-read index of all projects, linked compiles, subsystems, scripts, and unit tests
 - [.agent/LOCAL_STATE.md](.agent/LOCAL_STATE.md) — distilled Win32, DPI, WPF, and packaging invariants
 - [docs/README.md](docs/README.md) — architecture, frontend contracts, and testing documentation

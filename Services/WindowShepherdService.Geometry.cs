@@ -264,7 +264,7 @@ public sealed partial class WindowShepherdService
         _log.Log($"SHEPHERD[position] guest=0x{window.Hwnd.ToInt64():X} rect={screenRect.left},{screenRect.top},{screenRect.Width}x{screenRect.Height}");
     }
 
-    internal static Func<IntPtr, bool> IsHungAppWindowImpl { get; set; } = NativeMethods.IsHungAppWindow;
+    internal Func<IntPtr, bool> IsHungAppWindowImpl { get; set; } = NativeMethods.IsHungAppWindow;
 
     private const double SlowMoveAsyncBudgetMs = 5.0;
     private readonly HashSet<CapturedWindow> _asyncDuringDrag = new(ReferenceEqualityComparer.Instance);

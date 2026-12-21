@@ -14,6 +14,7 @@ using Xunit;
 namespace TabDock.UnitTests;
 
 [Collection("MotionFeedbackLifecycle")]
+[Trait("Category", "Slow")]
 public sealed class ButtonFeedbackTimingTests
 {
     [Theory]
