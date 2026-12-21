@@ -140,7 +140,7 @@ public static class DiagnosticCommandLine
             return 0;
         if (error != null)
         {
-            Write("diagnostic command failed: " + error);
+            WriteError("diagnostic command failed: " + error);
             return 2;
         }
         return Run(request);
@@ -197,14 +197,14 @@ public static class DiagnosticCommandLine
                 case DiagnosticCommandKind.RecoverPending:
                     if (!ProductMutationLease.TryAcquire(out ProductMutationLease? recoveryLease))
                     {
-                        Write("Supervised recovery refused: another TabDock mutation owner is running. Exit the running TabDock instance before supervised recovery.");
+                        WriteError("Supervised recovery refused: another TabDock mutation owner is running. Exit the running TabDock instance before supervised recovery.");
                         return 3;
                     }
                     using (recoveryLease!)
                     {
                         if (!ConsoleSession.TryCreate(out ConsoleSession? session, out string? consoleError))
                         {
-                            Write("Supervised recovery requires a console or redirected standard input/output: " + consoleError);
+                            WriteError("Supervised recovery requires a console or redirected standard input/output: " + consoleError);
                             return 2;
                         }
                         ConsoleSession interactiveSession = session!;
@@ -214,7 +214,7 @@ public static class DiagnosticCommandLine
                 case DiagnosticCommandKind.Rescue:
                     if (!ProductMutationLease.TryAcquire(out ProductMutationLease? rescueLease))
                     {
-                        Write("Orphan window rescue refused: another TabDock instance is running. Use TabDock's 'Emergency Undock All' action or exit TabDock first.");
+                        WriteError("Orphan window rescue refused: another TabDock instance is running. Use TabDock's 'Emergency Undock All' action or exit TabDock first.");
                         return 3;
                     }
                     using (rescueLease!)
@@ -235,12 +235,16 @@ public static class DiagnosticCommandLine
         }
         catch (Exception ex)
         {
-            Write($"diagnostic command failed: {ex.GetType().Name}: {ex.Message}");
+            WriteError($"diagnostic command failed: {ex.GetType().Name}: {ex.Message}");
             return 1;
         }
     }
 
-    private static void Write(string text)
+    private static void Write(string text) => WriteLine(text, isError: false);
+
+    private static void WriteError(string text) => WriteLine(text, isError: true);
+
+    private static void WriteLine(string text, bool isError)
     {
         bool attached = false;
         try
@@ -250,7 +254,10 @@ public static class DiagnosticCommandLine
         catch { }
         try
         {
-            Console.WriteLine(text);
+            if (isError)
+                Console.Error.WriteLine(text);
+            else
+                Console.WriteLine(text);
         }
         catch (IOException)
         {

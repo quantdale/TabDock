@@ -44,15 +44,39 @@ public static class BindingTraceDiagnostics
                     listener.Flush();
                     listener.Close();
                 }
-                catch
+                catch (Exception ex)
                 {
                     // Best-effort flush only.
+                    ReportDiagnosticFailure("flush", ex);
                 }
             };
         }
-        catch
+        catch (Exception ex)
         {
             // Diagnostics must never prevent startup.
+            ReportDiagnosticFailure("enable", ex);
+        }
+    }
+
+    private static void ReportDiagnosticFailure(string stage, Exception ex)
+    {
+        string message = $"TabDock binding trace diagnostics ({stage}) failed: {ex.GetType().Name}: {ex.Message}";
+        try
+        {
+            Debug.WriteLine(message);
+        }
+        catch (Exception)
+        {
+            // Never allow trace output failures to disrupt startup or shutdown.
+        }
+
+        try
+        {
+            Console.Error.WriteLine(message);
+        }
+        catch (Exception)
+        {
+            // Console.Error may be unavailable in a GUI process without a console.
         }
     }
 }

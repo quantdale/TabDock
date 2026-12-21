@@ -18,8 +18,7 @@ namespace TabDock.Views;
 /// A container window that hosts shepherded application windows in a tabbed UI.
 /// A shepherded guest is never reparented or restyled — it stays an unmodified
 /// top-level window; this container just positions, shows, hides, and z-orders
-/// it (see Services/WindowShepherdService.cs and
-/// docs/internal/deep-audit-2026-07-17.md section 6). Split presentation policy
+/// it (see Services/WindowShepherdService.cs). Split presentation policy
 /// lives in <see cref="SplitPresentationController"/> / <see cref="Models.SplitPresentationPolicy"/> /
 /// <see cref="Services.SplitInteractionPolicy"/>; coalesced relayout and deferred
 /// batch bookkeeping lives in <see cref="PresentationLayoutCoordinator"/> — this

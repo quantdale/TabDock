@@ -297,7 +297,7 @@ internal sealed class ProductStorage
             || !string.Equals(markerCandidateIdentity, candidateIdentity, StringComparison.OrdinalIgnoreCase))
             return Refuse("marker-candidate-mismatch");
 
-        return new ProductStorage(canonicalRoot, isValidationRoot: true, runId, candidateIdentity, refusalReason: null);
+        return new ProductStorage(rootIdentity, isValidationRoot: true, runId, candidateIdentity, refusalReason: null);
 
         static ProductStorage Refuse(string reason) => new(null, false, null, null, reason);
     }
@@ -383,6 +383,32 @@ internal sealed class ProductStorage
                     return false;
                 full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(longPath));
             }
+            else
+            {
+                // When the leaf path does not yet exist, walk up to the
+                // deepest existing ancestor and expand it so 8.3 short-path
+                // ancestors normalize consistently with existing paths.
+                string? ancestor = Path.GetDirectoryName(full);
+                while (!string.IsNullOrEmpty(ancestor))
+                {
+                    if (File.Exists(ancestor) || Directory.Exists(ancestor))
+                    {
+                        string? longAncestor = GetLongPathNameOrNull(ancestor);
+                        if (longAncestor == null)
+                            return false;
+                        string relative = Path.GetRelativePath(ancestor, full);
+                        full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(longAncestor, relative)));
+                        break;
+                    }
+                    string? next = Path.GetDirectoryName(ancestor);
+                    if (string.IsNullOrEmpty(next)
+                        || string.Equals(next, ancestor, StringComparison.OrdinalIgnoreCase))
+                    {
+                        break;
+                    }
+                    ancestor = next;
+                }
+            }
             identity = full;
             return true;
         }
@@ -428,22 +454,6 @@ internal sealed class ProductStorage
         }
         value = text;
         return true;
-    }
-
-    private static bool TryCanonical(string path, out string canonical)
-    {
-        canonical = string.Empty;
-        try
-        {
-            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path.Trim()))
-                return false;
-            canonical = TrimmedFullPath(path.Trim());
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
     }
 
     internal static bool HasReparsePointComponent(string path, Func<string, FileAttributes>? getAttributes = null)

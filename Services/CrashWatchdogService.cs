@@ -20,12 +20,13 @@ public static class CrashWatchdogService
         uint hostPid,
         string journalPath,
         long expectedHostStartTicks = 0,
-        bool acquireMutationLease = true)
+        bool acquireMutationLease = true,
+        Action? onArmed = null)
     {
         if (hostPid == 0 || string.IsNullOrWhiteSpace(journalPath))
             return 2;
 
-        WaitForHostExit(hostPid, expectedHostStartTicks);
+        WaitForHostExit(hostPid, expectedHostStartTicks, onArmed);
 
         // Fast clean-exit path: if the host shut down normally and cleared
         // hidden-windows.json (missing or Version 3 with 0 entries), exit 0
@@ -57,9 +58,11 @@ public static class CrashWatchdogService
                 : Path.Combine(journalDir, "logs");
 
             using var log = new LoggingService(logDir);
-            log.Log($"WATCHDOG[host-exited] hostPid={hostPid} journal='{DiagnosticEnvironmentService.RedactPath(journalPath)}'; rescuing orphaned windows.");
+            // Defer DiagnosticEnvironmentService.RedactPath until after RescueOrphanedWindows
+            // so cold RegexOptions.Compiled static initialization never delays guest visibility.
+            log.Log($"WATCHDOG[host-exited] hostPid={hostPid}; rescuing orphaned windows.");
             WindowShepherdService.RescueOrphanedWindows(log, journalPath, WatchdogRecoveryNativeApi.Instance);
-            log.Log($"WATCHDOG[rescue-complete] hostPid={hostPid}.");
+            log.Log($"WATCHDOG[rescue-complete] hostPid={hostPid} journal='{DiagnosticEnvironmentService.RedactPath(journalPath)}'.");
             return 0;
         }
     }
@@ -70,7 +73,10 @@ public static class CrashWatchdogService
     /// to guard against OS PID reuse, and blocks at 0% CPU until the host exits.
     /// If the host has already exited before <c>OpenProcess</c>, returns immediately.
     /// </summary>
-    internal static void WaitForHostExit(uint hostPid, long expectedHostStartTicks)
+    internal static void WaitForHostExit(
+        uint hostPid,
+        long expectedHostStartTicks,
+        Action? onArmed = null)
     {
         IntPtr hProcess = NativeMethods.OpenProcess(
             NativeMethods.SYNCHRONIZE | NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION,
@@ -79,6 +85,7 @@ public static class CrashWatchdogService
         if (hProcess == IntPtr.Zero)
         {
             // Host already exited before OpenProcess (or PID vanished / inaccessible).
+            onArmed?.Invoke();
             return;
         }
 
@@ -90,9 +97,12 @@ public static class CrashWatchdogService
                 if (actualStartTicks != 0 && actualStartTicks != expectedHostStartTicks)
                 {
                     // OS already recycled hostPid to a different process; original host is gone.
+                    onArmed?.Invoke();
                     return;
                 }
             }
+
+            onArmed?.Invoke();
 
             // 0% CPU kernel wait until the host process handle is signaled on termination.
             _ = NativeMethods.WaitForSingleObject(hProcess, NativeMethods.INFINITE);

@@ -1,4 +1,4 @@
-# Maintained script-level safety tests for the A02 validation-storage proof
+﻿# Maintained script-level safety tests for the A02 validation-storage proof
 # and cleanup protocol (scripts/ValidationStorage.ps1). Every destructive case
 # runs inside a disposable run-owned fake root; no real profile, journal or
 # user directory is ever touched. Run with:
@@ -256,6 +256,22 @@ $identityMismatch = [pscustomobject]@{
 }
 Assert-True ((Test-ValidationProof -Proof $identityMismatch -RunOwnedRoot 'C:\run-owned' -RunId $runId -CandidatePath $candidate) -eq 'root-mismatch') `
     'mismatched effective root is refused'
+
+foreach ($deviceRoot in @('\\?\C:\run-owned', '\\.\C:\run-owned', '//?/C:/run-owned', '//./C:/run-owned')) {
+    Assert-True (-not (Test-SameValidationPath $deviceRoot 'C:\run-owned')) `
+        "device-namespace path '$deviceRoot' is rejected by Test-SameValidationPath"
+    $deviceProof = [pscustomobject]@{
+        ProbeSchema      = 1
+        Status           = 'ok'
+        EffectiveRoot    = $deviceRoot
+        RunId            = $runId
+        CandidatePath    = $candidate
+        IsValidationRoot = $true
+        Roles            = $roles
+    }
+    Assert-True ((Test-ValidationProof -Proof $deviceProof -RunOwnedRoot 'C:\run-owned' -RunId $runId -CandidatePath $candidate) -eq 'root-mismatch') `
+        "device-namespace proof root '$deviceRoot' is refused"
+}
 
 # ---------------------------------------------------------------------------
 # 4. S5: probe process budget and concurrent stream draining.

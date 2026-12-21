@@ -43,6 +43,7 @@ internal interface IWindowReleaseNativeApi
     bool SetWindowPlacement(IntPtr hwnd, ref NativeMethods.WINDOWPLACEMENT placement);
     bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     bool ShowWindow(IntPtr hwnd, int command);
+    bool ShowWindowAsync(IntPtr hwnd, int command) => ShowWindow(hwnd, command);
     bool IsWindowVisible(IntPtr hwnd);
     bool IsIconic(IntPtr hwnd);
     bool IsZoomed(IntPtr hwnd);
@@ -79,6 +80,9 @@ internal sealed class NativeWindowReleaseNativeApi : IWindowReleaseNativeApi
 
     public bool ShowWindow(IntPtr hwnd, int command)
         => NativeMethods.ShowWindow(hwnd, command);
+
+    public bool ShowWindowAsync(IntPtr hwnd, int command)
+        => NativeMethods.ShowWindowAsync(hwnd, command);
 
     public bool IsWindowVisible(IntPtr hwnd)
         => NativeMethods.IsWindowVisible(hwnd);
@@ -130,8 +134,8 @@ internal sealed class NativeWindowCaptureNativeApi : IWindowCaptureNativeApi
 }
 
 /// <summary>
-/// TabDock's only capture backend (docs/internal/deep-audit-2026-07-17.md,
-/// section 6). A shepherded guest is never restyled, reparented, or re-owned
+/// TabDock's only capture backend. A shepherded guest is never restyled,
+/// reparented, or re-owned
 /// for its entire captured lifetime: no SetParent, no style/ex-style mutation,
 /// no owner change, no DPI-message forwarding, no cross-thread input
 /// attachment. The only mutations are reversible presentation state —
@@ -154,14 +158,13 @@ internal sealed class NativeWindowCaptureNativeApi : IWindowCaptureNativeApi
 /// input exactly as if it were never touched. This is
 /// what eliminates the keyboard-input bug class the project used to have:
 /// there is no attach/detach state machine, no synthetic WM_ACTIVATE, no
-/// shared input queue for anything to race on. See the audit doc's root
-/// cause analysis (RC1-RC3) for the full history of the backend this
-/// replaced (Services/WindowCaptureService.cs, deleted).
+/// shared input queue for anything to race on. This replaced the legacy
+/// reparenting backend (Services/WindowCaptureService.cs, deleted).
 ///
-/// A guest keeps its own real, visible title bar while docked (the audit's
-/// §6.4 notes this as a v1 cosmetic tradeoff, deliberately not addressed by
-/// reversibly stripping WS_CAPTION — that reintroduces the exact
-/// style-mutation risk this backend exists to avoid). Dragging it by that
+/// A guest keeps its own real, visible title bar while docked (a deliberate
+/// v1 cosmetic tradeoff, not addressed by reversibly stripping WS_CAPTION —
+/// that reintroduces the exact style-mutation risk this backend exists to
+/// avoid). Dragging it by that
 /// title bar and z-order pairing on external foreground changes are handled
 /// by ContainerWindow's NoteGuestMoveSize/PairZOrderBehindGuest.
 /// </summary>
@@ -1439,7 +1442,7 @@ public sealed partial class WindowShepherdService
 
     private void PairZOrderBehindCore(IntPtr containerHwnd, IntPtr guestHwnd, CapturedWindow? capturedGuest = null)
     {
-        if (!NativeMethods.IsWindow(containerHwnd) || !NativeMethods.IsWindow(guestHwnd))
+        if (!IsWindowImpl(containerHwnd) || !IsWindowImpl(guestHwnd))
             return;
 
         // Both the foreground and desktop-reorder WinEvent paths converge here.
@@ -1461,7 +1464,7 @@ public sealed partial class WindowShepherdService
             && !IsCurrentMutationGeneration(capturedGuest, "z-order-before-pair"))
             return;
 
-        bool ok = NativeMethods.SetWindowPos(
+        bool ok = SetWindowPosImpl(
             containerHwnd,
             guestHwnd,
             0, 0, 0, 0,
@@ -1597,7 +1600,7 @@ public sealed partial class WindowShepherdService
         if (IsHungAppWindowImpl(window.Hwnd))
         {
             bool wasVisible = _releaseApi.IsWindowVisible(window.Hwnd);
-            NativeMethods.ShowWindowAsync(window.Hwnd, NativeMethods.SW_HIDE);
+            _releaseApi.ShowWindowAsync(window.Hwnd, NativeMethods.SW_HIDE);
             if (wasVisible)
                 HideProvenance?.RegisterExpectedHide(window, "shepherd-hide-async", CurrentNativeEventTime());
             RuntimeTelemetry.Instance.RecordShowWindow();

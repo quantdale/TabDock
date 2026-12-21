@@ -19,28 +19,50 @@ param(
     [switch]$KeepArtifacts,
     [string]$JsonOutput,
     [string]$BaselineSha,
-    [string]$CandidatePath
+    [string]$CandidatePath,
+    [switch]$AllowLiveDesktop
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Tier -ne 'deterministic') {
+    $inCi = ((-not [string]::IsNullOrWhiteSpace($env:CI)) -and ($env:CI -notin @('0', 'false', 'False', 'FALSE'))) -or
+            ((-not [string]::IsNullOrWhiteSpace($env:GITHUB_ACTIONS)) -and ($env:GITHUB_ACTIONS -notin @('0', 'false', 'False', 'FALSE')))
+    $stdinRedirected = $false
+    try {
+        $stdinRedirected = [Console]::IsInputRedirected
+    }
+    catch {
+        $stdinRedirected = $true
+    }
+    if (($inCi -or $stdinRedirected) -and (-not $AllowLiveDesktop)) {
+        throw "Refusing to run live-desktop split qualification tier '$Tier' in an unattended environment (CI or redirected stdin). Pass -AllowLiveDesktop only under active human supervision."
+    }
+}
+
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'Resolve-DotNet.ps1')
+$null = Use-TabDockDotNet -RepoRoot $RepoRoot
+
 $DriverProject = Join-Path $RepoRoot 'tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj'
 $PigProject = Join-Path $RepoRoot 'tests\ValidationDriver\TabDock.GuineaPig\TabDock.GuineaPig.csproj'
 $Solution = Join-Path $RepoRoot 'TabDock.sln'
 $runId = [Guid]::NewGuid().ToString('N')
-$resultRoot = if ([string]::IsNullOrWhiteSpace($JsonOutput)) {
+$hasExplicitOutput = -not [string]::IsNullOrWhiteSpace($JsonOutput)
+$resultRoot = if (-not $hasExplicitOutput) {
     Join-Path $RepoRoot "artifacts\qa-split\$runId"
 } else {
     [IO.Path]::GetFullPath($JsonOutput)
 }
 
 New-Item -ItemType Directory -Path $resultRoot -Force | Out-Null
-$env:TABDOCK_VALIDATION_RESULT_ROOT = $resultRoot
-$env:TABDOCK_QA_SPLIT_SEED = $Seed.ToString()
+$prevValidationResultRoot = [Environment]::GetEnvironmentVariable('TABDOCK_VALIDATION_RESULT_ROOT', 'Process')
+$prevQaSplitSeed = [Environment]::GetEnvironmentVariable('TABDOCK_QA_SPLIT_SEED', 'Process')
 
 function Invoke-Checked {
     param([string]$Name, [scriptblock]$Body)
     Write-Host "`n==> $Name" -ForegroundColor Cyan
+    $global:LASTEXITCODE = 0
     & $Body
     if ($LASTEXITCODE -ne 0) {
         throw "$Name failed with exit code $LASTEXITCODE"
@@ -54,9 +76,12 @@ function Invoke-DriverScenario {
         [string]$ScenarioGuest = 'pig'
     )
 
-    $args = @(
-        'run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--',
-        '--yes', '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
+    $args = @('run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--')
+    if ($AllowLiveDesktop) {
+        $args += '--yes'
+    }
+    $args += @(
+        '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
         '--guest', $ScenarioGuest, $Scenario
     )
     Write-Host "`n==> guarded scenario $Scenario (cycles=$ScenarioCycles guest=$ScenarioGuest)" -ForegroundColor Cyan
@@ -142,7 +167,9 @@ function Resolve-BuiltArtifact {
     $projectPath = Join-Path $Root $RelativeProject
     # Comparison can span runtime generations. Resolve from each checkout's
     # project, not from the driver TFM or leftover build directories.
-    $framework = [string]([xml](Get-Content -LiteralPath $projectPath -Raw)).Project.PropertyGroup.TargetFramework
+    $xml = [xml](Get-Content -LiteralPath $projectPath -Raw)
+    $framework = [string]($xml.Project.PropertyGroup.TargetFramework | Where-Object { $_ } | Select-Object -First 1)
+    $framework = $framework.Trim()
     if ($framework -notmatch '^net\d+\.\d+-windows$') {
         throw "Could not resolve a supported target framework from '$projectPath'."
     }
@@ -182,9 +209,12 @@ function Invoke-ComparisonDriver {
             Remove-Item Env:TABDOCK_QA_LEGACY_PIG -ErrorAction SilentlyContinue
         }
 
-        $args = @(
-            'run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--',
-            '--yes', '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
+        $args = @('run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--')
+        if ($AllowLiveDesktop) {
+            $args += '--yes'
+        }
+        $args += @(
+            '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
             '--guest', 'pig', '--tabdock', $TabDockPath, '--guineapig', $PigPath, $Scenario
         )
         Write-Host "`n==> comparison scenario $Label ($Scenario)" -ForegroundColor Cyan
@@ -314,13 +344,19 @@ function Invoke-Comparison {
     $candidateFour = Invoke-ComparisonDriver -Label 'candidate-four-tab' -TabDockPath $candidateTabDock -PigPath $candidatePig -Scenario 'split-four-tab-nonmember-switching' -ScenarioCycles ([Math]::Max(20, $Cycles))
     $candidateMenu = Invoke-ComparisonDriver -Label 'candidate-menu' -TabDockPath $candidateTabDock -PigPath $candidatePig -Scenario 'split-composite' -ScenarioCycles ([Math]::Max(20, $Cycles))
 
+    $candidateShaOutput = & git -C $candidate rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($candidateShaOutput)) {
+        throw "could not resolve git HEAD SHA for candidate path: $candidate"
+    }
+    $candidateSha = ([string]$candidateShaOutput).Trim()
+
     $comparison = [ordered]@{
         runId = $runId
         historicalExecution = 'isolated temporary worktrees, one baseline at a time, current guarded driver'
         baselineA = $requested[0]
         baselineB = $requested[1]
         candidatePath = $candidate
-        candidateSha = (& git -C $candidate rev-parse HEAD).Trim()
+        candidateSha = $candidateSha
         scenarios = @(
             [ordered]@{ name = 'A/B -> C'; baselineA = $historicalA.observedState; baselineB = $historicalB.observedState; final = $candidateObservation.observedState; expected = 'pair dormant' },
             [ordered]@{ name = 'C -> A/B'; baselineA = 'ordinary A presentation'; baselineB = 'same pair resumes'; final = $candidateObservation.observedState; expected = 'same pair resumes' },
@@ -337,7 +373,10 @@ function Invoke-Comparison {
     Write-Host "Comparison evidence written to $path" -ForegroundColor Green
 }
 
+$tierSucceeded = $false
 try {
+    $env:TABDOCK_VALIDATION_RESULT_ROOT = $resultRoot
+    $env:TABDOCK_QA_SPLIT_SEED = $Seed.ToString()
     switch ($Tier) {
         'deterministic' { Invoke-Deterministic }
         'controlled' {
@@ -392,9 +431,27 @@ try {
         }
         'compare' { Invoke-Comparison }
     }
+    $tierSucceeded = $true
     Write-Host "`nSplit qualification tier '$Tier' completed. Seed=$Seed runId=$runId resultRoot=$resultRoot" -ForegroundColor Green
 }
 finally {
-    Remove-Item Env:TABDOCK_VALIDATION_RESULT_ROOT -ErrorAction SilentlyContinue
-    Remove-Item Env:TABDOCK_QA_SPLIT_SEED -ErrorAction SilentlyContinue
+    if ($null -eq $prevValidationResultRoot) {
+        Remove-Item Env:TABDOCK_VALIDATION_RESULT_ROOT -ErrorAction SilentlyContinue
+    } else {
+        $env:TABDOCK_VALIDATION_RESULT_ROOT = $prevValidationResultRoot
+    }
+    if ($null -eq $prevQaSplitSeed) {
+        Remove-Item Env:TABDOCK_QA_SPLIT_SEED -ErrorAction SilentlyContinue
+    } else {
+        $env:TABDOCK_QA_SPLIT_SEED = $prevQaSplitSeed
+    }
+    if ($tierSucceeded -and (-not $KeepArtifacts) -and (-not $hasExplicitOutput) -and ($Tier -ne 'compare')) {
+        if (Test-Path -LiteralPath $resultRoot) {
+            Remove-Item -LiteralPath $resultRoot -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "Cleaned up transient artifacts at $resultRoot (pass -KeepArtifacts or -JsonOutput to retain)." -ForegroundColor Gray
+        }
+    }
+    elseif (-not $tierSucceeded -and (Test-Path -LiteralPath $resultRoot)) {
+        Write-Host "Retained failure artifacts at $resultRoot" -ForegroundColor Yellow
+    }
 }

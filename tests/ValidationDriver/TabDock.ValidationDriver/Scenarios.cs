@@ -34,6 +34,7 @@ internal sealed class Options
     public long? VisualMaxBytes;
     public VisualEvidencePolicy VisualPolicy = VisualEvidencePolicy.Disabled;
     public bool SupervisionConfirmed;
+    public bool IsolatedStorage = true;
 }
 
 /// <summary>A window under test: a guinea pig or a real app (wt/chrome) for maximize-repro.</summary>
@@ -664,14 +665,18 @@ internal static partial class Scenarios
                 }
                 else
                 {
-                    // StartScenario can fail after isolating state.json but before
-                    // it returns a context (for example, a spawned TabDock never
-                    // creates its MainWindow). Clean tracked processes first so a
-                    // partial app cannot write over the restored user state, then
-                    // apply the snapshot directly.
+                    // StartScenario can fail after preparing isolated storage or
+                    // snapshotting state.json, before returning a context (for
+                    // example, a spawned TabDock never creates its MainWindow).
+                    // Clean tracked processes first so a partial app cannot
+                    // write during teardown, then restore/release storage.
                     GuardedProc.CleanupTrackedProcesses();
-                    RestoreStateSnapshot();
-                    GuardedProc.Log("  Cleanup: setup failed before context creation; state snapshot restored.");
+                    if (!ScenarioStorageIsolation.Enabled)
+                        RestoreStateSnapshot();
+                    ScenarioStorageIsolation.Release();
+                    GuardedProc.Log(ScenarioStorageIsolation.Enabled
+                        ? "  Cleanup: setup failed before context creation; isolated storage released."
+                        : "  Cleanup: setup failed before context creation; state snapshot restored.");
                     var failedSetup = new Ctx
                     {
                         Name = name,
@@ -704,7 +709,7 @@ internal static partial class Scenarios
     // Common setup / teardown
     // -------------------------------------------------------------------------
     private static string StateJsonPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TabDock", "state.json");
+        ScenarioStorageIsolation.ProductDirectory, "state.json");
 
     private static string BackupStateJsonPath => StateJsonPath + ".bak";
 
@@ -738,89 +743,107 @@ internal static partial class Scenarios
         s_backupSnapshotReady = false;
         s_isolationReady = false;
 
-        // Hermetic persisted state: snapshot both state.json and its backup to
-        // disk and memory before clearing them for this scenario. The product
-        // deliberately recovers a valid .bak when the primary is missing, so
-        // clearing only state.json would let stale validation data repopulate
-        // every supposedly empty run. Cleanup restores both files after the
-        // scenario's TabDock has exited.
-        try
-        {
-            // Remove only staging files left by an interrupted copy. The
-            // completed disk snapshot remains authoritative until cleanup has
-            // restored state.json and removed it.
-            if (File.Exists(SnapshotTempJsonPath))
-                File.Delete(SnapshotTempJsonPath);
-            if (File.Exists(RestoreTempJsonPath))
-                File.Delete(RestoreTempJsonPath);
-            if (File.Exists(SnapshotBackupTempJsonPath))
-                File.Delete(SnapshotBackupTempJsonPath);
-            if (File.Exists(RestoreBackupTempJsonPath))
-                File.Delete(RestoreBackupTempJsonPath);
-
-            // A previous run may have crashed before Cleanup could restore. In
-            // that case the disk snapshot is the authoritative copy of the
-            // user's state, even if TabDock managed to write a partial state
-            // file before the driver died. Restore through a same-directory
-            // temporary file so the destination is never torn.
-            if (File.Exists(SnapshotJsonPath))
-            {
-                File.Copy(SnapshotJsonPath, RestoreTempJsonPath, overwrite: true);
-                File.Move(RestoreTempJsonPath, StateJsonPath, overwrite: true);
-                GuardedProc.Log($"  RECOVERED user state.json from leftover disk snapshot {SnapshotJsonPath}.");
-            }
-            if (File.Exists(SnapshotBackupJsonPath))
-            {
-                File.Copy(SnapshotBackupJsonPath, RestoreBackupTempJsonPath, overwrite: true);
-                File.Move(RestoreBackupTempJsonPath, BackupStateJsonPath, overwrite: true);
-                GuardedProc.Log($"  RECOVERED user state backup from leftover disk snapshot {SnapshotBackupJsonPath}.");
-            }
-
-            s_savedStateJson = File.Exists(StateJsonPath) ? File.ReadAllText(StateJsonPath) : null;
-            s_savedBackupStateJson = File.Exists(BackupStateJsonPath) ? File.ReadAllText(BackupStateJsonPath) : null;
-            if (s_savedStateJson != null)
-            {
-                // Keep the original state file intact until the complete
-                // write-ahead copy has been atomically moved into place.
-                File.Copy(StateJsonPath, SnapshotTempJsonPath, overwrite: true);
-                File.Move(SnapshotTempJsonPath, SnapshotJsonPath, overwrite: true);
-                s_snapshotReady = true;
-                GuardedProc.Log($"  state.json snapshot -> {SnapshotJsonPath}.");
-            }
-            if (s_savedBackupStateJson != null)
-            {
-                File.Copy(BackupStateJsonPath, SnapshotBackupTempJsonPath, overwrite: true);
-                File.Move(SnapshotBackupTempJsonPath, SnapshotBackupJsonPath, overwrite: true);
-                s_backupSnapshotReady = true;
-                GuardedProc.Log($"  state.json.bak snapshot -> {SnapshotBackupJsonPath}.");
-            }
-            if (s_savedStateJson != null)
-                File.Delete(StateJsonPath);
-            if (s_savedBackupStateJson != null)
-                File.Delete(BackupStateJsonPath);
-            s_isolationReady = true;
-        }
-        catch (Exception ex)
-        {
-            // Running against the user's live state after a partial snapshot is
-            // not a safe fallback: TabDock could overwrite that state before
-            // cleanup gets a chance to restore it. Abort setup and let the
-            // unconditional failure path recover any write-ahead snapshot.
-            GuardedProc.Log($"  ERROR: could not establish isolated state.json snapshot: {ex.Message}");
-            s_savedStateJson = null;
-            s_savedBackupStateJson = null;
-            s_snapshotReady = false;
-            s_backupSnapshotReady = false;
-            s_isolationReady = false;
-            throw new InvalidOperationException("ValidationDriver could not establish an isolated state snapshot; refusing to start TabDock.", ex);
-        }
-
+        // Preflight running-process check BEFORE touching any storage or
+        // preparing an isolated root: if a live TabDock process is already
+        // running, abort immediately without reading, snapshotting, or
+        // deleting %APPDATA%\TabDock\state.json.
         Process[] strays = Process.GetProcessesByName("TabDock");
         if (strays.Length > 0)
         {
+            string strayIds = string.Join(", ", strays.Select(p => p.Id));
+            foreach (Process stray in strays)
+                stray.Dispose();
             throw new InvalidOperationException(
-                $"PREFLIGHT: a TabDock process is already running (PID {string.Join(", ", strays.Select(p => p.Id))}) " +
+                $"PREFLIGHT: a TabDock process is already running (PID {strayIds}) " +
                 "that this driver did not spawn. Close it and re-run — the driver requires a fresh instance.");
+        }
+
+        if (ScenarioStorageIsolation.Enabled)
+        {
+            // Default A02 storage isolation: prove a fresh run-owned product
+            // root BEFORE any state/log path is resolved. Production storage
+            // (%APPDATA%\TabDock) is never read, snapshotted, deleted, or
+            // restored.
+            ScenarioStorageIsolation.Prepare(name);
+        }
+        else
+        {
+            // Legacy --live-appdata mode: snapshot both state.json and its
+            // backup to disk and memory before clearing them for this scenario.
+            // The product deliberately recovers a valid .bak when the primary
+            // is missing, so clearing only state.json would let stale
+            // validation data repopulate every supposedly empty run. Cleanup
+            // restores both files after the scenario's TabDock has exited.
+            try
+            {
+                // Remove only staging files left by an interrupted copy. The
+                // completed disk snapshot remains authoritative until cleanup has
+                // restored state.json and removed it.
+                if (File.Exists(SnapshotTempJsonPath))
+                    File.Delete(SnapshotTempJsonPath);
+                if (File.Exists(RestoreTempJsonPath))
+                    File.Delete(RestoreTempJsonPath);
+                if (File.Exists(SnapshotBackupTempJsonPath))
+                    File.Delete(SnapshotBackupTempJsonPath);
+                if (File.Exists(RestoreBackupTempJsonPath))
+                    File.Delete(RestoreBackupTempJsonPath);
+
+                // A previous run may have crashed before Cleanup could restore. In
+                // that case the disk snapshot is the authoritative copy of the
+                // user's state, even if TabDock managed to write a partial state
+                // file before the driver died. Restore through a same-directory
+                // temporary file so the destination is never torn.
+                if (File.Exists(SnapshotJsonPath))
+                {
+                    File.Copy(SnapshotJsonPath, RestoreTempJsonPath, overwrite: true);
+                    File.Move(RestoreTempJsonPath, StateJsonPath, overwrite: true);
+                    GuardedProc.Log($"  RECOVERED user state.json from leftover disk snapshot {SnapshotJsonPath}.");
+                }
+                if (File.Exists(SnapshotBackupJsonPath))
+                {
+                    File.Copy(SnapshotBackupJsonPath, RestoreBackupTempJsonPath, overwrite: true);
+                    File.Move(RestoreBackupTempJsonPath, BackupStateJsonPath, overwrite: true);
+                    GuardedProc.Log($"  RECOVERED user state backup from leftover disk snapshot {SnapshotBackupJsonPath}.");
+                }
+
+                s_savedStateJson = File.Exists(StateJsonPath) ? File.ReadAllText(StateJsonPath) : null;
+                s_savedBackupStateJson = File.Exists(BackupStateJsonPath) ? File.ReadAllText(BackupStateJsonPath) : null;
+                if (s_savedStateJson != null)
+                {
+                    // Keep the original state file intact until the complete
+                    // write-ahead copy has been atomically moved into place.
+                    File.Copy(StateJsonPath, SnapshotTempJsonPath, overwrite: true);
+                    File.Move(SnapshotTempJsonPath, SnapshotJsonPath, overwrite: true);
+                    s_snapshotReady = true;
+                    GuardedProc.Log($"  state.json snapshot -> {SnapshotJsonPath}.");
+                }
+                if (s_savedBackupStateJson != null)
+                {
+                    File.Copy(BackupStateJsonPath, SnapshotBackupTempJsonPath, overwrite: true);
+                    File.Move(SnapshotBackupTempJsonPath, SnapshotBackupJsonPath, overwrite: true);
+                    s_backupSnapshotReady = true;
+                    GuardedProc.Log($"  state.json.bak snapshot -> {SnapshotBackupJsonPath}.");
+                }
+                if (s_savedStateJson != null)
+                    File.Delete(StateJsonPath);
+                if (s_savedBackupStateJson != null)
+                    File.Delete(BackupStateJsonPath);
+                s_isolationReady = true;
+            }
+            catch (Exception ex)
+            {
+                // Running against the user's live state after a partial snapshot is
+                // not a safe fallback: TabDock could overwrite that state before
+                // cleanup gets a chance to restore it. Abort setup and let the
+                // unconditional failure path recover any write-ahead snapshot.
+                GuardedProc.Log($"  ERROR: could not establish isolated state.json snapshot: {ex.Message}");
+                s_savedStateJson = null;
+                s_savedBackupStateJson = null;
+                s_snapshotReady = false;
+                s_backupSnapshotReady = false;
+                s_isolationReady = false;
+                throw new InvalidOperationException("ValidationDriver could not establish an isolated state snapshot; refusing to start TabDock.", ex);
+            }
         }
 
         var ctx = new Ctx { Name = name };
@@ -984,7 +1007,9 @@ internal static partial class Scenarios
         finally
         {
             GuardedProc.CleanupTrackedProcesses();
-            RestoreStateSnapshot();
+            if (!ScenarioStorageIsolation.Enabled)
+                RestoreStateSnapshot();
+            ScenarioStorageIsolation.Release();
             GuardedProc.Log("  Cleanup: done.");
         }
     }
@@ -2650,8 +2675,7 @@ internal static partial class Scenarios
     {
         try
         {
-            string path = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TabDock", "state.json");
+            string path = StateJsonPath;
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var sr = new StreamReader(fs, Encoding.UTF8);
             return sr.ReadToEnd().IndexOf(substring, StringComparison.Ordinal) >= 0;

@@ -39,6 +39,8 @@ internal static class Program
         string? planGate = null;
         bool listRequested = false;
         bool helpRequested = false;
+        bool isolatedStorageFlag = false;
+        bool liveAppDataFlag = false;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -159,6 +161,14 @@ internal static class Program
                 case "--list":
                     listRequested = true;
                     break;
+                case "--isolated-storage":
+                    opt.IsolatedStorage = true;
+                    isolatedStorageFlag = true;
+                    break;
+                case "--live-appdata":
+                    opt.IsolatedStorage = false;
+                    liveAppDataFlag = true;
+                    break;
                 case "--help":
                 case "-h":
                     helpRequested = true;
@@ -182,6 +192,10 @@ internal static class Program
         opt.Rid = opt.Rid.ToLowerInvariant();
         if (opt.ResourceSoak && opt.Cycles.GetValueOrDefault(100) > 10_000)
             return Usage("resource --cycles is capped at 10000 to keep evidence and process lifetime bounded.");
+        if (isolatedStorageFlag && liveAppDataFlag)
+            return Usage("--isolated-storage and --live-appdata cannot be combined.");
+        if ((isolatedStorageFlag || liveAppDataFlag) && opt.ResourceSoak)
+            return Usage("--isolated-storage/--live-appdata apply to real-input scenarios; the resource soak already uses its own proven run-owned root.");
         try
         {
             opt.VisualPolicy = VisualPolicyResolver.Resolve(opt);
@@ -297,6 +311,9 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("This run will:");
         Console.WriteLine("  - spawn a fresh TabDock instance (aborts if one is already running) plus guinea-pig windows,");
+        Console.WriteLine(opt.IsolatedStorage
+            ? "  - isolate TabDock state/logs in a verified run-owned temp root (production %APPDATA%\\TabDock untouched),"
+            : "  - use legacy %APPDATA%\\TabDock snapshot/restore (--live-appdata opt-out),");
         Console.WriteLine("  - send REAL mouse and keyboard input (do NOT touch mouse/keyboard during the run),");
         Console.WriteLine("  - kill every process it spawned when each scenario finishes.");
         if (!opt.Yes)
@@ -324,6 +341,7 @@ internal static class Program
         };
 
         Input.SaveCursor();
+        ScenarioStorageIsolation.Enabled = opt.IsolatedStorage;
         TestRunProvenance.BeginRun();
         QualificationResultWriter.BeginRun();
         GuardedProc.Log($"Validation runId={TestRunProvenance.RunId} marker={TestRunProvenance.MarkerName}.");
@@ -513,6 +531,7 @@ internal static class Program
         psi.ArgumentList.Add(Scenarios.PigExe);
         psi.ArgumentList.Add("--shard");
         psi.ArgumentList.Add(shard);
+        psi.ArgumentList.Add(opt.IsolatedStorage ? "--isolated-storage" : "--live-appdata");
         if (opt.Cycles.HasValue)
         {
             psi.ArgumentList.Add("--cycles");
@@ -563,6 +582,8 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("Options:");
         Console.WriteLine("  --yes          skip the interactive confirmation (supervised runs)");
+        Console.WriteLine("  --isolated-storage  redirect TabDock state/logs into a verified run-owned temp root (default for live scenarios; never mutates %APPDATA%\\TabDock)");
+        Console.WriteLine("  --live-appdata      opt out of A02 storage isolation and use legacy %APPDATA%\\TabDock snapshot/restore");
         Console.WriteLine("  --selftest NAME run native-free split/identity contracts (split|identity|all)");
         Console.WriteLine("  --resource-headless run bounded CI-safe resource lifecycle profiles with synthetic snapshots and paired visual measurements");
         Console.WriteLine("  --resource-soak run the same profiles plus read-only counters for a run-owned TabDock process (visual measurements remain opt-in/headless)");

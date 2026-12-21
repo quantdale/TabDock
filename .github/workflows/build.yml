@@ -91,10 +91,12 @@ jobs:
           $driverBin = "$driverRoot/bin/Release/net10.0-windows"
           $driverExe = "$driverBin/TabDock.ValidationDriver.exe"
           $workspace = $env:GITHUB_WORKSPACE
+          $tabDockExe = Join-Path $workspace 'bin\Release\net10.0-windows\win-x64\TabDock.exe'
+          if (-not (Test-Path -LiteralPath $tabDockExe -PathType Leaf)) { throw "Built Release TabDock.exe not found: $tabDockExe" }
           $env:TABDOCK_VALIDATION_DRIVER_PATH = Join-Path $workspace $driverExe
           $env:TABDOCK_VALIDATION_ARTIFACT_ROOT = $root
           $env:TABDOCK_VALIDATION_RUN_KIND = 'deterministic'
-          dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj -c Release --no-restore --no-build -- --selftest all --configuration Release --rid none
+          dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj -c Release --no-restore --no-build -- --selftest all --configuration Release --rid none --tabdock $tabDockExe
           if ($LASTEXITCODE -ne 0) { throw "deterministic ValidationDriver exited $LASTEXITCODE" }
           $manifest = Get-ChildItem -LiteralPath $root -Recurse -File -Filter run-manifest.json | Select-Object -First 1
           if ($null -eq $manifest) { throw 'deterministic qualification did not produce a run-manifest.json' }
@@ -129,10 +131,11 @@ jobs:
           global-json-file: global.json
 
       - name: Build Release for native ABI evidence
-        run: dotnet build TabDock.sln -c Release --nologo
+        run: dotnet build TabDock.csproj -c Release --nologo
 
       - name: Run native ABI self-test (real user32 placement contract)
         shell: pwsh
         run: |
           $exe = '.\bin\Release\net10.0-windows\win-x64\TabDock.exe'
           & $exe --selftest-native-abi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

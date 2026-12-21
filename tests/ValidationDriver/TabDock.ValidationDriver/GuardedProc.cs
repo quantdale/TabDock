@@ -81,6 +81,10 @@ internal static class GuardedProc
                 ["runSpawn"] = (_totalSpawnCount + 1).ToString(),
             });
             Log($"Spawning {_scenarioSpawnCount + 1}/{MaxTotalSpawns} (scenario), {_totalSpawnCount + 1}/{MaxTotalSpawnsHard} (run): {psi.FileName} {argumentText}");
+            // Bind every TabDock launch to the scenario's proven run-owned root
+            // when A02 scenario storage isolation is active (no-op otherwise,
+            // such as in the resource soak which supplies its own proven root).
+            ScenarioStorageIsolation.Apply(psi);
             Process? p = Process.Start(psi);
             if (p == null)
                 throw new InvalidOperationException("SpawnGuarded received a null Process.");

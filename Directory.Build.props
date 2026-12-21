@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <!-- Centralize shared target/language/nullability/analyzer defaults across all projects.
+         TabDock.csproj and TabDock.GuineaPig.csproj also retain explicit TargetFramework
+         declarations because scripts/qa-split.ps1 parses their XML directly. -->
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0-windows</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <AnalysisLevel>latest-default</AnalysisLevel>
+  </PropertyGroup>
+</Project>

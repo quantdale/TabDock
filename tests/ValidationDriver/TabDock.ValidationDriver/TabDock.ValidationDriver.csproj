@@ -1,10 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <LangVersion>12.0</LangVersion>
     <ImplicitUsings>disable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <!-- UseWPF pulls in UIAutomationClient/UIAutomationTypes for read-only System.Windows.Automation. -->
     <UseWPF>true</UseWPF>
     <!-- Keep this a console app; the SDK would otherwise infer WinExe because UseWPF is set. -->

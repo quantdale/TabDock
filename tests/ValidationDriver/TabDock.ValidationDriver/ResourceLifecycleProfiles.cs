@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using TabDock.Models;
 using TabDock.Services;
@@ -19,9 +20,10 @@ internal sealed record ResourceProfileResult(
     string? FailureReason);
 
 /// <summary>
-/// Headless lifecycle churn over the existing pure authorities and isolated
-/// disposable fixtures. These profiles prove bounded ownership/state residue;
-/// they do not claim physical input or replace live Shepherd qualification.
+/// Headless lifecycle churn over the linked pure authorities, source-generated
+/// <see cref="TabDockJsonContext"/> persistence models, and isolated disposable
+/// fixtures. These profiles prove bounded ownership/state residue; they do not
+/// claim physical input or replace live Shepherd qualification.
 /// </summary>
 internal static class ResourceLifecycleProfiles
 {
@@ -316,6 +318,7 @@ internal static class ResourceLifecycleProfiles
     {
         int operations = 0;
         int maxLive = 0;
+        Guid groupId = Guid.NewGuid();
         try
         {
             for (int cycle = 0; cycle < cycles; cycle++)
@@ -323,11 +326,51 @@ internal static class ResourceLifecycleProfiles
                 string primary = Path.Combine(root, "state.json");
                 string backup = Path.Combine(root, "state.json.bak");
                 string temp = Path.Combine(root, "state.json.tmp");
-                File.WriteAllText(temp, $"{{\"cycle\":{cycle}}}");
+                var state = new PersistedState
+                {
+                    Version = PersistedState.CurrentVersion,
+                    Groups = new List<PersistedGroup>
+                    {
+                        new()
+                        {
+                            Id = groupId,
+                            Name = $"Workspace-{cycle}",
+                            AccentColor = "#2196F3",
+                            ActiveIndex = 0,
+                            Tabs = new List<PersistedTab>
+                            {
+                                new()
+                                {
+                                    TabId = Guid.NewGuid(),
+                                    ExePath = @"C:\Tools\app.exe",
+                                    WindowClass = "AppWindow",
+                                    OriginalTitle = $"Tab-{cycle}",
+                                    MatchTitleHint = $"Tab-{cycle}",
+                                },
+                            },
+                        },
+                    },
+                };
+
+                string serialized = JsonSerializer.Serialize(state, TabDockJsonContext.Default.PersistedState);
+                File.WriteAllText(temp, serialized);
                 File.Move(temp, primary, overwrite: true);
                 File.Copy(primary, backup, overwrite: true);
-                operations += 3;
+
+                PersistedState? roundTripped = JsonSerializer.Deserialize(
+                    File.ReadAllText(primary),
+                    TabDockJsonContext.Default.PersistedState);
+                operations += 4;
                 maxLive = Math.Max(maxLive, Directory.GetFiles(root).Length);
+
+                if (roundTripped == null
+                    || roundTripped.Version != PersistedState.CurrentVersion
+                    || roundTripped.Groups.Count != 1
+                    || !string.Equals(roundTripped.Groups[0].Name, $"Workspace-{cycle}", StringComparison.Ordinal)
+                    || roundTripped.Groups[0].Tabs.Count != 1)
+                {
+                    return Failed("persistence", cycles, operations, maxLive, Directory.GetFiles(root).Length, 1, "PersistedState JSON round-trip mismatch");
+                }
                 if (Directory.GetFiles(root, "*.tmp").Length != 0)
                     return Failed("persistence", cycles, operations, maxLive, Directory.GetFiles(root).Length, 1, "temporary artifact remained");
             }

@@ -160,7 +160,7 @@ public sealed partial class WindowShepherdService
         bool verifyProcessInstance)
     {
         RuntimeTelemetry.Instance.RecordSetWindowPos();
-        if (!NativeMethods.IsWindow(containerHwnd)
+        if (!IsWindowImpl(containerHwnd)
             || !IsCurrentCapturedWindow(window, "position", verifyExecutable: false, verifyProcessInstance: verifyProcessInstance))
             return;
 
@@ -264,7 +264,27 @@ public sealed partial class WindowShepherdService
         _log.Log($"SHEPHERD[position] guest=0x{window.Hwnd.ToInt64():X} rect={screenRect.left},{screenRect.top},{screenRect.Width}x{screenRect.Height}");
     }
 
-    internal static Func<IntPtr, bool> IsHungAppWindowImpl { get; set; } = NativeMethods.IsHungAppWindow;
+    internal delegate IntPtr SendMessageTimeoutDelegate(
+        IntPtr hWnd,
+        uint msg,
+        IntPtr wParam,
+        IntPtr lParam,
+        uint flags,
+        uint timeout,
+        out IntPtr lpdwResult);
+
+    internal Func<IntPtr, bool> IsHungAppWindowImpl { get; set; } = NativeMethods.IsHungAppWindow;
+    internal Func<IntPtr, bool> IsWindowImpl { get; set; } = NativeMethods.IsWindow;
+    internal Func<IntPtr, uint, IntPtr> MonitorFromWindowImpl { get; set; } = NativeMethods.MonitorFromWindow;
+    internal Func<IntPtr, IntPtr, int, int, int, int, uint, bool> SetWindowPosImpl { get; set; } = NativeMethods.SetWindowPos;
+    internal IDeferredWindowPositionApi DeferredWindowPositionApiImpl { get; set; } = NativeDeferredWindowPositionApi.Instance;
+    internal Func<long, double>? ElapsedMillisecondsImpl { get; set; }
+    internal SendMessageTimeoutDelegate SendMessageTimeoutImpl { get; set; } = NativeMethods.SendMessageTimeout;
+
+    private double GetElapsedMilliseconds(long startTimestamp)
+        => ElapsedMillisecondsImpl != null
+            ? ElapsedMillisecondsImpl(startTimestamp)
+            : System.Diagnostics.Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
 
     private const double SlowMoveAsyncBudgetMs = 5.0;
     private readonly HashSet<CapturedWindow> _asyncDuringDrag = new(ReferenceEqualityComparer.Instance);
@@ -303,7 +323,7 @@ public sealed partial class WindowShepherdService
     /// guarded Pass 2 settle after re-verifying <c>IsWindow</c> and live capture
     /// ownership against nested <c>WM_NCDESTROY</c> re-entrancy.
     /// </summary>
-    private bool SetGuestWindowPos(
+    internal bool SetGuestWindowPos(
         CapturedWindow window,
         IntPtr insertAfter,
         int x,
@@ -326,7 +346,7 @@ public sealed partial class WindowShepherdService
         if (useAsync)
         {
             uint asyncFlags = flags | NativeMethods.SWP_ASYNCWINDOWPOS | NativeMethods.SWP_NOACTIVATE;
-            return NativeMethods.SetWindowPos(
+            return SetWindowPosImpl(
                 window.Hwnd,
                 insertAfter,
                 outerTarget.left,
@@ -336,11 +356,11 @@ public sealed partial class WindowShepherdService
                 asyncFlags);
         }
 
-        IntPtr beforeMonitor = NativeMethods.MonitorFromWindow(window.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        IntPtr beforeMonitor = MonitorFromWindowImpl(window.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
         uint beforeDpi = beforeMonitor != IntPtr.Zero ? GetMonitorEffectiveDpi(beforeMonitor) : 0;
 
         long moveStart = _isInteractiveContainerDrag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        bool ok = NativeMethods.SetWindowPos(
+        bool ok = SetWindowPosImpl(
             window.Hwnd,
             insertAfter,
             outerTarget.left,
@@ -350,7 +370,7 @@ public sealed partial class WindowShepherdService
             flags);
         if (moveStart != 0)
         {
-            double elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(moveStart).TotalMilliseconds;
+            double elapsedMs = GetElapsedMilliseconds(moveStart);
             if (elapsedMs > SlowMoveAsyncBudgetMs)
                 _asyncDuringDrag.Add(window);
         }
@@ -362,17 +382,17 @@ public sealed partial class WindowShepherdService
         // with a different effective DPI, Windows fires WM_DPICHANGED inside the
         // guest which can rescale its bounds. Re-verify IsWindow + live capture
         // identity first so a nested WM_NCDESTROY cannot touch a dead HWND.
-        if (beforeDpi != 0 && NativeMethods.IsWindow(window.Hwnd))
+        if (beforeDpi != 0 && IsWindowImpl(window.Hwnd))
         {
-            IntPtr afterMonitor = NativeMethods.MonitorFromWindow(window.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+            IntPtr afterMonitor = MonitorFromWindowImpl(window.Hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
             uint afterDpi = afterMonitor != IntPtr.Zero ? GetMonitorEffectiveDpi(afterMonitor) : 0;
             if (afterDpi != 0 && afterDpi != beforeDpi
-                && NativeMethods.IsWindow(window.Hwnd)
+                && IsWindowImpl(window.Hwnd)
                 && IsCurrentCapturedWindow(window, "position-cross-dpi-pass2", verifyExecutable: false, verifyProcessInstance: false)
                 && !IsHungAppWindowImpl(window.Hwnd))
             {
                 NativeMethods.RECT settledOuter = ComputeCompensatedOuterRect(window.Hwnd, visibleTarget);
-                NativeMethods.SetWindowPos(
+                SetWindowPosImpl(
                     window.Hwnd,
                     insertAfter,
                     settledOuter.left,
@@ -389,7 +409,7 @@ public sealed partial class WindowShepherdService
     /// <summary>Queries a captured guest's effective native minimum track size (the size it refuses to shrink below) via a bounded cross-process WM_GETMINMAXINFO probe. Returns the min width/height in physical pixels, plus whether the probe was available. Callers invoke this only on dirty constraint transitions; a timeout uses the last successful value for the same captured object.</summary>
     public (int MinWidth, int MinHeight, bool Available) GetEffectiveMinTrackSize(CapturedWindow window, IntPtr? dpiTargetMonitor = null)
     {
-        if (!NativeMethods.IsWindow(window.Hwnd)
+        if (!IsWindowImpl(window.Hwnd)
             || !IsCurrentCapturedWindow(window, "min-track", verifyExecutable: true, verifyProcessInstance: true))
         {
             _minTrackCache.Remove(window);
@@ -408,7 +428,7 @@ public sealed partial class WindowShepherdService
             // values (observed as a 65,535px minimum height during maximize).
             InitializeMinTrackProbeBuffer(lParam);
             IntPtr result = IntPtr.Zero;
-            IntPtr handle = NativeMethods.SendMessageTimeout(window.Hwnd, NativeMethods.WM_GETMINMAXINFO, IntPtr.Zero, lParam, NativeMethods.SMTO_ABORTIFHUNG | NativeMethods.SMTO_NORMAL, MinTrackProbeTimeoutMilliseconds, out result);
+            IntPtr handle = SendMessageTimeoutImpl(window.Hwnd, NativeMethods.WM_GETMINMAXINFO, IntPtr.Zero, lParam, NativeMethods.SMTO_ABORTIFHUNG | NativeMethods.SMTO_NORMAL, MinTrackProbeTimeoutMilliseconds, out result);
             if (handle == IntPtr.Zero)
             {
                 if (_minTrackCache.TryGetValue(window, out var cached))
@@ -600,7 +620,7 @@ public sealed partial class WindowShepherdService
         }
 
         RuntimeTelemetry.Instance.RecordSetWindowPos();
-        if (!NativeMethods.IsWindow(containerHwnd))
+        if (!IsWindowImpl(containerHwnd))
             return;
 
         for (int i = 0; i < orderedPanes.Count; i++)
@@ -661,9 +681,15 @@ public sealed partial class WindowShepherdService
             GuestPanePlacement pane = readyPanes[i];
             if (ShouldUseAsyncPosition(pane.Guest))
             {
+                using GuestDpiPositionScope asyncScope = GuestDpiPositionScope.EnterForWindow(pane.Guest.Hwnd);
+                if (!asyncScope.IsAvailable)
+                {
+                    _log.Log($"SHEPHERD[position] guest=0x{pane.Guest.Hwnd.ToInt64():X} refused async physical position: DPI context unavailable.");
+                    continue;
+                }
                 IntPtr asyncInsertAfter = i == 0 ? NativeMethods.HWND_TOP : readyPanes[i - 1].Guest.Hwnd;
                 NativeMethods.RECT asyncOuter = ComputeCompensatedOuterRect(pane.Guest.Hwnd, pane.Rect);
-                NativeMethods.SetWindowPos(
+                SetWindowPosImpl(
                     pane.Guest.Hwnd,
                     asyncInsertAfter,
                     asyncOuter.left,
@@ -726,13 +752,13 @@ public sealed partial class WindowShepherdService
 
         long batchStart = _isInteractiveContainerDrag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         DeferredWindowPositionResult result = DeferredWindowPositionBatch.Apply(
-            NativeDeferredWindowPositionApi.Instance,
+            DeferredWindowPositionApiImpl,
             entries,
             beforeDefer: index => index < syncPanes.Count
                 ? IsCurrentMutationGeneration(syncPanes[index].Guest, "position-split-before-pane-defer")
-                : NativeMethods.IsWindow(containerHwnd));
+                : IsWindowImpl(containerHwnd));
         if (batchStart != 0
-            && System.Diagnostics.Stopwatch.GetElapsedTime(batchStart).TotalMilliseconds > SlowMoveAsyncBudgetMs)
+            && GetElapsedMilliseconds(batchStart) > SlowMoveAsyncBudgetMs)
         {
             for (int i = 0; i < syncPanes.Count; i++)
                 _asyncDuringDrag.Add(syncPanes[i].Guest);
@@ -777,7 +803,7 @@ public sealed partial class WindowShepherdService
             {
                 if (IsCurrentMutationGeneration(syncPanes[i].Guest, "position-split-z-order-repair"))
                 {
-                    NativeMethods.SetWindowPos(
+                    SetWindowPosImpl(
                         syncPanes[i].Guest.Hwnd,
                         syncPanes[i - 1].Guest.Hwnd,
                         0, 0, 0, 0,
@@ -785,9 +811,9 @@ public sealed partial class WindowShepherdService
                 }
             }
 
-            if (NativeMethods.IsWindow(containerHwnd))
+            if (IsWindowImpl(containerHwnd))
             {
-                NativeMethods.SetWindowPos(
+                SetWindowPosImpl(
                     containerHwnd,
                     lowestPane.Hwnd,
                     0, 0, 0, 0,

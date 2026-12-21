@@ -17,7 +17,7 @@ function Test-SameValidationPath {
     $rightTrim = $Right.Trim()
     # Extended/device namespaces are unsupported spellings; treat them as a
     # non-match so they can never alias another identity into agreement.
-    if ($leftTrim -match '^(\\\\\?\\|\\\\\.\\)' -or $rightTrim -match '^(\\\\\?\\|\\\\\.\\)') {
+    if ($leftTrim -match '^(\\\\\?\\|\\\\\.\\|//\?/|//\./)' -or $rightTrim -match '^(\\\\\?\\|\\\\\.\\|//\?/|//\./)') {
         return $false
     }
     try {
@@ -262,8 +262,55 @@ function Remove-RunOwnedTempTree {
     }
     if (Test-Path -LiteralPath $TempRoot) {
         Remove-Item -LiteralPath $TempRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $TempRoot) {
+            Write-Warning "Validation temporary tree still exists after cleanup attempt: $TempRoot"
+        }
     }
     return $true
+}
+
+function Initialize-ValidationStorageRoot {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$RunRoot,
+        [string]$ProbeArguments = '--validation-storage-probe',
+        [int]$TimeoutMs = 30000
+    )
+
+    $runId = [Guid]::NewGuid().ToString('N')
+    $candidate = [IO.Path]::GetFullPath($Path)
+    $productRoot = [IO.Path]::GetFullPath((Join-Path $RunRoot 'validation-product'))
+    New-Item -ItemType Directory -Path $productRoot -Force | Out-Null
+    $marker = @{
+        SchemaVersion = 1
+        RunId         = $runId
+        ProductRoot   = $productRoot
+        CandidatePath = $candidate
+        CreatedUtc    = [DateTimeOffset]::UtcNow.ToString('O')
+    } | ConvertTo-Json
+    Set-Content -LiteralPath (Join-Path $productRoot 'tabdock-validation-run.marker.json') -Value $marker -Encoding UTF8
+
+    # Recorded BEFORE anything can fail so the outer cleanup always knows the
+    # run-owned tree and can recheck its ownership on failure paths too.
+    $script:ValidationProductRoot = $productRoot
+    $script:ValidationRunId = $runId
+    $script:ValidationCandidate = $candidate
+
+    $proofText = Invoke-StorageProbe $Path $productRoot $runId $candidate -TimeoutMs $TimeoutMs -ProbeArguments $ProbeArguments
+    $proof = $null
+    try { $proof = $proofText | ConvertFrom-Json } catch { }
+    $refusal = Test-ValidationProof -Proof $proof -RunOwnedRoot $productRoot -RunId $runId -CandidatePath $candidate
+    if ($null -ne $refusal) {
+        throw "Storage isolation preflight refused launch ($refusal). proof=$proofText"
+    }
+
+    return [pscustomobject]@{
+        ProductRoot          = $productRoot
+        RunId                = $runId
+        CandidatePath        = $candidate
+        IsolatedAppData      = Join-Path $RunRoot 'isolated-appdata\Roaming'
+        IsolatedLocalAppData = Join-Path $RunRoot 'isolated-appdata\Local'
+    }
 }
 
 function Invoke-RecoveryProcessSmoke {

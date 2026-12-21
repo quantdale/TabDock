@@ -21,6 +21,7 @@ namespace TabDock.UnitTests;
 
 /// <summary>Managed routed events and real production layouts; no native input or visible windows.</summary>
 [Collection("MotionFeedbackLifecycle")]
+[Trait("Category", "Slow")]
 public sealed class FrontendInteractionRegressionTests
 {
     [Theory]

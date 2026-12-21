@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -6,15 +7,67 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Interop;
+using System.Windows.Threading;
 using TabDock.Models;
 using TabDock.Services;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace TabDock.UnitTests;
 
 public sealed class CrashWatchdogTests
 {
+    private const string GuestWindowClassName = "TabDockWatchdogTestGuestClass";
+    private static readonly TimeSpan InfrastructureTimeout = TimeSpan.FromSeconds(30);
+    private static readonly object s_windowClassLock = new();
+    private static bool s_windowClassRegistered;
+    private static readonly NativeMethods.WndProc s_guestWndProc = GuestWndProc;
+    private static readonly ConcurrentDictionary<IntPtr, Action<IntPtr>> s_showWindowHandlers = new();
+
+    private readonly ITestOutputHelper _output;
+
+    public CrashWatchdogTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    private static void EnsureGuestWindowClassRegistered(IntPtr hInstance)
+    {
+        lock (s_windowClassLock)
+        {
+            if (s_windowClassRegistered)
+                return;
+
+            var wc = new NativeMethods.WNDCLASSEX
+            {
+                cbSize = Marshal.SizeOf<NativeMethods.WNDCLASSEX>(),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(s_guestWndProc),
+                hInstance = hInstance,
+                lpszClassName = GuestWindowClassName,
+            };
+
+            ushort atom = NativeMethods.RegisterClassEx(ref wc);
+            if (atom == 0)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err != NativeMethods.ERROR_CLASS_ALREADY_EXISTS)
+                    throw new InvalidOperationException($"RegisterClassEx failed: {NativeMethods.FormatLastError()}");
+            }
+
+            s_windowClassRegistered = true;
+        }
+    }
+
+    private static IntPtr GuestWndProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam)
+    {
+        if (uMsg == NativeMethods.WM_SHOWWINDOW
+            && s_showWindowHandlers.TryGetValue(hWnd, out Action<IntPtr>? handler))
+        {
+            handler(wParam);
+        }
+
+        return NativeMethods.DefWindowProc(hWnd, uMsg, wParam, lParam);
+    }
     [Fact]
     public void DiagnosticCommandLine_ParsesWatchdogArgumentsAndStartTicks()
     {
@@ -75,8 +128,17 @@ public sealed class CrashWatchdogTests
         }
     }
 
+    private static async Task<(bool Completed, T? Value)> TryAwaitAsync<T>(Task<T> task, TimeSpan timeout)
+    {
+        Task completed = await Task.WhenAny(task, Task.Delay(timeout)).ConfigureAwait(false);
+        if (ReferenceEquals(completed, task))
+            return (true, await task.ConfigureAwait(false));
+        return (false, default);
+    }
+
     [Fact]
-    public void Watchdog_KilledHostProcess_RestoresHiddenNativeWindowUnder500Ms()
+    [Trait("Category", "Slow")]
+    public async Task Watchdog_KilledHostProcess_RestoresHiddenNativeWindowUnder500Ms()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "TabDock-watchdog-kill-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
@@ -90,11 +152,23 @@ public sealed class CrashWatchdogTests
             RedirectStandardOutput = true,
         })!;
 
-        IntPtr guestHwnd = IntPtr.Zero;
-        HwndSource? guestSource = null;
         long captureToken = 0x5150_7777;
-        long elapsedMs = -1;
+        var readyTcs = new TaskCompletionSource<(Dispatcher Dispatcher, DispatcherFrame Frame)?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pumpStartedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var armedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var watchdogDoneTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var doneTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        string phase = "thread-start";
+        Exception? staError = null;
+        Exception? watchdogError = null;
+        Dispatcher? capturedDispatcher = null;
+        DispatcherFrame? capturedFrame = null;
+        int watchdogRc = -1;
         bool visibleAfterRescue = false;
+        long killStartTimestamp = 0;
+        long showWindowMs = -1;
+        long totalWatchdogMs = -1;
 
         try
         {
@@ -102,28 +176,48 @@ public sealed class CrashWatchdogTests
             long hostStartTicks = NativeMethods.GetProcessStartTimeUtcTicks(hostPid);
             string journalPath = Path.Combine(tempDir, "hidden-windows.json");
 
-            // Create and hide a real Win32 top-level window on an STA thread so its message pump
-            // can process ShowWindowAsync cleanly while the watchdog runs on a background thread.
-            using var ready = new ManualResetEventSlim(false);
-            using var done = new ManualResetEventSlim(false);
-            Exception? staError = null;
-            uint guestTid = 0;
-
+            // Create and hide a real Win32 top-level window on a background STA thread
+            // (raw CreateWindowEx avoids cold WPF HwndSource/MIL init under parallel load)
+            // and enter the Dispatcher message pump BEFORE killing the host so
+            // SetWindowPlacement and ShowWindowAsync are serviced immediately.
             var staThread = new Thread(() =>
             {
+                IntPtr guestHwnd = IntPtr.Zero;
+                Dispatcher? staDispatcher = null;
                 try
                 {
-                    var parms = new HwndSourceParameters("TabDockWatchdogTestGuest")
+                    Volatile.Write(ref phase, "hwnd-create");
+                    IntPtr hInstance = NativeMethods.GetModuleHandle(null);
+                    EnsureGuestWindowClassRegistered(hInstance);
+
+                    guestHwnd = NativeMethods.CreateWindowEx(
+                        0,
+                        GuestWindowClassName,
+                        "TabDockWatchdogTestGuest",
+                        NativeMethods.WS_OVERLAPPEDWINDOW,
+                        -3200,
+                        -3200,
+                        220,
+                        140,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        hInstance,
+                        IntPtr.Zero);
+                    if (guestHwnd == IntPtr.Zero)
+                        throw new InvalidOperationException($"CreateWindowEx failed: {NativeMethods.FormatLastError()}");
+
+                    s_showWindowHandlers[guestHwnd] = wParam =>
                     {
-                        Width = 220,
-                        Height = 140,
-                        PositionX = -3200,
-                        PositionY = -3200,
-                        WindowStyle = unchecked((int)NativeMethods.WS_OVERLAPPEDWINDOW),
+                        if (wParam == IntPtr.Zero)
+                            return;
+                        long startTs = Volatile.Read(ref killStartTimestamp);
+                        if (startTs == 0)
+                            return;
+                        long ms = (long)Stopwatch.GetElapsedTime(startTs).TotalMilliseconds;
+                        Interlocked.CompareExchange(ref showWindowMs, ms, -1);
                     };
-                    guestSource = new HwndSource(parms);
-                    guestHwnd = guestSource.Handle;
-                    guestTid = NativeMethods.GetWindowThreadProcessId(guestHwnd, out uint guestPid);
+
+                    uint guestTid = NativeMethods.GetWindowThreadProcessId(guestHwnd, out uint guestPid);
                     string className = NativeMethods.GetClassNameString(guestHwnd) ?? string.Empty;
                     string exePath = NativeMethods.GetProcessImagePath(guestPid) ?? Environment.ProcessPath ?? string.Empty;
                     long processStartTicks = NativeMethods.GetProcessStartTimeUtcTicks(guestPid);
@@ -132,6 +226,7 @@ public sealed class CrashWatchdogTests
                     NativeMethods.ShowWindow(guestHwnd, NativeMethods.SW_HIDE);
                     Assert.False(NativeMethods.IsWindowVisible(guestHwnd));
 
+                    Volatile.Write(ref phase, "journal-write");
                     var placement = new NativeMethods.WINDOWPLACEMENT
                     {
                         length = (uint)Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>(),
@@ -166,83 +261,158 @@ public sealed class CrashWatchdogTests
                     };
                     File.WriteAllText(journalPath, JsonSerializer.Serialize(journal, TabDockJsonContext.Default.HiddenWindowJournalFile));
 
-                    ready.Set();
+                    staDispatcher = Dispatcher.CurrentDispatcher;
+                    var staFrame = new DispatcherFrame();
+                    Volatile.Write(ref capturedDispatcher, staDispatcher);
+                    Volatile.Write(ref capturedFrame, staFrame);
+                    Volatile.Write(ref phase, "pump-start");
+                    readyTcs.TrySetResult((staDispatcher, staFrame));
 
-                    // Pump messages so ShowWindowAsync & SetWindowPlacement process immediately.
-                    // Measure the exact kernel WM_SHOWWINDOW delivery latency after host kill.
-                    var sw = new Stopwatch();
-                    long showWindowMs = -1;
-                    guestSource.AddHook((IntPtr h, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
-                    {
-                        const int WM_SHOWWINDOW = 0x0018;
-                        if (msg == WM_SHOWWINDOW && wParam != IntPtr.Zero && sw.IsRunning && showWindowMs < 0)
-                            showWindowMs = sw.ElapsedMilliseconds;
-                        return IntPtr.Zero;
-                    });
+                    // Signal pumpStartedTcs from inside the live Dispatcher frame so the
+                    // test thread never kills the host before the message loop is pumping.
+                    _ = staDispatcher.BeginInvoke(
+                        DispatcherPriority.Send,
+                        () => pumpStartedTcs.TrySetResult(true));
 
-                    var frame = new System.Windows.Threading.DispatcherFrame();
-                    var watchdogTask = Task.Run(() =>
-                    {
-                        try
-                        {
-                            return CrashWatchdogService.RunWatchdog(
-                                hostPid,
-                                journalPath,
-                                hostStartTicks,
-                                acquireMutationLease: false);
-                        }
-                        finally
-                        {
-                            frame.Continue = false;
-                        }
-                    });
+                    Dispatcher.PushFrame(staFrame);
 
-                    // Warm up JSON deserializer before timing so cold JIT under parallel xUnit
-                    // doesn't mask true WaitForSingleObject -> ShowWindowAsync latency.
-                    _ = CrashWatchdogService.HasPendingJournalWork(journalPath);
-
-                    // Give WaitForSingleObject a moment to arm, verify host is still alive, then hard-kill!
-                    Thread.Sleep(60);
-                    Assert.False(dummyHost.HasExited, "Dummy host should still be alive before kill");
-                    sw.Start();
-                    dummyHost.Kill();
-
-                    System.Windows.Threading.Dispatcher.PushFrame(frame);
-                    int rc = watchdogTask.GetAwaiter().GetResult();
-                    sw.Stop();
-                    elapsedMs = showWindowMs >= 0 ? showWindowMs : sw.ElapsedMilliseconds;
                     visibleAfterRescue = NativeMethods.IsWindowVisible(guestHwnd);
-                    Assert.Equal(0, rc);
                 }
                 catch (Exception ex)
                 {
-                    staError = ex;
-                    ready.Set();
+                    Volatile.Write(ref staError, ex);
+                    readyTcs.TrySetResult(null);
+                    pumpStartedTcs.TrySetResult(false);
                 }
                 finally
                 {
                     if (guestHwnd != IntPtr.Zero)
                     {
+                        s_showWindowHandlers.TryRemove(guestHwnd, out _);
                         NativeMethods.RemoveProp(guestHwnd, NativeWindowIdentityApi.CaptureIdentityPropertyName);
                         NativeMethods.ShowWindow(guestHwnd, NativeMethods.SW_HIDE);
+                        NativeMethods.DestroyWindow(guestHwnd);
                     }
-                    guestSource?.Dispose();
-                    done.Set();
+
+                    if (staDispatcher != null && !staDispatcher.HasShutdownStarted)
+                    {
+                        try { staDispatcher.InvokeShutdown(); } catch { }
+                    }
+
+                    doneTcs.TrySetResult(true);
                 }
-            });
+            })
+            {
+                IsBackground = true,
+                Name = "TabDock-WatchdogTestGuest",
+            };
             staThread.SetApartmentState(ApartmentState.STA);
             staThread.Start();
 
-            Assert.True(ready.Wait(TimeSpan.FromSeconds(5)), "STA guest setup timed out");
-            Assert.True(done.Wait(TimeSpan.FromSeconds(5)), "Watchdog recovery timed out");
-            Assert.Null(staError);
+            (bool readyCompleted, (Dispatcher Dispatcher, DispatcherFrame Frame)? staContext) = await TryAwaitAsync(readyTcs.Task, InfrastructureTimeout);
+            Assert.True(
+                readyCompleted,
+                $"STA guest setup timed out after {InfrastructureTimeout.TotalSeconds:0}s (phase='{Volatile.Read(ref phase)}', staError={Volatile.Read(ref staError)}).");
+            Assert.Null(Volatile.Read(ref staError));
+            Assert.NotNull(staContext);
+            Dispatcher staDispatcher = staContext.Value.Dispatcher;
+            DispatcherFrame frame = staContext.Value.Frame;
+
+            (bool pumpCompleted, bool pumpStarted) = await TryAwaitAsync(pumpStartedTcs.Task, InfrastructureTimeout);
+            Assert.True(
+                pumpCompleted && pumpStarted,
+                $"STA message pump failed to start after {InfrastructureTimeout.TotalSeconds:0}s (phase='{Volatile.Read(ref phase)}', staError={Volatile.Read(ref staError)}).");
+
+            // Warm up JSON deserializer before arming/timing so cold JIT under parallel
+            // xUnit doesn't mask true WaitForSingleObject -> ShowWindowAsync latency.
+            _ = CrashWatchdogService.HasPendingJournalWork(journalPath);
+
+            Volatile.Write(ref phase, "watchdog-arm");
+            var watchdogThread = new Thread(() =>
+            {
+                try
+                {
+                    watchdogRc = CrashWatchdogService.RunWatchdog(
+                        hostPid,
+                        journalPath,
+                        hostStartTicks,
+                        acquireMutationLease: false,
+                        onArmed: () => armedTcs.TrySetResult(true));
+                }
+                catch (Exception ex)
+                {
+                    Volatile.Write(ref watchdogError, ex);
+                    armedTcs.TrySetResult(false);
+                }
+                finally
+                {
+                    long startTs = Volatile.Read(ref killStartTimestamp);
+                    if (startTs != 0)
+                        Volatile.Write(ref totalWatchdogMs, (long)Stopwatch.GetElapsedTime(startTs).TotalMilliseconds);
+
+                    try
+                    {
+                        if (!staDispatcher.HasShutdownStarted)
+                            _ = staDispatcher.BeginInvoke(DispatcherPriority.Send, () => frame.Continue = false);
+                    }
+                    catch
+                    {
+                    }
+
+                    watchdogDoneTcs.TrySetResult(true);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "TabDock-WatchdogTest",
+            };
+            watchdogThread.Start();
+
+            (bool armedCompleted, bool armed) = await TryAwaitAsync(armedTcs.Task, InfrastructureTimeout);
+            Assert.True(
+                armedCompleted && armed,
+                $"Watchdog failed to arm WaitForSingleObject after {InfrastructureTimeout.TotalSeconds:0}s (phase='{Volatile.Read(ref phase)}', watchdogError={Volatile.Read(ref watchdogError)}).");
+
+            Volatile.Write(ref phase, "host-kill");
+            Assert.False(dummyHost.HasExited, "Dummy host should still be alive before kill");
+            Volatile.Write(ref killStartTimestamp, Stopwatch.GetTimestamp());
+            dummyHost.Kill();
+
+            Volatile.Write(ref phase, "pump");
+            (bool watchdogExited, _) = await TryAwaitAsync(watchdogDoneTcs.Task, InfrastructureTimeout);
+            Assert.True(
+                watchdogExited,
+                $"Watchdog thread did not exit after {InfrastructureTimeout.TotalSeconds:0}s (phase='{Volatile.Read(ref phase)}', watchdogError={Volatile.Read(ref watchdogError)}, staError={Volatile.Read(ref staError)}).");
+            (bool staExited, _) = await TryAwaitAsync(doneTcs.Task, InfrastructureTimeout);
+            Assert.True(
+                staExited,
+                $"STA guest teardown timed out after {InfrastructureTimeout.TotalSeconds:0}s (phase='{Volatile.Read(ref phase)}', staError={Volatile.Read(ref staError)}).");
+
+            Assert.Null(Volatile.Read(ref watchdogError));
+            Assert.Null(Volatile.Read(ref staError));
+            Assert.Equal(0, watchdogRc);
+
+            long measuredShowMs = Volatile.Read(ref showWindowMs);
+            long measuredTotalMs = Volatile.Read(ref totalWatchdogMs);
+            long elapsedMs = measuredShowMs >= 0 ? measuredShowMs : measuredTotalMs;
+            _output.WriteLine($"CrashWatchdog recovery: showWindowMs={measuredShowMs}, totalWatchdogMs={measuredTotalMs}, elapsedMs={elapsedMs}");
+
             Assert.True(visibleAfterRescue, "Hidden guest window was not restored by watchdog after host kill");
-            Assert.True(elapsedMs >= 0 && elapsedMs < 500, $"Watchdog recovery took {elapsedMs} ms (expected < 500 ms)");
+            Assert.True(elapsedMs >= 0 && elapsedMs < 500, $"Watchdog recovery took {elapsedMs} ms (showWindowMs={measuredShowMs}, totalWatchdogMs={measuredTotalMs}; expected < 500 ms)");
             Assert.False(File.Exists(journalPath), "Journal should be cleared after rescuing all entries");
         }
         finally
         {
+            try
+            {
+                Dispatcher? dispatcher = Volatile.Read(ref capturedDispatcher);
+                DispatcherFrame? staFrame = Volatile.Read(ref capturedFrame);
+                if (dispatcher != null && staFrame != null && !dispatcher.HasShutdownStarted)
+                    _ = dispatcher.BeginInvoke(DispatcherPriority.Send, () => staFrame.Continue = false);
+            }
+            catch { }
             try { if (!dummyHost.HasExited) dummyHost.Kill(entireProcessTree: true); } catch { }
+            try { _ = await TryAwaitAsync(doneTcs.Task, TimeSpan.FromSeconds(5)); } catch { }
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
