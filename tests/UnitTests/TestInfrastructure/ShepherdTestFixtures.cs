@@ -17,8 +17,8 @@ namespace TabDock.UnitTests.TestInfrastructure;
 internal sealed class ReleaseTestFixture : IDisposable
 {
     private ReleaseTestFixture(string root, string journalPath, string statePath, LoggingService log,
-        ShepherdFakeIdentityApi identity, ShepherdFakeReleaseApi native, CapturedWindow captured,
-        HiddenWindowEntry entry, WindowShepherdService service)
+        ShepherdFakeIdentityApi identity, ShepherdFakeReleaseApi native, FakeMonitorDpiProbe dpiProbe,
+        CapturedWindow captured, HiddenWindowEntry entry, WindowShepherdService service)
     {
         Root = root;
         JournalPath = journalPath;
@@ -26,6 +26,7 @@ internal sealed class ReleaseTestFixture : IDisposable
         Log = log;
         Identity = identity;
         Native = native;
+        DpiProbe = dpiProbe;
         Captured = captured;
         Entry = entry;
         Service = service;
@@ -38,6 +39,7 @@ internal sealed class ReleaseTestFixture : IDisposable
     public ShepherdFakeIdentityApi Identity { get; }
     public ShepherdFakeIdentityApi? IdentityForSecond { get; private set; }
     public ShepherdFakeReleaseApi Native { get; }
+    public FakeMonitorDpiProbe DpiProbe { get; }
     public CapturedWindow Captured { get; }
     public CapturedWindow? CapturedSecond { get; private set; }
     public HiddenWindowEntry Entry { get; }
@@ -54,6 +56,7 @@ internal sealed class ReleaseTestFixture : IDisposable
         LoggingService tempLog = new LoggingService(Path.Combine(root, "logs"));
         ShepherdFakeIdentityApi identity = ShepherdFakeIdentityApi.For(1, 11, 101, 1001);
         ShepherdFakeReleaseApi native = new();
+        FakeMonitorDpiProbe dpiProbe = new();
         CapturedWindow captured = CapturedWindowFor(1, 11, 1001, 101);
         identity.ReleasedCloseNonce = new IntPtr(captured.ReleasedCloseNonce);
         HiddenWindowEntry entry = JournalEntryFor(captured);
@@ -65,12 +68,12 @@ internal sealed class ReleaseTestFixture : IDisposable
             ShepherdFakeIdentityApi secondIdentity = ShepherdFakeIdentityApi.For(2, 22, 202, 2002);
             secondIdentity.ReleasedCloseNonce = new IntPtr(second.ReleasedCloseNonce);
             identity.Add(secondIdentity);
-            ReleaseTestFixture fixture = new(root, journalPath, statePath, tempLog, identity, native, captured, entry,
+            ReleaseTestFixture fixture = new(root, journalPath, statePath, tempLog, identity, native, dpiProbe, captured, entry,
                 new WindowShepherdService(
                     tempLog,
                     journalPath,
                     identity,
-                    new FakeMonitorDpiProbe(),
+                    dpiProbe,
                     native,
                     testSequencingHook: sequencingHook == null
                         ? null
@@ -83,12 +86,12 @@ internal sealed class ReleaseTestFixture : IDisposable
             return fixture;
         }
 
-        var result = new ReleaseTestFixture(root, journalPath, statePath, tempLog, identity, native, captured, entry,
+        var result = new ReleaseTestFixture(root, journalPath, statePath, tempLog, identity, native, dpiProbe, captured, entry,
             new WindowShepherdService(
                 tempLog,
                 journalPath,
                 identity,
-                new FakeMonitorDpiProbe(),
+                dpiProbe,
                 native,
                 testSequencingHook: sequencingHook == null
                     ? null
@@ -284,9 +287,11 @@ internal sealed class ShepherdFakeReleaseApi : IWindowReleaseNativeApi
     public int MutationCount { get; private set; }
     public int PlacementCount { get; private set; }
     public int ShowWindowCount { get; private set; }
+    public int ShowWindowAsyncCount { get; private set; }
     public int ForegroundCount { get; private set; }
     public int TransitionCount { get; private set; }
     public int? LastShowCommand { get; private set; }
+    public int? LastShowAsyncCommand { get; private set; }
     public Action? AfterPlacement { get; set; }
     public Action? AfterTransitions { get; set; }
     public bool SetWindowPlacement(IntPtr hwnd, ref NativeMethods.WINDOWPLACEMENT placement)
@@ -316,6 +321,13 @@ internal sealed class ShepherdFakeReleaseApi : IWindowReleaseNativeApi
         }
         return previous;
     }
+    public bool ShowWindowAsync(IntPtr hwnd, int command)
+    {
+        MutationCount++;
+        ShowWindowAsyncCount++;
+        LastShowAsyncCommand = command;
+        return true;
+    }
     public bool IsWindowVisible(IntPtr hwnd)
         => !_visible.TryGetValue(hwnd, out bool visible) || visible;
     public bool IsIconic(IntPtr hwnd)
@@ -344,5 +356,8 @@ internal sealed class ShepherdFakeReleaseApi : IWindowReleaseNativeApi
 
 internal sealed class FakeMonitorDpiProbe : IMonitorDpiProbe
 {
-    public uint GetEffectiveDpi(IntPtr monitor) => 96;
+    public Func<IntPtr, uint>? GetEffectiveDpiImpl { get; set; }
+
+    public uint GetEffectiveDpi(IntPtr monitor)
+        => GetEffectiveDpiImpl != null ? GetEffectiveDpiImpl(monitor) : 96;
 }

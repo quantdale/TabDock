@@ -43,6 +43,7 @@ internal interface IWindowReleaseNativeApi
     bool SetWindowPlacement(IntPtr hwnd, ref NativeMethods.WINDOWPLACEMENT placement);
     bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     bool ShowWindow(IntPtr hwnd, int command);
+    bool ShowWindowAsync(IntPtr hwnd, int command) => ShowWindow(hwnd, command);
     bool IsWindowVisible(IntPtr hwnd);
     bool IsIconic(IntPtr hwnd);
     bool IsZoomed(IntPtr hwnd);
@@ -79,6 +80,9 @@ internal sealed class NativeWindowReleaseNativeApi : IWindowReleaseNativeApi
 
     public bool ShowWindow(IntPtr hwnd, int command)
         => NativeMethods.ShowWindow(hwnd, command);
+
+    public bool ShowWindowAsync(IntPtr hwnd, int command)
+        => NativeMethods.ShowWindowAsync(hwnd, command);
 
     public bool IsWindowVisible(IntPtr hwnd)
         => NativeMethods.IsWindowVisible(hwnd);
@@ -1438,7 +1442,7 @@ public sealed partial class WindowShepherdService
 
     private void PairZOrderBehindCore(IntPtr containerHwnd, IntPtr guestHwnd, CapturedWindow? capturedGuest = null)
     {
-        if (!NativeMethods.IsWindow(containerHwnd) || !NativeMethods.IsWindow(guestHwnd))
+        if (!IsWindowImpl(containerHwnd) || !IsWindowImpl(guestHwnd))
             return;
 
         // Both the foreground and desktop-reorder WinEvent paths converge here.
@@ -1460,7 +1464,7 @@ public sealed partial class WindowShepherdService
             && !IsCurrentMutationGeneration(capturedGuest, "z-order-before-pair"))
             return;
 
-        bool ok = NativeMethods.SetWindowPos(
+        bool ok = SetWindowPosImpl(
             containerHwnd,
             guestHwnd,
             0, 0, 0, 0,
@@ -1596,7 +1600,7 @@ public sealed partial class WindowShepherdService
         if (IsHungAppWindowImpl(window.Hwnd))
         {
             bool wasVisible = _releaseApi.IsWindowVisible(window.Hwnd);
-            NativeMethods.ShowWindowAsync(window.Hwnd, NativeMethods.SW_HIDE);
+            _releaseApi.ShowWindowAsync(window.Hwnd, NativeMethods.SW_HIDE);
             if (wasVisible)
                 HideProvenance?.RegisterExpectedHide(window, "shepherd-hide-async", CurrentNativeEventTime());
             RuntimeTelemetry.Instance.RecordShowWindow();
