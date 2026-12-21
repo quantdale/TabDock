@@ -19,10 +19,27 @@ param(
     [switch]$KeepArtifacts,
     [string]$JsonOutput,
     [string]$BaselineSha,
-    [string]$CandidatePath
+    [string]$CandidatePath,
+    [switch]$AllowLiveDesktop
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Tier -ne 'deterministic') {
+    $inCi = ((-not [string]::IsNullOrWhiteSpace($env:CI)) -and ($env:CI -notin @('0', 'false', 'False', 'FALSE'))) -or
+            ((-not [string]::IsNullOrWhiteSpace($env:GITHUB_ACTIONS)) -and ($env:GITHUB_ACTIONS -notin @('0', 'false', 'False', 'FALSE')))
+    $stdinRedirected = $false
+    try {
+        $stdinRedirected = [Console]::IsInputRedirected
+    }
+    catch {
+        $stdinRedirected = $true
+    }
+    if (($inCi -or $stdinRedirected) -and (-not $AllowLiveDesktop)) {
+        throw "Refusing to run live-desktop split qualification tier '$Tier' in an unattended environment (CI or redirected stdin). Pass -AllowLiveDesktop only under active human supervision."
+    }
+}
+
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Resolve-DotNet.ps1')
 $null = Use-TabDockDotNet -RepoRoot $RepoRoot
@@ -39,8 +56,8 @@ $resultRoot = if (-not $hasExplicitOutput) {
 }
 
 New-Item -ItemType Directory -Path $resultRoot -Force | Out-Null
-$env:TABDOCK_VALIDATION_RESULT_ROOT = $resultRoot
-$env:TABDOCK_QA_SPLIT_SEED = $Seed.ToString()
+$prevValidationResultRoot = [Environment]::GetEnvironmentVariable('TABDOCK_VALIDATION_RESULT_ROOT', 'Process')
+$prevQaSplitSeed = [Environment]::GetEnvironmentVariable('TABDOCK_QA_SPLIT_SEED', 'Process')
 
 function Invoke-Checked {
     param([string]$Name, [scriptblock]$Body)
@@ -59,9 +76,12 @@ function Invoke-DriverScenario {
         [string]$ScenarioGuest = 'pig'
     )
 
-    $args = @(
-        'run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--',
-        '--yes', '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
+    $args = @('run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--')
+    if ($AllowLiveDesktop) {
+        $args += '--yes'
+    }
+    $args += @(
+        '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
         '--guest', $ScenarioGuest, $Scenario
     )
     Write-Host "`n==> guarded scenario $Scenario (cycles=$ScenarioCycles guest=$ScenarioGuest)" -ForegroundColor Cyan
@@ -189,9 +209,12 @@ function Invoke-ComparisonDriver {
             Remove-Item Env:TABDOCK_QA_LEGACY_PIG -ErrorAction SilentlyContinue
         }
 
-        $args = @(
-            'run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--',
-            '--yes', '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
+        $args = @('run', '--project', $DriverProject, '-c', 'Release', '--no-build', '--')
+        if ($AllowLiveDesktop) {
+            $args += '--yes'
+        }
+        $args += @(
+            '--configuration', 'Release', '--rid', 'auto', '--cycles', $ScenarioCycles,
             '--guest', 'pig', '--tabdock', $TabDockPath, '--guineapig', $PigPath, $Scenario
         )
         Write-Host "`n==> comparison scenario $Label ($Scenario)" -ForegroundColor Cyan
@@ -352,6 +375,8 @@ function Invoke-Comparison {
 
 $tierSucceeded = $false
 try {
+    $env:TABDOCK_VALIDATION_RESULT_ROOT = $resultRoot
+    $env:TABDOCK_QA_SPLIT_SEED = $Seed.ToString()
     switch ($Tier) {
         'deterministic' { Invoke-Deterministic }
         'controlled' {
@@ -410,8 +435,16 @@ try {
     Write-Host "`nSplit qualification tier '$Tier' completed. Seed=$Seed runId=$runId resultRoot=$resultRoot" -ForegroundColor Green
 }
 finally {
-    Remove-Item Env:TABDOCK_VALIDATION_RESULT_ROOT -ErrorAction SilentlyContinue
-    Remove-Item Env:TABDOCK_QA_SPLIT_SEED -ErrorAction SilentlyContinue
+    if ($null -eq $prevValidationResultRoot) {
+        Remove-Item Env:TABDOCK_VALIDATION_RESULT_ROOT -ErrorAction SilentlyContinue
+    } else {
+        $env:TABDOCK_VALIDATION_RESULT_ROOT = $prevValidationResultRoot
+    }
+    if ($null -eq $prevQaSplitSeed) {
+        Remove-Item Env:TABDOCK_QA_SPLIT_SEED -ErrorAction SilentlyContinue
+    } else {
+        $env:TABDOCK_QA_SPLIT_SEED = $prevQaSplitSeed
+    }
     if ($tierSucceeded -and (-not $KeepArtifacts) -and (-not $hasExplicitOutput) -and ($Tier -ne 'compare')) {
         if (Test-Path -LiteralPath $resultRoot) {
             Remove-Item -LiteralPath $resultRoot -Recurse -Force -ErrorAction SilentlyContinue

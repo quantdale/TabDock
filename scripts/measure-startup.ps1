@@ -47,6 +47,11 @@
     Skip the primary/backup empty-layout check for a supervised measurement.
     This never bypasses the recovery-journal refusal.
 
+.PARAMETER AllowLiveDesktop
+    Explicit opt-in required to authorize live-desktop startup measurement in
+    unattended environments (CI / redirected stdin) or to bypass the interactive
+    confirmation prompt.
+
 .PARAMETER OutputPath
     Optional JSON report path. Defaults to artifacts\perf\startup-<timestamp>.json.
 
@@ -65,10 +70,32 @@ param(
     [ValidateRange(5, 300)]
     [int]$TimeoutSeconds = 30,
     [switch]$AllowNonEmptyState,
+    [switch]$AllowLiveDesktop,
     [string]$OutputPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+$inCi = ((-not [string]::IsNullOrWhiteSpace($env:CI)) -and ($env:CI -notin @('0', 'false', 'False', 'FALSE'))) -or
+        ((-not [string]::IsNullOrWhiteSpace($env:GITHUB_ACTIONS)) -and ($env:GITHUB_ACTIONS -notin @('0', 'false', 'False', 'FALSE')))
+$stdinRedirected = $false
+try {
+    $stdinRedirected = [Console]::IsInputRedirected
+}
+catch {
+    $stdinRedirected = $true
+}
+if (($inCi -or $stdinRedirected) -and (-not $AllowLiveDesktop)) {
+    throw 'Refusing to run live-desktop startup measurement in an unattended environment (CI or redirected stdin). Pass -AllowLiveDesktop only under active human supervision.'
+}
+if (-not $AllowLiveDesktop) {
+    Write-Host 'WARNING: measure-startup.ps1 launches TabDock on the live interactive desktop against %APPDATA%\TabDock and terminates it after each sample.' -ForegroundColor Yellow
+    $confirmation = Read-Host 'Type YES to continue with supervised startup measurement'
+    if ($confirmation -ne 'YES') {
+        throw 'Startup measurement cancelled (expected YES confirmation or -AllowLiveDesktop).'
+    }
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 # Match ProductStorage's ordinary known-folder resolution; APPDATA-only
 # overrides are not proof of the directory the candidate will actually use.
@@ -128,11 +155,17 @@ function Assert-StartupMeasurementStorage {
 Assert-StartupMeasurementStorage -ProductRoot $productRoot -AllowNonEmptyState:$AllowNonEmptyState
 
 function Read-LogTail([string]$Path, [long]$FromOffset) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return ''
+    }
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         try {
             $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
             try {
-                $stream.Seek($FromOffset, 'Begin') | Out-Null
+                # If TabDock.log rotated/truncated since $FromOffset was recorded,
+                # read from offset 0 so the rotated fresh log is not skipped past EOF.
+                $effectiveOffset = if ($stream.Length -lt $FromOffset) { 0L } else { $FromOffset }
+                $stream.Seek($effectiveOffset, 'Begin') | Out-Null
                 $reader = New-Object System.IO.StreamReader($stream)
                 try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
             }

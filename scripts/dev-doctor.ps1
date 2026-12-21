@@ -40,6 +40,31 @@ function Write-Header($Text) {
     Write-Host $Text -ForegroundColor Cyan
 }
 
+function Invoke-ExternalCaptured {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$Arguments = @()
+    )
+
+    # Under Windows PowerShell 5.1, redirecting native stderr with 2>&1 while
+    # $ErrorActionPreference = 'Stop' turns native stderr lines into terminating
+    # ErrorRecords. Temporarily switch to Continue and return output + exit code.
+    $previousEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $global:LASTEXITCODE = 0
+        $output = & $FilePath @Arguments 2>&1 | ForEach-Object { [string]$_ }
+        $exitCode = $LASTEXITCODE
+        return [pscustomobject]@{
+            Output   = @($output)
+            ExitCode = $exitCode
+        }
+    }
+    finally {
+        $ErrorActionPreference = $previousEap
+    }
+}
+
 # --- global.json ------------------------------------------------------------
 Write-Header 'Reading global.json'
 try {
@@ -69,13 +94,13 @@ $resolvedDotNet = Resolve-TabDockDotNet -RepoRoot $RepoRoot
 if ($null -eq $resolvedDotNet) {
     if ($null -ne $pathDotnet) {
         Write-Header 'Installed SDKs on PATH'
-        $pathSdks = & $pathDotnet.Source --list-sdks 2>&1
-        foreach ($line in $pathSdks) { Write-Host "  $line" }
+        $pathSdksResult = Invoke-ExternalCaptured -FilePath $pathDotnet.Source -Arguments @('--list-sdks')
+        foreach ($line in $pathSdksResult.Output) { Write-Host "  $line" }
     }
     Add-Problem "No .NET SDK satisfying global.json ($requiredVersion, rollForward=$rollForward) was found on PATH or standard install locations."
 }
 else {
-    $dotnetExe = Use-TabDockDotNet -RepoRoot $RepoRoot
+    $dotnetExe = Use-TabDockDotNet -RepoRoot $RepoRoot -Resolved $resolvedDotNet
     Write-Host "  resolved dotnet      : $($resolvedDotNet.DotNetExe) (source: $($resolvedDotNet.Source))" -ForegroundColor Green
     Write-Host "  resolved SDK         : $($resolvedDotNet.SdkVersion)" -ForegroundColor Green
 
@@ -90,15 +115,16 @@ else {
 
     # --- installed SDKs -----------------------------------------------------
     Write-Header 'Installed SDKs (resolved host)'
-    $list = & $dotnetExe --list-sdks 2>&1
-    foreach ($line in $list) { Write-Host "  $line" }
+    $listResult = Invoke-ExternalCaptured -FilePath $dotnetExe -Arguments @('--list-sdks')
+    foreach ($line in $listResult.Output) { Write-Host "  $line" }
 
     # --- actual resolution inside the repo ----------------------------------
     Write-Header 'Resolved SDK inside repository'
     Push-Location $RepoRoot
     try {
-        $resolved = & $dotnetExe --version 2>&1
-        $resolveExit = $LASTEXITCODE
+        $versionResult = Invoke-ExternalCaptured -FilePath $dotnetExe -Arguments @('--version')
+        $resolved = ($versionResult.Output -join [Environment]::NewLine).Trim()
+        $resolveExit = $versionResult.ExitCode
     }
     finally {
         Pop-Location
@@ -115,9 +141,15 @@ else {
 Write-Header 'Optional CI tooling'
 $node = Get-Command node -ErrorAction SilentlyContinue
 $npm = Get-Command npm -ErrorAction SilentlyContinue
-if ($null -ne $node) { Write-Host "  node : $($node.Source) ($((node --version) 2>&1))" -ForegroundColor Green }
+if ($null -ne $node) {
+    $nodeVer = ((Invoke-ExternalCaptured -FilePath $node.Source -Arguments @('--version')).Output -join ' ').Trim()
+    Write-Host "  node : $($node.Source) ($nodeVer)" -ForegroundColor Green
+}
 else { Write-Host '  node : not found (needed only for `validate.ps1 -Ci` OpenSpec validation)' -ForegroundColor Yellow }
-if ($null -ne $npm) { Write-Host "  npm  : $($npm.Source) ($((npm --version) 2>&1))" -ForegroundColor Green }
+if ($null -ne $npm) {
+    $npmVer = ((Invoke-ExternalCaptured -FilePath $npm.Source -Arguments @('--version')).Output -join ' ').Trim()
+    Write-Host "  npm  : $($npm.Source) ($npmVer)" -ForegroundColor Green
+}
 else { Write-Host '  npm  : not found (needed only for `validate.ps1 -Ci` OpenSpec validation)' -ForegroundColor Yellow }
 
 # --- verdict -----------------------------------------------------------------

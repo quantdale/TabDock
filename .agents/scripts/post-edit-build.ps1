@@ -108,19 +108,33 @@ try {
 
     $projectDir = Split-Path -Parent $projectFile
     $assetsFile = Join-Path $projectDir 'obj\project.assets.json'
+    $rootAssetsFile = Join-Path $repoRoot 'obj\project.assets.json'
+    $dependsOnMainApp = $relativeProject -in @(
+        'TabDock.csproj',
+        'tests\UnitTests\TabDock.UnitTests.csproj',
+        'tests\Performance\TabDock.Performance.csproj'
+    )
+    $canUseNoRestore = Test-Path -LiteralPath $assetsFile -PathType Leaf
+    if ($canUseNoRestore -and $dependsOnMainApp) {
+        $canUseNoRestore = (Test-Path -LiteralPath $rootAssetsFile -PathType Leaf) -and
+            (Select-String -LiteralPath $rootAssetsFile -SimpleMatch 'Microsoft.WindowsDesktop.App.Runtime.win-x64' -Quiet)
+    }
+
     $buildArgs = @('build', $projectFile, '-v', 'q', '--nologo')
-    if (Test-Path -LiteralPath $assetsFile -PathType Leaf) {
+    if ($canUseNoRestore) {
         $buildArgs += '--no-restore'
     }
 
     $previousEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    Push-Location $repoRoot
     try {
         $global:LASTEXITCODE = 0
         $output = & $dotnetExe @buildArgs 2>&1
         $buildExit = $LASTEXITCODE
     }
     finally {
+        Pop-Location
         $ErrorActionPreference = $previousEap
     }
 

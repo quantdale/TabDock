@@ -16,19 +16,25 @@ public sealed class ArchitectureInvariantsTests
 {
     private static readonly string RepoRoot = FindRepoRoot();
 
-    private static readonly string[] ProductionDirectories =
+    private static readonly HashSet<string> ExcludedProductionDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Services",
-        "Views",
-        "Infrastructure",
-        "ViewModels",
-        "Models",
-    };
-
-    private static readonly string[] ProductionRootFiles =
-    {
-        "App.xaml.cs",
-        "Program.cs",
+        "bin",
+        "obj",
+        "tests",
+        "Spike",
+        "tools",
+        ".git",
+        ".agent",
+        ".agents",
+        ".claude",
+        ".repowise",
+        ".verboo",
+        "openspec",
+        "scripts",
+        "docs",
+        "Assets",
+        "Themes",
+        "artifacts",
     };
 
     private static readonly Regex CommentStripRegex = new(
@@ -50,9 +56,21 @@ public sealed class ArchitectureInvariantsTests
     private static readonly Regex FencedCodeBlockRegex = new(
         @"```[\s\S]*?```",
         RegexOptions.Compiled);
+    private static readonly Regex InlineCodeSpanRegex = new(
+        @"`[^`\r\n]+`",
+        RegexOptions.Compiled);
     private static readonly Regex MarkdownLinkRegex = new(
         @"\[[^\]]+\]\(([^)\r\n]+)\)",
         RegexOptions.Compiled);
+    private static readonly Regex BacktickTokenRegex = new(
+        @"`([^`\r\n]+)`",
+        RegexOptions.Compiled);
+    private static readonly Regex NumberedBacktickItemRegex = new(
+        @"^\s*\d+\.\s+`([^`\r\n]+)`",
+        RegexOptions.Compiled | RegexOptions.Multiline);
+    private static readonly Regex EnableSingleFileCompressionTrueRegex = new(
+        @"EnableCompressionInSingleFile\s*=\s*true\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly string[] CoreDocumentationFiles =
     {
@@ -60,11 +78,13 @@ public sealed class ArchitectureInvariantsTests
         "CLAUDE.md",
         "README.md",
         ".agent/LOCAL_STATE.md",
+        ".agents/rules/win32-wpf-invariants.md",
     };
 
     private static readonly string[] ForbiddenDeadDocPaths =
     {
         "KNOWN_ISSUES.md",
+        "ONBOARDING.md",
         ".agent/STATE.md",
         ".agent/README.md",
         "Services/NativeInteractionReplay.cs",
@@ -191,7 +211,12 @@ public sealed class ArchitectureInvariantsTests
             Directory.EnumerateFiles(RepoRoot, "*.csproj", SearchOption.AllDirectories)
                 .Where(path => !IsBuildOutputPath(path)));
 
-        Assert.True(filesToCheck.Count >= 6, "Expected Directory.Build.props and all repository .csproj files.");
+        Assert.Contains(
+            filesToCheck,
+            path => string.Equals(Path.GetFileName(path), "Directory.Build.props", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(
+            filesToCheck,
+            path => string.Equals(Path.GetFileName(path), "TabDock.csproj", StringComparison.OrdinalIgnoreCase));
 
         foreach (string fullPath in filesToCheck)
         {
@@ -206,24 +231,72 @@ public sealed class ArchitectureInvariantsTests
         }
     }
 
+    [Theory]
+    [InlineData("scripts/install-local.ps1")]
+    [InlineData("scripts/validate.ps1")]
+    public void PublishScripts_NeverEnableSingleFileCompression(string scriptRelativePath)
+    {
+        string fullPath = Path.Combine(RepoRoot, scriptRelativePath);
+        Assert.True(File.Exists(fullPath), $"Expected publish script '{scriptRelativePath}' to exist.");
+
+        string content = File.ReadAllText(fullPath);
+        Assert.False(
+            EnableSingleFileCompressionTrueRegex.IsMatch(content),
+            $"{scriptRelativePath} must never pass EnableCompressionInSingleFile=true.");
+    }
+
     [Fact]
     public void WindowChromeTheme_AppliesImmersiveDarkModeBeforeBackdropAndCorners()
     {
         string code = StripComments(Read("Infrastructure/WindowChromeTheme.cs"));
+        string applyThemeBody = ExtractMethodBody(code, "public static void ApplyTheme(");
 
-        int darkModeIdx = code.IndexOf("DWMWA_USE_IMMERSIVE_DARK_MODE", StringComparison.Ordinal);
-        int backdropIdx = code.IndexOf("DWMWA_SYSTEMBACKDROP_TYPE", StringComparison.Ordinal);
-        int cornerIdx = code.IndexOf("DWMWA_WINDOW_CORNER_PREFERENCE", StringComparison.Ordinal);
+        int darkModeIdx = applyThemeBody.IndexOf("DWMWA_USE_IMMERSIVE_DARK_MODE", StringComparison.Ordinal);
+        int backdropIdx = applyThemeBody.IndexOf("DWMWA_SYSTEMBACKDROP_TYPE", StringComparison.Ordinal);
+        int cornerIdx = applyThemeBody.IndexOf("DWMWA_WINDOW_CORNER_PREFERENCE", StringComparison.Ordinal);
 
-        Assert.True(darkModeIdx >= 0, "Expected DWMWA_USE_IMMERSIVE_DARK_MODE call in WindowChromeTheme.cs.");
-        Assert.True(backdropIdx >= 0, "Expected DWMWA_SYSTEMBACKDROP_TYPE call in WindowChromeTheme.cs.");
-        Assert.True(cornerIdx >= 0, "Expected DWMWA_WINDOW_CORNER_PREFERENCE call in WindowChromeTheme.cs.");
+        Assert.True(darkModeIdx >= 0, "Expected DWMWA_USE_IMMERSIVE_DARK_MODE call in WindowChromeTheme.ApplyTheme.");
+        Assert.True(backdropIdx >= 0, "Expected DWMWA_SYSTEMBACKDROP_TYPE call in WindowChromeTheme.ApplyTheme.");
+        Assert.True(cornerIdx >= 0, "Expected DWMWA_WINDOW_CORNER_PREFERENCE call in WindowChromeTheme.ApplyTheme.");
         Assert.True(
             darkModeIdx < backdropIdx,
-            "DWMWA_USE_IMMERSIVE_DARK_MODE must be applied before DWMWA_SYSTEMBACKDROP_TYPE.");
+            "DWMWA_USE_IMMERSIVE_DARK_MODE must be applied before DWMWA_SYSTEMBACKDROP_TYPE in ApplyTheme.");
         Assert.True(
             darkModeIdx < cornerIdx,
-            "DWMWA_USE_IMMERSIVE_DARK_MODE must be applied before DWMWA_WINDOW_CORNER_PREFERENCE.");
+            "DWMWA_USE_IMMERSIVE_DARK_MODE must be applied before DWMWA_WINDOW_CORNER_PREFERENCE in ApplyTheme.");
+    }
+
+    [Fact]
+    public void AppLifecycle_PreservesEmergencyReleaseAndHiddenWindowCleanupInvariants()
+    {
+        Assert.True(
+            StrippedProductionSources.Value.ContainsKey("App.Lifecycle.cs"),
+            "Dynamic production C# enumeration must include App.Lifecycle.cs.");
+
+        string code = StrippedProductionSources.Value["App.Lifecycle.cs"];
+
+        string dispatcherBody = ExtractMethodBody(code, "private void Application_DispatcherUnhandledException(");
+        Assert.Contains("FlushJournalGuarded(", dispatcherBody, StringComparison.Ordinal);
+        Assert.Contains("EmergencyReleaseAll()", dispatcherBody, StringComparison.Ordinal);
+
+        string appDomainBody = ExtractMethodBody(code, "private void CurrentDomain_UnhandledException(");
+        Assert.Contains("IsTerminating", appDomainBody, StringComparison.Ordinal);
+        Assert.Contains("FlushJournalGuarded(", appDomainBody, StringComparison.Ordinal);
+        Assert.Contains("EmergencyReleaseAll()", appDomainBody, StringComparison.Ordinal);
+
+        string sessionEndingBody = ExtractMethodBody(code, "private void Application_SessionEnding(");
+        Assert.Contains("FlushJournalGuarded(", sessionEndingBody, StringComparison.Ordinal);
+        Assert.Contains("EmergencyReleaseAll()", sessionEndingBody, StringComparison.Ordinal);
+
+        string flushJournalBody = ExtractMethodBody(code, "private void FlushJournalGuarded(");
+        Assert.Contains("FlushJournal()", flushJournalBody, StringComparison.Ordinal);
+
+        string monitorFailureBody = ExtractMethodBody(code, "private void HandleWinEventMonitoringFailure(");
+        Assert.Contains("EmergencyReleaseAll()", monitorFailureBody, StringComparison.Ordinal);
+
+        string cleanupTempBody = ExtractMethodBody(code, "private void CleanupStaleTempFiles(");
+        Assert.Contains("\"hidden-windows.json.tmp\"", cleanupTempBody, StringComparison.Ordinal);
+        Assert.Contains("PendingRecoveryService.RunTemporaryFileHygiene(", cleanupTempBody, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -275,6 +348,7 @@ public sealed class ArchitectureInvariantsTests
             }
 
             string linkScanContent = FencedCodeBlockRegex.Replace(rawContent, string.Empty);
+            linkScanContent = InlineCodeSpanRegex.Replace(linkScanContent, string.Empty);
             foreach (Match match in MarkdownLinkRegex.Matches(linkScanContent))
             {
                 string rawTarget = match.Groups[1].Value.Trim();
@@ -324,9 +398,7 @@ public sealed class ArchitectureInvariantsTests
     [Fact]
     public void Documentation_NeverAdvertisesRemovedOrPhantomEnvironmentVariables()
     {
-        List<string> docFiles = EnumerateDocumentationFiles()
-            .Where(path => !string.Equals(path, "CLAUDE.md", StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        List<string> docFiles = EnumerateDocumentationFiles().ToList();
         Assert.NotEmpty(docFiles);
 
         var violations = new List<string>();
@@ -342,6 +414,102 @@ public sealed class ArchitectureInvariantsTests
         Assert.True(
             violations.Count == 0,
             "Phantom environment variable violations:" + Environment.NewLine + string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void CodebaseMap_BacktickRepoPaths_ResolveToExistingFiles()
+    {
+        string content = FencedCodeBlockRegex.Replace(Read("docs/CODEBASE_MAP.md"), string.Empty);
+        var violations = new List<string>();
+        int checkedPaths = 0;
+
+        foreach (Match match in BacktickTokenRegex.Matches(content))
+        {
+            string token = match.Groups[1].Value.Trim();
+            if (!token.Contains('/', StringComparison.Ordinal))
+                continue;
+
+            // Skip commands with flags/args, globs, placeholders, brace expansions,
+            // environment variables, key=value tokens, and runtime-generated artifacts.
+            if (token.StartsWith("-", StringComparison.Ordinal)
+                || token.StartsWith("artifacts/", StringComparison.OrdinalIgnoreCase)
+                || token.IndexOfAny(new[] { ' ', '\t', '*', '?', '<', '>', '{', '}', '%', '=', ':' }) >= 0)
+            {
+                continue;
+            }
+
+            if (token.EndsWith(".xaml(.cs)", StringComparison.OrdinalIgnoreCase))
+            {
+                string xamlPath = token[..^5];
+                foreach (string expanded in new[] { xamlPath, xamlPath + ".cs" })
+                {
+                    checkedPaths++;
+                    string resolvedExpanded = Path.GetFullPath(Path.Combine(RepoRoot, expanded.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!File.Exists(resolvedExpanded))
+                        violations.Add($"docs/CODEBASE_MAP.md: backtick path '{token}' -> missing '{expanded}'.");
+                }
+                continue;
+            }
+
+            if (token.IndexOfAny(new[] { '(', ')' }) >= 0)
+                continue;
+
+            checkedPaths++;
+            string normalized = token.Replace('/', Path.DirectorySeparatorChar);
+            string resolved = Path.GetFullPath(Path.Combine(RepoRoot, normalized));
+            bool exists = token.EndsWith("/", StringComparison.Ordinal)
+                ? Directory.Exists(resolved)
+                : File.Exists(resolved);
+            if (!exists)
+                violations.Add($"docs/CODEBASE_MAP.md: concrete repo path '{token}' does not exist ('{resolved}').");
+        }
+
+        Assert.True(checkedPaths > 0, "Expected to verify concrete repo paths in docs/CODEBASE_MAP.md.");
+        Assert.True(
+            violations.Count == 0,
+            "CODEBASE_MAP.md path resolution violations:" + Environment.NewLine + string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public void CodebaseMap_LinkedCompileLists_MatchProjectCompileIncludes()
+    {
+        string content = Read("docs/CODEBASE_MAP.md");
+        int sectionStart = content.IndexOf("### Linked-Compile Blast Radius", StringComparison.Ordinal);
+        Assert.True(sectionStart >= 0, "Expected '### Linked-Compile Blast Radius' section in docs/CODEBASE_MAP.md.");
+
+        int sectionEnd = content.IndexOf("\n---", sectionStart, StringComparison.Ordinal);
+        string section = sectionEnd > sectionStart
+            ? content[sectionStart..sectionEnd]
+            : content[sectionStart..];
+
+        int unitTestsSplit = section.IndexOf("TabDock.UnitTests.csproj", StringComparison.Ordinal);
+        Assert.True(unitTestsSplit >= 0, "Expected TabDock.UnitTests.csproj linked-compile subsection in docs/CODEBASE_MAP.md.");
+
+        string driverPart = section[..unitTestsSplit];
+        string unitTestsPart = section[unitTestsSplit..];
+
+        HashSet<string> documentedDriverIncludes = NumberedBacktickItemRegex
+            .Matches(driverPart)
+            .Select(m => NormalizeRepoRelativePath(m.Groups[1].Value))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        const string driverSourcePrefix = "tests/ValidationDriver/TabDock.ValidationDriver/";
+        HashSet<string> documentedUnitTestIncludes = NumberedBacktickItemRegex
+            .Matches(unitTestsPart)
+            .Select(m =>
+            {
+                string raw = NormalizeRepoRelativePath(m.Groups[1].Value);
+                return raw.Contains('/', StringComparison.Ordinal) ? raw : driverSourcePrefix + raw;
+            })
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        HashSet<string> actualDriverIncludes = ReadLinkedCompileIncludes(
+            "tests/ValidationDriver/TabDock.ValidationDriver/TabDock.ValidationDriver.csproj");
+        HashSet<string> actualUnitTestIncludes = ReadLinkedCompileIncludes(
+            "tests/UnitTests/TabDock.UnitTests.csproj");
+
+        AssertLinkedCompileSetsMatch("TabDock.ValidationDriver.csproj", actualDriverIncludes, documentedDriverIncludes);
+        AssertLinkedCompileSetsMatch("TabDock.UnitTests.csproj", actualUnitTestIncludes, documentedUnitTestIncludes);
     }
 
     private static IEnumerable<string> EnumerateDocumentationFiles()
@@ -365,28 +533,125 @@ public sealed class ArchitectureInvariantsTests
 
     private static IEnumerable<string> EnumerateProductionCSharpFiles(bool includeNativeMethods)
     {
-        foreach (string dir in ProductionDirectories)
-        {
-            string fullDir = Path.Combine(RepoRoot, dir);
-            if (!Directory.Exists(fullDir))
-                continue;
+        var results = new List<string>();
+        CollectProductionCSharpFiles(RepoRoot, includeNativeMethods, results);
+        results.Sort(StringComparer.OrdinalIgnoreCase);
+        return results;
+    }
 
-            foreach (string file in Directory.EnumerateFiles(fullDir, "*.cs", SearchOption.AllDirectories))
+    private static void CollectProductionCSharpFiles(string directory, bool includeNativeMethods, List<string> results)
+    {
+        foreach (string file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.TopDirectoryOnly))
+        {
+            string relativePath = Path.GetRelativePath(RepoRoot, file).Replace('\\', '/');
+            if (!includeNativeMethods && string.Equals(relativePath, "NativeMethods.cs", StringComparison.OrdinalIgnoreCase))
+                continue;
+            results.Add(relativePath);
+        }
+
+        foreach (string subDir in Directory.EnumerateDirectories(directory))
+        {
+            string dirName = Path.GetFileName(subDir);
+            if (ExcludedProductionDirectories.Contains(dirName))
+                continue;
+            CollectProductionCSharpFiles(subDir, includeNativeMethods, results);
+        }
+    }
+
+    private static HashSet<string> ReadLinkedCompileIncludes(string projectRelativePath)
+    {
+        string projectPath = Path.Combine(RepoRoot, projectRelativePath);
+        string projectDir = Path.GetDirectoryName(projectPath)!;
+        XDocument document = XDocument.Load(projectPath);
+
+        return document
+            .Descendants()
+            .Where(e => e.Name.LocalName == "Compile")
+            .Select(e => e.Attribute("Include")?.Value)
+            .Where(v => !string.IsNullOrWhiteSpace(v) && !v!.Contains('*') && !v.Contains('?'))
+            .Select(v =>
             {
-                if (IsBuildOutputPath(file))
-                    continue;
-                yield return Path.GetRelativePath(RepoRoot, file).Replace('\\', '/');
+                string resolved = Path.GetFullPath(Path.Combine(projectDir, v!));
+                return NormalizeRepoRelativePath(Path.GetRelativePath(RepoRoot, resolved));
+            })
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void AssertLinkedCompileSetsMatch(
+        string projectName,
+        HashSet<string> actual,
+        HashSet<string> documented)
+    {
+        Assert.NotEmpty(actual);
+        Assert.NotEmpty(documented);
+
+        List<string> missingFromDoc = actual.Except(documented, StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        List<string> extraInDoc = documented.Except(actual, StringComparer.OrdinalIgnoreCase).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+
+        Assert.True(
+            missingFromDoc.Count == 0 && extraInDoc.Count == 0,
+            $"docs/CODEBASE_MAP.md linked-compile list for {projectName} is out of sync."
+            + (missingFromDoc.Count > 0 ? Environment.NewLine + "  Missing from CODEBASE_MAP.md: " + string.Join(", ", missingFromDoc) : string.Empty)
+            + (extraInDoc.Count > 0 ? Environment.NewLine + "  Stale in CODEBASE_MAP.md: " + string.Join(", ", extraInDoc) : string.Empty));
+    }
+
+    private static string NormalizeRepoRelativePath(string path)
+        => path.Trim().Replace('\\', '/');
+
+    private static string ExtractMethodBody(string strippedCode, string signaturePrefix)
+    {
+        int signatureIdx = strippedCode.IndexOf(signaturePrefix, StringComparison.Ordinal);
+        Assert.True(signatureIdx >= 0, $"Expected method signature starting with '{signaturePrefix}'.");
+
+        int openBraceIdx = strippedCode.IndexOf('{', signatureIdx);
+        Assert.True(openBraceIdx >= 0, $"Expected opening '{{' for method '{signaturePrefix}'.");
+
+        int depth = 0;
+        bool inChar = false;
+        bool inString = false;
+        bool inVerbatimString = false;
+        for (int i = openBraceIdx; i < strippedCode.Length; i++)
+        {
+            char c = strippedCode[i];
+            if (inChar)
+            {
+                if (c == '\\' && i + 1 < strippedCode.Length) { i++; continue; }
+                if (c == '\'') inChar = false;
+                continue;
+            }
+            if (inVerbatimString)
+            {
+                if (c == '"')
+                {
+                    if (i + 1 < strippedCode.Length && strippedCode[i + 1] == '"') { i++; continue; }
+                    inVerbatimString = false;
+                }
+                continue;
+            }
+            if (inString)
+            {
+                if (c == '\\' && i + 1 < strippedCode.Length) { i++; continue; }
+                if (c == '"') inString = false;
+                continue;
+            }
+
+            if (c == '\'') { inChar = true; continue; }
+            if (c == '@' && i + 1 < strippedCode.Length && strippedCode[i + 1] == '"') { inVerbatimString = true; i++; continue; }
+            if (c == '"') { inString = true; continue; }
+
+            if (c == '{')
+            {
+                depth++;
+            }
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0)
+                    return strippedCode[openBraceIdx..(i + 1)];
             }
         }
 
-        foreach (string rootFile in ProductionRootFiles)
-        {
-            if (File.Exists(Path.Combine(RepoRoot, rootFile)))
-                yield return rootFile;
-        }
-
-        if (includeNativeMethods && File.Exists(Path.Combine(RepoRoot, "NativeMethods.cs")))
-            yield return "NativeMethods.cs";
+        throw new InvalidOperationException($"Unbalanced braces while extracting method '{signaturePrefix}'.");
     }
 
     private static bool IsBuildOutputPath(string fullPath)

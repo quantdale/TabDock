@@ -122,7 +122,27 @@ try {
         $env:OPENSPEC_NO_UPDATE_CHECK = '1'
         $env:OPENSPEC_TELEMETRY = '0'
         $buildMeasurements += Measure-CommandDuration 'openspec-validation' {
-            & $openSpecLocal validate --all --no-interactive | Out-Host
+            $mutex = [System.Threading.Mutex]::new($false, 'Local\TabDock-OpenSpec-NpmCi')
+            $acquired = $false
+            try {
+                try {
+                    $acquired = $mutex.WaitOne([TimeSpan]::FromSeconds(120))
+                }
+                catch [System.Threading.AbandonedMutexException] {
+                    $acquired = $true
+                }
+                if (-not $acquired) {
+                    throw 'Timed out waiting for cross-process lock Local\TabDock-OpenSpec-NpmCi.'
+                }
+                $global:LASTEXITCODE = 0
+                & $openSpecLocal validate --all --no-interactive | Out-Host
+            }
+            finally {
+                if ($acquired) {
+                    $mutex.ReleaseMutex()
+                }
+                $mutex.Dispose()
+            }
         }
         $publishRoot = Join-Path $matrixRoot 'publish'
         $buildMeasurements += Measure-CommandDuration 'publish-release-win-x64' {

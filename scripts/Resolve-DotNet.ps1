@@ -1,4 +1,4 @@
-# Shared global.json-aware .NET SDK resolver for TabDock scripts and hooks.
+﻿# Shared global.json-aware .NET SDK resolver for TabDock scripts and hooks.
 # Dot-source this file and call Resolve-TabDockDotNet or Use-TabDockDotNet.
 
 function Get-TabDockGlobalJsonPolicy {
@@ -221,6 +221,13 @@ function Resolve-TabDockDotNet {
         $rawCandidates.Add([pscustomobject]@{ Path = $pathCmd.Source; Source = 'PATH' })
     }
 
+    if (-not [string]::IsNullOrWhiteSpace($env:DOTNET_ROOT)) {
+        $rawCandidates.Add([pscustomobject]@{
+            Path   = (Join-Path $env:DOTNET_ROOT 'dotnet.exe')
+            Source = 'DOTNET_ROOT'
+        })
+    }
+
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         $rawCandidates.Add([pscustomobject]@{
             Path   = (Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe')
@@ -306,18 +313,25 @@ function Resolve-TabDockDotNet {
 
 function Use-TabDockDotNet {
     param(
-        [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot)
+        [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
+        [object]$Resolved = $null,
+        [switch]$PassThru
     )
 
-    $policy = Get-TabDockGlobalJsonPolicy -RepoRoot $RepoRoot
-    $resolved = Resolve-TabDockDotNet -RepoRoot $RepoRoot
-    if ($null -eq $resolved) {
-        $searched = @(
-            'PATH (dotnet)',
-            $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe' } else { '%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe' }),
-            $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' } else { '%USERPROFILE%\.dotnet\dotnet.exe' }),
-            'C:\Program Files\dotnet\dotnet.exe'
-        ) -join ', '
+    if ($null -eq $Resolved) {
+        $Resolved = Resolve-TabDockDotNet -RepoRoot $RepoRoot
+    }
+    if ($null -eq $Resolved) {
+        $policy = Get-TabDockGlobalJsonPolicy -RepoRoot $RepoRoot
+        $searchedList = [System.Collections.Generic.List[string]]::new()
+        $searchedList.Add('PATH (dotnet)')
+        if (-not [string]::IsNullOrWhiteSpace($env:DOTNET_ROOT)) {
+            $searchedList.Add((Join-Path $env:DOTNET_ROOT 'dotnet.exe'))
+        }
+        $searchedList.Add($(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe' } else { '%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe' }))
+        $searchedList.Add($(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' } else { '%USERPROFILE%\.dotnet\dotnet.exe' }))
+        $searchedList.Add($(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'dotnet\dotnet.exe' } else { 'C:\Program Files\dotnet\dotnet.exe' }))
+        $searched = $searchedList -join ', '
         throw (
             "No .NET SDK satisfying global.json (version=$($policy.Version), rollForward=$($policy.RollForward)) was found. " +
             "Searched: $searched. " +
@@ -325,14 +339,85 @@ function Use-TabDockDotNet {
         )
     }
 
-    $env:DOTNET_ROOT = $resolved.DotNetRoot
-    $normalizedRoot = [IO.Path]::TrimEndingDirectorySeparator($resolved.DotNetRoot)
+    $env:DOTNET_ROOT = $Resolved.DotNetRoot
+    $normalizedRoot = [IO.Path]::TrimEndingDirectorySeparator($Resolved.DotNetRoot)
     $currentPathEntries = if ([string]::IsNullOrEmpty($env:PATH)) { @() } else { $env:PATH.Split(';') }
     $firstEntry = if ($currentPathEntries.Count -gt 0) { [IO.Path]::TrimEndingDirectorySeparator($currentPathEntries[0]) } else { '' }
     if (-not [string]::Equals($firstEntry, $normalizedRoot, [StringComparison]::OrdinalIgnoreCase)) {
-        $env:PATH = "$($resolved.DotNetRoot);$env:PATH"
+        $env:PATH = "$($Resolved.DotNetRoot);$env:PATH"
     }
 
     $global:LASTEXITCODE = 0
-    return $resolved.DotNetExe
+    if ($PassThru) {
+        return $Resolved
+    }
+    return $Resolved.DotNetExe
+}
+
+function Find-TabDockWindowsDesktopRuntime10 {
+    param(
+        [string]$PrimaryDotNetExe = $null,
+        [switch]$SystemDiscoverableOnly
+    )
+
+    $candidates = [System.Collections.Generic.List[string]]::new()
+
+    if (-not $SystemDiscoverableOnly -and -not [string]::IsNullOrWhiteSpace($PrimaryDotNetExe)) {
+        $candidates.Add($PrimaryDotNetExe)
+    }
+
+    # Persistent User/Machine DOTNET_ROOT_X64 and DOTNET_ROOT (from registry),
+    # which Explorer / Start Menu apphosts inherit — deliberately ignoring
+    # ephemeral process-level $env:DOTNET_ROOT.
+    foreach ($varName in @('DOTNET_ROOT_X64', 'DOTNET_ROOT')) {
+        foreach ($scope in @('User', 'Machine')) {
+            try {
+                $persistedRoot = [Environment]::GetEnvironmentVariable($varName, $scope)
+                if (-not [string]::IsNullOrWhiteSpace($persistedRoot)) {
+                    $candidates.Add((Join-Path $persistedRoot.Trim() 'dotnet.exe'))
+                }
+            }
+            catch { }
+        }
+    }
+
+    $programFilesDotnet = if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+    }
+    else {
+        'C:\Program Files\dotnet\dotnet.exe'
+    }
+    $candidates.Add($programFilesDotnet)
+    if (-not [string]::Equals($programFilesDotnet, 'C:\Program Files\dotnet\dotnet.exe', [StringComparison]::OrdinalIgnoreCase)) {
+        $candidates.Add('C:\Program Files\dotnet\dotnet.exe')
+    }
+
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $previousExitCode = $global:LASTEXITCODE
+
+    try {
+        foreach ($candidate in $candidates) {
+            if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+            if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+
+            $fullPath = [IO.Path]::GetFullPath($candidate)
+            if (-not $seen.Add($fullPath)) { continue }
+
+            try {
+                $global:LASTEXITCODE = 0
+                $runtimes = & $fullPath --list-runtimes 2>$null
+                if ($LASTEXITCODE -ne 0 -or $null -eq $runtimes) { continue }
+                $match = @($runtimes) | Where-Object { ([string]$_) -match '^Microsoft\.WindowsDesktop\.App\s+10\.' } | Select-Object -Last 1
+                if ($match) {
+                    return ([string]$match).Trim()
+                }
+            }
+            catch { }
+        }
+    }
+    finally {
+        $global:LASTEXITCODE = $previousExitCode
+    }
+
+    return $null
 }

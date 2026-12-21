@@ -28,9 +28,15 @@
     10.* is installed, the default framework-dependent single-file publish used
     by scripts/install-local.ps1, executing --version on each published binary.
 .PARAMETER Scenario
-    After building, run the ValidationDriver with --yes and the named scenario
-    or shard. The harness drives the desktop with real SendInput input; do not
-    touch the mouse or keyboard during a run.
+    After building, run the ValidationDriver with the named scenario or shard.
+    The harness drives the desktop with real SendInput input; do not touch the
+    mouse or keyboard during a run. Refused in CI or when stdin is redirected
+    unless -AllowLiveDesktop is also passed.
+.PARAMETER AllowLiveDesktop
+    Explicit opt-in required to authorize live-desktop ValidationDriver
+    execution (-Scenario) in unattended environments (CI / redirected stdin)
+    and to pass --yes to ValidationDriver. Without -AllowLiveDesktop,
+    ValidationDriver prompts interactively.
 
     -Ci and -Full also run the bounded, headless resource-lifecycle gate. It
     uses only deterministic policy seams and synthetic measurements; it never
@@ -45,13 +51,29 @@ param(
     [switch]$Full,
     [switch]$Ci,
     [switch]$Publish,
-    [string]$Scenario
+    [string]$Scenario,
+    [switch]$AllowLiveDesktop
 )
 
 $ErrorActionPreference = 'Stop'
 
 if ($Fast -and ($Ci -or $Full -or $Publish -or -not [string]::IsNullOrWhiteSpace($Scenario))) {
     throw '-Fast is a focused local loop and cannot be combined with -Ci, -Full, -Publish, or -Scenario.'
+}
+
+if (-not [string]::IsNullOrWhiteSpace($Scenario)) {
+    $inCi = ((-not [string]::IsNullOrWhiteSpace($env:CI)) -and ($env:CI -notin @('0', 'false', 'False', 'FALSE'))) -or
+            ((-not [string]::IsNullOrWhiteSpace($env:GITHUB_ACTIONS)) -and ($env:GITHUB_ACTIONS -notin @('0', 'false', 'False', 'FALSE')))
+    $stdinRedirected = $false
+    try {
+        $stdinRedirected = [Console]::IsInputRedirected
+    }
+    catch {
+        $stdinRedirected = $true
+    }
+    if (($inCi -or $stdinRedirected) -and (-not $AllowLiveDesktop)) {
+        throw "Refusing to run live-desktop ValidationDriver scenario '$Scenario' in an unattended environment (CI or redirected stdin). Pass -AllowLiveDesktop only under active human supervision."
+    }
 }
 
 $RepoRoot          = Split-Path -Parent $PSScriptRoot
@@ -69,8 +91,8 @@ $OpenSpecLocal     = Join-Path $OpenSpecRoot 'node_modules\.bin\openspec.cmd'
 $TempRoot          = Join-Path ([IO.Path]::GetTempPath()) "TabDock-validation-$PID-$([Guid]::NewGuid().ToString('N'))"
 
 . (Join-Path $PSScriptRoot 'Resolve-DotNet.ps1')
-$ResolvedDotNet = Resolve-TabDockDotNet -RepoRoot $RepoRoot
-$DotNetExe = Use-TabDockDotNet -RepoRoot $RepoRoot
+$ResolvedDotNet = Use-TabDockDotNet -RepoRoot $RepoRoot -PassThru
+$DotNetExe = $ResolvedDotNet.DotNetExe
 Write-Host "Using .NET SDK $($ResolvedDotNet.SdkVersion) ($DotNetExe; source=$($ResolvedDotNet.Source))" -ForegroundColor DarkCyan
 
 function Invoke-Step {
@@ -96,62 +118,54 @@ function ConvertTo-ProcessArgumentLine {
 }
 
 function Invoke-Executable {
-    param([string]$Name, [string]$Path, [string[]]$Arguments)
+    param(
+        [string]$Name,
+        [string]$Path,
+        [string[]]$Arguments,
+        [hashtable]$EnvironmentOverrides = $null,
+        [switch]$ScrubValidationEnv
+    )
 
     Write-Host ''
     Write-Host "==> $Name" -ForegroundColor Cyan
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Executable not found: $Path"
     }
-    $argumentLine = ConvertTo-ProcessArgumentLine $Arguments
-    $process = Start-Process -FilePath $Path -ArgumentList $argumentLine -NoNewWindow -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
-        throw "FAILED: $Name (exit code $($process.ExitCode))"
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $Path
+    $psi.Arguments = ConvertTo-ProcessArgumentLine $Arguments
+    $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = (Get-Location).Path
+    if ($ScrubValidationEnv) {
+        $validationKeys = @($psi.Environment.Keys | Where-Object { $_ -like 'TABDOCK_VALIDATION_*' })
+        foreach ($key in $validationKeys) {
+            $null = $psi.Environment.Remove($key)
+        }
     }
-}
-
-function Find-WindowsDesktopRuntime10 {
-    param([string]$PrimaryDotNetExe)
-
-    $candidates = @()
-    if (-not [string]::IsNullOrWhiteSpace($PrimaryDotNetExe) -and (Test-Path -LiteralPath $PrimaryDotNetExe -PathType Leaf)) {
-        $candidates += $PrimaryDotNetExe
+    if ($null -ne $EnvironmentOverrides) {
+        foreach ($entry in $EnvironmentOverrides.GetEnumerator()) {
+            $psi.Environment[[string]$entry.Key] = [string]$entry.Value
+        }
     }
-    $systemDotnet = if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
-        Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
-    }
-    else {
-        'C:\Program Files\dotnet\dotnet.exe'
-    }
-    if (Test-Path -LiteralPath $systemDotnet -PathType Leaf) {
-        $candidates += $systemDotnet
-    }
-
-    $previousExitCode = $global:LASTEXITCODE
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $psi
     try {
-        foreach ($exe in ($candidates | Select-Object -Unique)) {
-            try {
-                $global:LASTEXITCODE = 0
-                $runtimes = & $exe --list-runtimes 2>$null
-                if ($LASTEXITCODE -ne 0) { continue }
-                $match = $runtimes | Where-Object { $_ -match '^Microsoft\.WindowsDesktop\.App\s+10\.' } | Select-Object -Last 1
-                if ($match) {
-                    return ([string]$match).Trim()
-                }
-            }
-            catch { }
+        if (-not $process.Start()) {
+            throw "Could not start executable: $Path"
+        }
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) {
+            throw "FAILED: $Name (exit code $($process.ExitCode))"
         }
     }
     finally {
-        $global:LASTEXITCODE = $previousExitCode
+        $process.Dispose()
     }
-    return $null
 }
 
-function Invoke-OpenSpecNpmCiLocked {
+function Invoke-WithOpenSpecLock {
     param(
-        [string]$Root,
-        [string]$ExpectedBinary
+        [Parameter(Mandatory)][scriptblock]$Body
     )
 
     $mutex = [System.Threading.Mutex]::new($false, 'Local\TabDock-OpenSpec-NpmCi')
@@ -167,21 +181,7 @@ function Invoke-OpenSpecNpmCiLocked {
             throw 'Timed out waiting for cross-process lock Local\TabDock-OpenSpec-NpmCi.'
         }
 
-        if (Test-Path -LiteralPath $ExpectedBinary -PathType Leaf) {
-            return
-        }
-
-        Push-Location $Root
-        try {
-            $global:LASTEXITCODE = 0
-            npm ci --ignore-scripts
-            if ($LASTEXITCODE -ne 0) {
-                throw "npm ci --ignore-scripts failed with exit code $LASTEXITCODE"
-            }
-        }
-        finally {
-            Pop-Location
-        }
+        & $Body
     }
     finally {
         if ($acquired) {
@@ -335,7 +335,7 @@ try {
                 --blame-hang-timeout 30s `
                 -- RunConfiguration.TreatNoTestsAsError=true
         }
-        Invoke-Executable "Native ABI contract self-test ($Configuration)" $AppExe @('--selftest-native-abi')
+        Invoke-Executable -Name "Native ABI contract self-test ($Configuration)" -Path $AppExe -Arguments @('--selftest-native-abi') -ScrubValidationEnv
         Write-Host ''
         Write-Host 'Fast validation loop completed successfully.' -ForegroundColor Green
         return
@@ -400,25 +400,42 @@ try {
     # Hermetic behavior is qualified by the xUnit suite above. The remaining
     # executable commands qualify real process behavior only: the user32
     # WINDOWPLACEMENT ABI probe and actual command lifecycle smokes.
-    Invoke-Executable "Native ABI contract self-test ($Configuration)" $AppExe @('--selftest-native-abi')
-    Invoke-Executable "Version smoke ($Configuration)" $AppExe @('--version')
+    # Stateless smokes scrub inherited TABDOCK_VALIDATION_* env vars so stale
+    # caller settings never cause spurious exit-4 storage refusals.
+    Invoke-Executable -Name "Native ABI contract self-test ($Configuration)" -Path $AppExe -Arguments @('--selftest-native-abi') -ScrubValidationEnv
+    Invoke-Executable -Name "Version smoke ($Configuration)" -Path $AppExe -Arguments @('--version') -ScrubValidationEnv
+
+    # A02: run diagnostic smokes against a verified, run-owned isolated
+    # validation root instead of reading live %APPDATA%\TabDock\.
+    $diagnosticStorage = Initialize-ValidationStorageRoot -Path $AppExe -RunRoot $TempRoot
+    $diagnosticEnv = @{
+        TABDOCK_VALIDATION_STATE_ROOT = $diagnosticStorage.ProductRoot
+        TABDOCK_VALIDATION_RUN_ID     = $diagnosticStorage.RunId
+        APPDATA                       = $diagnosticStorage.IsolatedAppData
+        LOCALAPPDATA                  = $diagnosticStorage.IsolatedLocalAppData
+    }
 
     $doctorPath = Join-Path $TempRoot 'doctor.txt'
-    Invoke-Executable "Doctor smoke ($Configuration)" $AppExe @('--doctor', '--output', $doctorPath)
+    Invoke-Executable -Name "Doctor smoke ($Configuration)" -Path $AppExe -Arguments @('--doctor', '--output', $doctorPath) -EnvironmentOverrides $diagnosticEnv -ScrubValidationEnv
     if (-not (Test-Path -LiteralPath $doctorPath -PathType Leaf)) {
         throw 'Doctor did not create its requested output file.'
     }
 
     $pendingRecoveryPath = Join-Path $TempRoot 'pending-recovery.txt'
-    Invoke-Executable "Pending-recovery discovery smoke ($Configuration)" $AppExe @('--pending-recovery', '--output', $pendingRecoveryPath)
+    Invoke-Executable -Name "Pending-recovery discovery smoke ($Configuration)" -Path $AppExe -Arguments @('--pending-recovery', '--output', $pendingRecoveryPath) -EnvironmentOverrides $diagnosticEnv -ScrubValidationEnv
     if (-not (Test-Path -LiteralPath $pendingRecoveryPath -PathType Leaf)) {
         throw 'Pending-recovery discovery did not create its requested output file.'
     }
 
     Invoke-RecoveryProcessSmoke $AppExe $TempRoot
 
+    # Refresh the run ID after Invoke-RecoveryProcessSmoke wrote its marker to
+    # the run-owned validation root.
+    $diagnosticEnv['TABDOCK_VALIDATION_STATE_ROOT'] = $script:ValidationProductRoot
+    $diagnosticEnv['TABDOCK_VALIDATION_RUN_ID'] = $script:ValidationRunId
+
     $bundlePath = Join-Path $TempRoot 'support-bundle.zip'
-    Invoke-Executable "Support-bundle privacy smoke ($Configuration)" $AppExe @('--support-bundle', '--output', $bundlePath)
+    Invoke-Executable -Name "Support-bundle privacy smoke ($Configuration)" -Path $AppExe -Arguments @('--support-bundle', '--output', $bundlePath) -EnvironmentOverrides $diagnosticEnv -ScrubValidationEnv
     if (-not (Test-Path -LiteralPath $bundlePath -PathType Leaf)) {
         throw 'Support-bundle command did not create its requested ZIP.'
     }
@@ -465,73 +482,89 @@ try {
         if ($null -eq (Get-Command npm -ErrorAction SilentlyContinue)) {
             throw 'Node/npm is required by -Ci to install and audit repository-owned OpenSpec tooling.'
         }
-        if (-not (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf)) {
-            Invoke-Step 'Install repository-owned OpenSpec tooling' {
-                Invoke-OpenSpecNpmCiLocked -Root $OpenSpecRoot -ExpectedBinary $OpenSpecLocal
+        Invoke-WithOpenSpecLock {
+            if (-not (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf)) {
+                Invoke-Step 'Install repository-owned OpenSpec tooling' {
+                    Push-Location $OpenSpecRoot
+                    try {
+                        npm ci --ignore-scripts
+                    }
+                    finally {
+                        Pop-Location
+                    }
+                }
             }
-        }
-        if (-not (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf)) {
-            throw "Repository-owned OpenSpec CLI was not installed: $OpenSpecLocal"
-        }
-        # OpenSpec is a devDependency, so production-only npm auditing would
-        # skip its entire dependency tree. Check even on a warm local install;
-        # the lockfile remains the authority and network/audit failures are fatal.
-        Invoke-Step 'OpenSpec dependency vulnerability audit' {
-            Push-Location $OpenSpecRoot
-            try {
-                npm audit --include=dev --audit-level=low
+            if (-not (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf)) {
+                throw "Repository-owned OpenSpec CLI was not installed: $OpenSpecLocal"
             }
-            finally {
-                Pop-Location
+            # OpenSpec is a devDependency, so production-only npm auditing would
+            # skip its entire dependency tree. Check even on a warm local install;
+            # the lockfile remains the authority and network/audit failures are fatal.
+            Invoke-Step 'OpenSpec dependency vulnerability audit' {
+                Push-Location $OpenSpecRoot
+                try {
+                    npm audit --include=dev --audit-level=low
+                }
+                finally {
+                    Pop-Location
+                }
             }
-        }
-        Invoke-Step 'OpenSpec validation' {
-            & $OpenSpecLocal validate --all --no-interactive
+            Invoke-Step 'OpenSpec validation' {
+                & $OpenSpecLocal validate --all --no-interactive
+            }
         }
     }
     else {
-        $openSpec = if (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf) {
-            $OpenSpecLocal
-        }
-        else {
-            $globalOpenSpec = Get-Command openspec -ErrorAction SilentlyContinue
-            if ($null -ne $globalOpenSpec) { $globalOpenSpec.Source } else { $null }
-        }
-        if ($null -ne $openSpec) {
-            Invoke-Step 'OpenSpec validation' {
-                & $openSpec validate --all --no-interactive
+        Invoke-WithOpenSpecLock {
+            $openSpec = if (Test-Path -LiteralPath $OpenSpecLocal -PathType Leaf) {
+                $OpenSpecLocal
             }
-        }
-        else {
-            Write-Host 'OpenSpec CLI not found; skipping local spec validation.' -ForegroundColor Yellow
+            else {
+                $globalOpenSpec = Get-Command openspec -ErrorAction SilentlyContinue
+                if ($null -ne $globalOpenSpec) { $globalOpenSpec.Source } else { $null }
+            }
+            if ($null -ne $openSpec) {
+                Invoke-Step 'OpenSpec validation' {
+                    & $openSpec validate --all --no-interactive
+                }
+            }
+            else {
+                Write-Host 'OpenSpec CLI not found; skipping local spec validation.' -ForegroundColor Yellow
+            }
         }
     }
 
     if ($Publish) {
         $publishRoot = Join-Path $TempRoot 'publish'
+        $publishObjRoot = (Join-Path $TempRoot 'obj-publish') + '\'
+        $publishBinRoot = (Join-Path $TempRoot 'bin-publish') + '\'
         $publishArgs = @(
             'publish', $MainProject,
             '-c', 'Release',
             '-r', 'win-x64',
             '--self-contained', 'true',
             '-o', $publishRoot,
+            "-p:BaseIntermediateOutputPath=$publishObjRoot",
+            "-p:BaseOutputPath=$publishBinRoot",
             '-p:PublishSingleFile=true',
             '-p:PublishReadyToRun=true',
             '-p:IncludeNativeLibrariesForSelfExtract=true',
             '--nologo'
         )
-        # Only pass --no-restore when audited Release restore already ran for
-        # this self-contained win-x64 configuration.
-        if ($Ci -and $Configuration -eq 'Release') {
-            $publishArgs += '--no-restore'
+        if ($Ci) {
+            $publishArgs += @(
+                '-p:NuGetAudit=true',
+                '-p:NuGetAuditMode=all',
+                '-warnaserror:NU1900;NU1901;NU1902;NU1903;NU1904'
+            )
         }
         Invoke-Step 'Publish single-file executable (Release, win-x64, self-contained)' {
             dotnet @publishArgs
         }
         $publishedExe = Join-Path $publishRoot 'TabDock.exe'
-        Invoke-Executable 'Published executable --version smoke (self-contained)' $publishedExe @('--version')
+        Invoke-Executable -Name 'Published executable --version smoke (self-contained)' -Path $publishedExe -Arguments @('--version') -ScrubValidationEnv
 
-        $desktopRuntime = Find-WindowsDesktopRuntime10 -PrimaryDotNetExe $DotNetExe
+        $desktopRuntime = Find-TabDockWindowsDesktopRuntime10 -PrimaryDotNetExe $DotNetExe
         if ($null -ne $desktopRuntime) {
             $fddPublishRoot = Join-Path $TempRoot 'publish-fdd'
             $fddObjRoot = (Join-Path $TempRoot 'obj-fdd') + '\'
@@ -552,11 +585,18 @@ try {
                 '-p:DebugSymbols=false',
                 '--nologo'
             )
+            if ($Ci) {
+                $fddPublishArgs += @(
+                    '-p:NuGetAudit=true',
+                    '-p:NuGetAuditMode=all',
+                    '-warnaserror:NU1900;NU1901;NU1902;NU1903;NU1904'
+                )
+            }
             Invoke-Step "Publish single-file executable (Release, win-x64, framework-dependent; runtime=$desktopRuntime)" {
                 dotnet @fddPublishArgs
             }
             $publishedFddExe = Join-Path $fddPublishRoot 'TabDock.exe'
-            Invoke-Executable 'Published executable --version smoke (framework-dependent)' $publishedFddExe @('--version')
+            Invoke-Executable -Name 'Published executable --version smoke (framework-dependent)' -Path $publishedFddExe -Arguments @('--version') -ScrubValidationEnv
         }
         else {
             Write-Host 'Microsoft.WindowsDesktop.App 10.* runtime not detected; skipping framework-dependent single-file publish smoke.' -ForegroundColor Yellow
@@ -568,7 +608,12 @@ try {
         Write-Host "==> Running supervised ValidationDriver: $Scenario" -ForegroundColor Cyan
         Write-Host 'WARNING: this harness sends REAL mouse/keyboard input (SendInput).' -ForegroundColor Yellow
         Write-Host 'Do not touch the mouse or keyboard during the run.' -ForegroundColor Yellow
-        & dotnet run --project $DriverProject -c $Configuration -- --yes --configuration $Configuration --rid auto $Scenario
+        $driverArgs = @('run', '--project', $DriverProject, '-c', $Configuration, '--')
+        if ($AllowLiveDesktop) {
+            $driverArgs += '--yes'
+        }
+        $driverArgs += @('--configuration', $Configuration, '--rid', 'auto', $Scenario)
+        & dotnet @driverArgs
         if ($LASTEXITCODE -ne 0) {
             throw "FAILED: ValidationDriver '$Scenario' (exit code $LASTEXITCODE)"
         }
