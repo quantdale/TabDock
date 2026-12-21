@@ -37,12 +37,23 @@
 - **Never enable `EnableCompressionInSingleFile=true`** — decompressing assemblies into private anonymous memory adds ~77 MB idle Private Working Set.
 - `scripts/install-local.ps1` defaults to a slim **framework-dependent + ReadyToRun single-file** publish (~3 MB vs ~154 MB self-contained) when `Microsoft.WindowsDesktop.App 10.*` is installed locally, with `-SelfContained` retained as an explicit switch.
 - Support `--tray` / `--minimized` quiet background startup (`StartupOptions`) and register `"<exe>" --tray` when the user enables *"Launch TabDock at Windows sign-in (minimized to tray)"* in Settings.
-- Preserve `Program.Main` pre-WPF CLI fast path (`--version`, `--doctor`, `--rescue`, `--selftest-native-abi`, `--watchdog`, `--pending-recovery`, `--recover-pending`, `--validation-storage-probe`).
+- Preserve `Program.Main` pre-WPF CLI fast path (`--version`, `--doctor`, `--rescue`, `--selftest-native-abi`, `--watchdog`, `--pending-recovery`, `--recover-pending`, `--support-bundle`, `--validation-storage-probe`).
 - Keep `DiagnosticTrace` opt-in (never allocate per-event trace records/dictionaries on every WinEvent in normal daily usage) and avoid uncompiled regex allocations in routine logging paths.
 - Live `--resource-soak` shows a benign CLR ThreadPool idle-thread retirement transient (~19.5–23.5 s uptime, `+3` handles for ~4 s); `ResourceSeriesAnalyzer` must not flag single-step dip-and-return-to-baseline as `LateGrowth`.
 - Native agent guardrails live in `.agents/rules/win32-wpf-invariants.md`, `.agents/hooks.json` (`.agents/scripts/post-edit-build.ps1`), and `tests/UnitTests/ArchitectureInvariantsTests.cs`.
 
-### 5. Local Storage Paths & A02 Isolation
+### 5. Local Storage Paths, A02 Isolation & Live-Desktop Guards
 - Runtime state (`state.json` v3), settings, templates, recovery journal (`hidden-windows.json` v3), and logs live in `%APPDATA%\TabDock\`.
 - Isolated process testing/qualification uses the fail-closed **A02 validation-storage contract** (`Services/ProductStorage.cs`, `scripts/ValidationStorage.ps1`): paired `TABDOCK_VALIDATION_STATE_ROOT` + `TABDOCK_VALIDATION_RUN_ID` validated against `tabdock-validation-run.marker.json`, with a validation-root-scoped `ProductMutationLease` (`Global\TabDock-<SID>-val-<hash>`) so isolated validation runs never collide with a live user instance and never fall back to `%APPDATA%\TabDock\`.
+- Real-input `ValidationDriver` scenarios default to `--isolated-storage` (`ScenarioStorageIsolation.cs`, propagating the verified A02 temp root to all relaunches; `--live-appdata` is an explicit opt-out). Live-desktop wrapper scripts (`scripts/validate.ps1 -Scenario`, `scripts/qa-split.ps1` non-`deterministic` tiers including `-Tier compare`, and `scripts/measure-startup.ps1`) require `-AllowLiveDesktop` in unattended/CI or redirected-stdin shells.
 - Local Release install target: `%LOCALAPPDATA%\TabDock\app` via `scripts/install-local.ps1`.
+
+## Parked / Deferred Structural Backlog
+
+Intentionally deferred to avoid unnecessary churn until triggered by concrete product work:
+
+- **Split `Views/ContainerWindow.xaml.cs`:** Further partial-file decomposition of container orchestration.
+- **Consolidate linked-compile files into a shared class library:** Replacing `<Compile Include>` sharing across `TabDock.ValidationDriver` and `TabDock.UnitTests` (currently guarded against drift by `ArchitectureInvariantsTests`).
+- **Cross-service window eligibility unification:** Consolidating duplicate window-filter predicates across picker, workspace matcher, and capture paths.
+- **Broad `WindowShepherdService` redesign:** Deeper structural refactor beyond its current three cohesive partial files.
+- **Deferred hung-window synchronous call sites & mixed z-order interleaving:** Converting remaining synchronous calls in `RestoreForMutation`, `PairVisibleGuestsInOrder`, `SetGuestBelow`, and `ReleaseVisible`, plus mixed hung/healthy pane z-order interleaving policy.

@@ -41,10 +41,10 @@ Progressively-loaded conventions and guardrails for maintainers and coding agent
 
 Do not treat `NativeMethods.cs` as the only shared file:
 
-- `tests/ValidationDriver/TabDock.ValidationDriver/TabDock.ValidationDriver.csproj` compiles **15** linked files directly (`NativeMethods.cs`, `ProductStorage.cs`, `MonitorDpiService.cs`, `WinEventRoutingPolicy.cs`, `SplitGeometry.cs`, `LayoutGeometryEngine.cs`, `tests/UnitTests/TestInfrastructure/NativeInteractionReplay.cs`, and 8 `Models/*.cs`). Many `NativeMethods.cs` symbols marked `Test-harness only` exist solely for the driver — never strip them in an "unused code" pass.
-- `tests/UnitTests/TabDock.UnitTests.csproj` compiles **18** linked files directly from `ValidationDriver`.
+- `tests/ValidationDriver/TabDock.ValidationDriver/TabDock.ValidationDriver.csproj` compiles linked production/test files directly (`NativeMethods.cs`, `ProductStorage.cs`, `MonitorDpiService.cs`, `WinEventRoutingPolicy.cs`, `SplitGeometry.cs`, `LayoutGeometryEngine.cs`, `tests/UnitTests/TestInfrastructure/NativeInteractionReplay.cs`, and core `Models/*.cs`). Many `NativeMethods.cs` symbols marked `Test-harness only` exist solely for the driver — never strip them in an "unused code" pass.
+- `tests/UnitTests/TabDock.UnitTests.csproj` compiles linked visual/resource contract files directly from `ValidationDriver`.
 
-See [CODEBASE_MAP.md](../CODEBASE_MAP.md) for both exact lists, and run `pwsh -NoProfile -File scripts\validate.ps1` (default) whenever modifying any linked file so all 5 projects compile together.
+See [CODEBASE_MAP.md](../CODEBASE_MAP.md) for both exact lists (guarded against drift by `ArchitectureInvariantsTests`), and run `pwsh -NoProfile -File scripts\validate.ps1` (default) whenever modifying any linked file so all 5 projects compile together.
 
 ---
 
@@ -69,7 +69,7 @@ Any test harness or helper that spawns child processes (`Process.Start`) must en
 4. Ownership-proven process tracking (`TestRunProvenance`) that terminates **only** run-owned processes on exit/timeout/Ctrl+C — never adopted external apps.
 5. Hard overall timeout via `CancellationTokenSource` (10-minute driver budget).
 6. Flushed diagnostic logging for every spawn/check/termination.
-7. Explicit supervision confirmation (`--yes` + `DesktopQualificationLease`) for any real-input desktop scenario.
+7. Explicit supervision confirmation (`--yes` + `DesktopQualificationLease`, defaulting to `--isolated-storage` with `--live-appdata` opt-out) for any real-input desktop scenario, plus `-AllowLiveDesktop` in wrapper scripts (`scripts/validate.ps1 -Scenario`, `scripts/qa-split.ps1` non-`deterministic` tiers, `scripts/measure-startup.ps1`) when running in CI or redirected-stdin shells.
 
 ---
 

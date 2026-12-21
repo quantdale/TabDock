@@ -12,20 +12,20 @@ Canonical verification guide for TabDock. All PowerShell scripts automatically r
 | `scripts/validate.ps1 -Fast` | No | No | **Yes** | Fast local dev loop (`TabDock.sln`, `Category!=Slow`, `--selftest-native-abi`) |
 | `scripts/validate.ps1` (default) | No | No | **Yes** | Builds all 5 projects, full xUnit suite, ABI + isolated recovery + privacy smokes |
 | `scripts/validate.ps1 -Full` | No | No | **Yes** | Default + `--resource-headless`, `ValidationStorageSafety.Tests.ps1`, `ValidationDriver --selftest all` |
-| `scripts/validate.ps1 -Ci` | No | No | **Yes** | Audited restore, full gate, `--resource-headless`, npm audit + OpenSpec validation |
+| `scripts/validate.ps1 -Ci` | No | No | **Yes** | Audited restore, full builds & tests, `--resource-headless`, `npm audit`, and OpenSpec validation (unlike `-Full`, GitHub Actions runs `ValidationStorageSafety.Tests.ps1` and `ValidationDriver --selftest all` as separate workflow steps) |
 | `scripts/validate.ps1 -Publish` | No | No | **Yes** | Release `win-x64` self-contained + framework-dependent single-file publish `--version` smokes |
 | `dotnet test tests/UnitTests/...` | No | No | **Yes** | Focused unit tests (`test.runsettings` sets `TreatNoTestsAsError=true`) |
-| `ValidationDriver --selftest all` | No | No | **Yes** | 214 deterministic contract & replay self-tests |
+| `ValidationDriver --selftest all` | No | No | **Yes** | Deterministic contract, isolation, and replay self-tests |
 | `ValidationDriver --resource-headless` | No | No | **Yes** | Bounded synthetic resource-lifecycle + visual-performance measurement gate |
 | `scripts/perf.ps1` | No | No | **Yes** | Non-gating micro-benchmarks (`artifacts/perf/`) |
 | `scripts/qa-split.ps1 -Tier deterministic` | No | No | **Yes** | Deterministic split policy/geometry/unit verification |
 | `ValidationDriver --resource-soak` | No | No (A02 isolated) | Local opt-in | Spawns real run-owned `TabDock.exe` and samples OS handles/USER/GDI/memory read-only |
-| `scripts/measure-startup.ps1` | **LIVE UI** | **Yes** (refuses non-empty state/journal) | **No** | Launches real `TabDock.exe` launcher to time cold/warm startup |
-| `ValidationDriver --yes <scenario\|shard\|all>` | **YES (`SendInput`)** | No (A02 isolated) | **NO — Supervised only** | Real mouse/keyboard desktop qualification under `DesktopQualificationLease` |
-| `scripts/qa-split.ps1 -Tier controlled\|interactive\|browser\|stress\|all` | **YES (`SendInput`)** | No (A02 isolated) | **NO — Supervised only** | Real-input split qualification tiers |
+| `scripts/measure-startup.ps1` | **LIVE UI** | **Yes** (refuses non-empty state/journal) | **No** | Launches real `TabDock.exe` launcher to time cold/warm startup (requires `-AllowLiveDesktop` in CI / non-interactive shells or interactive `YES`) |
+| `ValidationDriver --yes <scenario\|shard\|all>` / `validate.ps1 -Scenario` | **YES (`SendInput`)** | No by default (`--isolated-storage`; `--live-appdata` opt-out) | **NO — Supervised only** | Real mouse/keyboard desktop qualification under `DesktopQualificationLease` (`validate.ps1 -Scenario` requires `-AllowLiveDesktop` in CI / non-interactive shells) |
+| `scripts/qa-split.ps1 -Tier controlled\|interactive\|browser\|stress\|compare\|all` | **YES (`SendInput`)** | No by default (`--isolated-storage`) | **NO — Supervised only** | Real-input split qualification tiers (requires `-AllowLiveDesktop` in CI / non-interactive shells) |
 | `TabDock.exe --recover-pending` | Native window restore | **Yes** (leased) | **NO — Supervised only** | Interactive operator recovery for legacy tokenless v1/v2 `.pending` journals |
 
-**Standing safety rule:** Never run synthesized desktop input (`SendInput` / UIA clicks) unattended on a live desktop. Live runs require active human supervision and a valid `DesktopQualificationLease`.
+**Standing safety rule:** Never run synthesized desktop input (`SendInput` / UIA clicks) unattended on a live desktop. Live runs require active human supervision and a valid `DesktopQualificationLease`. In CI or non-interactive (redirected stdin) shells, `scripts/validate.ps1 -Scenario`, `scripts/qa-split.ps1` (any tier other than `deterministic`, including `-Tier compare`), and `scripts/measure-startup.ps1` refuse to run unless `-AllowLiveDesktop` is explicitly passed.
 
 ---
 
@@ -55,7 +55,7 @@ pwsh -NoProfile -File scripts\validate.ps1 -Configuration Release -Ci -Publish
 
 `tests/UnitTests/TabDock.UnitTests.csproj` binds `tests/UnitTests/test.runsettings` (`RunConfiguration.TreatNoTestsAsError=true`), so mistyped `--filter` expressions fail loudly instead of silently passing with 0 tests. Slow soak/torture tests carry `[Trait("Category", "Slow")]` and are excluded by `-Fast` (`--filter 'Category!=Slow'`) while still running in default, `-Full`, and `-Ci`.
 
-- **`ArchitectureInvariantsTests`** — enforces no `SetParent` / guest `WS_CHILD`, centralized P/Invoke in `NativeMethods.cs`, no `DPI_AWARENESS_CONTEXT_UNAWARE` thread switches, `po:Freeze="True"` on Dark/Light theme brushes, `EnableCompressionInSingleFile` never `true`, DWM attribute ordering in `WindowChromeTheme.cs`, linked `<Compile Include>` resolution, documentation link integrity, and zero phantom environment-variable claims.
+- **`ArchitectureInvariantsTests`** — enforces no `SetParent` / guest `WS_CHILD`, centralized P/Invoke in `NativeMethods.cs`, no `DPI_AWARENESS_CONTEXT_UNAWARE` thread switches, `po:Freeze="True"` on Dark/Light theme brushes, `EnableCompressionInSingleFile` never `true`, DWM attribute ordering in `WindowChromeTheme.cs`, `App.Lifecycle.cs` emergency-release/cleanup invariants, linked `<Compile Include>` resolution and `docs/CODEBASE_MAP.md` parity, documentation link integrity, and zero phantom environment-variable claims.
 - **`HungGuestIsolationTests`** — verifies unresponsive guests (`IsHungAppWindowImpl`) bypass synchronous `ShowWindow`/`DeferWindowPos` onto async paths (`ShowWindowAsync` / `SWP_ASYNCWINDOWPOS`) with clean hide-provenance tracking and idempotent interactive-drag transitions.
 - **`ResourceLifecycleSeamTests`** — exercises real production `PersistenceService`, `DiagnosticTrace`, and `WinEventMonitor` seams under repeated churn with zero temp-file residue.
 - **`DiagnosticCommandLineTests` & `DiagnosticCommandLineParserTests`** — verifies stdout/stderr stream routing, exit codes, and lease-refusal diagnostics for pre-WPF CLI commands.
@@ -131,10 +131,10 @@ dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.Val
 
 ### Supervised real-input runs (exclusive desktop required)
 
-Do not touch mouse or keyboard while running. No external `TabDock.exe` may already be running.
+Do not touch mouse or keyboard while running. Real-input scenarios default to `--isolated-storage` (`ScenarioStorageIsolation.cs`): the driver creates a marker-verified A02 run-owned temporary root, probes it via `--validation-storage-probe`, and propagates `TABDOCK_VALIDATION_STATE_ROOT` + `TABDOCK_VALIDATION_RUN_ID` to every `TabDock.exe` launch and relaunch so `%APPDATA%\TabDock` remains untouched. Pass `--live-appdata` only as an explicit opt-out when you deliberately want to run against `%APPDATA%\TabDock` (no external `TabDock.exe` may share that storage root).
 
 ```powershell
-# Single scenario
+# Single scenario (defaults to --isolated-storage; pass --live-appdata only to opt out)
 dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj -c Release -- --configuration Release --yes split-focus-bidirectional
 
 # One named bounded shard (core-lifecycle, capture-group, split-core, split-render, split-focus, drag-z-order, crash-recovery, keyboard-input, dpi-multi-monitor, startup, diagnostics)
@@ -143,11 +143,14 @@ dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.Val
 # All hermetic shards (each shard runs in its own guarded child with 12-spawn / 10-minute budget)
 dotnet run --project tests\ValidationDriver\TabDock.ValidationDriver\TabDock.ValidationDriver.csproj -c Release -- --configuration Release --yes all
 
-# Split qualification orchestrator (deterministic is headless; interactive/browser/stress/all are supervised)
+# Wrapper scripts require -AllowLiveDesktop in CI or non-interactive (redirected stdin) shells:
+#   scripts\validate.ps1 -Scenario <name> -AllowLiveDesktop
+#   scripts\qa-split.ps1 -Tier <controlled|interactive|browser|stress|compare|all> -AllowLiveDesktop
+# Split qualification orchestrator (deterministic is headless; controlled/interactive/browser/stress/compare/all are supervised)
 pwsh -NoProfile -File scripts\qa-split.ps1 -Tier deterministic
 ```
 
-Options of note: `--guest <pig|wt|chrome-nogpu|chrome-gpu|chrome-normal|edge-normal|firefox-normal|codex|chatgptclassic>`, `--cycles N`, `--reruns N` (first attempt remains authoritative; pass after first-attempt failure reports `FLAKE_UNCLASSIFIED`, never best-of-N PASS), `--visual-evidence <none|failure|checkpoints|flight>`, `--visual-review-packet`, `--visual-max-bytes N` (see [.agent/workflows/visual-evidence-review.md](../.agent/workflows/visual-evidence-review.md)).
+Options of note: `--isolated-storage` (default for real-input scenarios) / `--live-appdata` (explicit opt-out; cannot be combined with `--isolated-storage` or `--resource-soak`/`--resource-headless`), `--guest <pig|wt|chrome-nogpu|chrome-gpu|chrome-normal|edge-normal|firefox-normal|codex|chatgptclassic>`, `--cycles N`, `--reruns N` (first attempt remains authoritative; pass after first-attempt failure reports `FLAKE_UNCLASSIFIED`, never best-of-N PASS), `--visual-evidence <none|failure|checkpoints|flight>`, `--visual-review-packet`, `--visual-max-bytes N` (see [.agent/workflows/visual-evidence-review.md](../.agent/workflows/visual-evidence-review.md)).
 
 ### Canonical outcome contract & exit codes
 
@@ -167,7 +170,7 @@ Options of note: `--guest <pig|wt|chrome-nogpu|chrome-gpu|chrome-normal|edge-nor
 ## 6. Performance & Startup Latency (Non-Gating)
 
 - **In-process micro-benchmarks (headless):** `pwsh -NoProfile -File scripts\perf.ps1` runs `tests/Performance/TabDock.Performance.csproj` (`trace`, `logging`, `picker`, `persistence`) and writes JSON under `artifacts/perf/`.
-- **Wall-clock startup latency (live desktop):** `pwsh -NoProfile -File scripts\measure-startup.ps1 [-Published] [-Configuration Release] [-Runs 5]` launches `TabDock.exe` against `%APPDATA%\TabDock` and times process start → `TabDock startup complete.`. It refuses to run if TabDock is already running, `state.json`/`state.json.bak` has groups, or a recovery journal exists.
+- **Wall-clock startup latency (live desktop):** `pwsh -NoProfile -File scripts\measure-startup.ps1 [-Published] [-Configuration Release] [-Runs 5] [-AllowLiveDesktop]` launches `TabDock.exe` against `%APPDATA%\TabDock` and times process start → `TabDock startup complete.`. It refuses to run in CI / redirected-stdin shells without `-AllowLiveDesktop`, prompts interactively for `YES` unless `-AllowLiveDesktop` is passed, and refuses to run if TabDock is already running, `state.json`/`state.json.bak` has groups, or a recovery journal exists.
 
 ---
 

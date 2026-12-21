@@ -38,7 +38,7 @@ Supporting native primitives:
 5. **`MonitoringNeededChanged += SyncWinEventMonitor`** — gates hook installation on active captured members.
 6. **`WindowShepherdService.RescueOrphanedWindows(_log)`** — drains `hidden-windows.json` before opening containers.
 7. **`_groups.RestoreState()`** — loads `state.json` (v3).
-8. **Main window, tray & global hotkeys** — initializes `MainViewModel`, applies `StartupOptions` (`--tray`/`--minimized` quiet launch vs visible `MainWindow`), registers up to 9 customizable global hotkeys with `MOD_NOREPEAT` (`HotkeyService`).
+8. **Main window, tray & global hotkeys** — initializes `MainViewModel`, applies `StartupOptions` (`--tray`/`--minimized` quiet launch vs visible `MainWindow`), registers up to 9 customizable global hotkeys with `MOD_NOREPEAT` (`HotkeyService`; `Ctrl+Alt+Left`/`Right` is intentionally avoided due to display-driver screen-rotation hotkey collisions, using `Ctrl+Alt+PageUp`/`PageDown` for tab cycling instead).
 9. **Container restoration** — opens containers for restored groups (per-group failure logged and skipped, never fatal).
 10. **`SyncWinEventMonitor()`** — no-op until first capture; logs `TabDock startup complete.`.
 

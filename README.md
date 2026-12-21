@@ -58,7 +58,7 @@ All 9 global hotkeys register with `MOD_NOREPEAT` and can be customized or clear
 
 ## Local Data, Logs & CLI Commands
 
-All user data and logs live in `%APPDATA%\TabDock\`. Isolated validation/qualification runs never touch `%APPDATA%\TabDock\`; instead they bind a marker-verified temporary root via the paired A02 environment variables `TABDOCK_VALIDATION_STATE_ROOT` and `TABDOCK_VALIDATION_RUN_ID` (enforced fail-closed by `Services/ProductStorage.cs` and `scripts/ValidationStorage.ps1`):
+All user data and logs live in `%APPDATA%\TabDock\`. Isolated validation/qualification runs (including `ValidationDriver` real-input scenarios, which default to `--isolated-storage` with explicit `--live-appdata` opt-out) never touch `%APPDATA%\TabDock\`; instead they bind a marker-verified temporary root via the paired A02 environment variables `TABDOCK_VALIDATION_STATE_ROOT` and `TABDOCK_VALIDATION_RUN_ID` (enforced fail-closed by `Services/ProductStorage.cs` and `scripts/ValidationStorage.ps1`):
 
 - `state.json` — v3 workspace groups, accent colors, tab order, and saved layout metadata
 - `settings.json` — theme, density, reduced motion, split defaults, and custom shortcuts
@@ -73,6 +73,7 @@ TabDock.exe --tray                  # Launch quietly into the System Tray
 TabDock.exe --rescue                # Emergency rescue of any orphaned hidden windows
 TabDock.exe --version               # Print version, commit, runtime, and SHA-256
 TabDock.exe --doctor                # Print a sanitized local environment & HWND report
+TabDock.exe --support-bundle        # Export a redacted diagnostic ZIP bundle
 TabDock.exe --selftest-native-abi   # Verify the x64 44-byte WINDOWPLACEMENT Win32 contract
 TabDock.exe --pending-recovery      # Inspect any legacy .pending recovery evidence
 TabDock.exe --recover-pending       # Supervised interactive recovery for legacy .pending files
