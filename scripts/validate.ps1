@@ -381,8 +381,9 @@ try {
         dotnet build $PerfProject -c $Configuration --nologo @noRestore
     }
     Invoke-Step "Run headless unit tests ($Configuration)" {
+        # Allow headroom for the 512-seed Category=Slow orchestration sweep on hosted CI runners.
         dotnet test $UnitTestProject -c $Configuration --no-build --nologo `
-            --blame-hang-timeout 30s `
+            --blame-hang-timeout 120s `
             -- RunConfiguration.TreatNoTestsAsError=true
     }
 
