@@ -67,144 +67,144 @@ internal static class ResourceSoakRunner
         GuardedProc.ResetScenarioBudget();
         try
         {
-            profiles = ResourceLifecycleProfiles.Run(
-                options.ResourceProfile,
-                cycles,
-                options.ResourceSeed,
-                temporaryRoot);
-
-            if (options.ResourceHeadless)
+            try
             {
-                snapshots = SyntheticSnapshots(cycles);
-                visualMeasurements = VisualMeasurementRunner.RunSynthetic(
-                    QualificationResultWriter.CandidateSha(),
-                    TestRunProvenance.RunId,
-                    QualificationResultWriter.DriverIdentitySha256(),
-                    options.Configuration,
-                    Math.Max(1, Math.Min(30, cycles)),
+                profiles = ResourceLifecycleProfiles.Run(
+                    options.ResourceProfile,
+                    cycles,
                     options.ResourceSeed,
-                    Path.Combine(temporaryRoot, "visual-measurements"));
+                    temporaryRoot);
+
+                if (options.ResourceHeadless)
+                {
+                    snapshots = SyntheticSnapshots(cycles);
+                    visualMeasurements = VisualMeasurementRunner.RunSynthetic(
+                        QualificationResultWriter.CandidateSha(),
+                        TestRunProvenance.RunId,
+                        QualificationResultWriter.DriverIdentitySha256(),
+                        options.Configuration,
+                        Math.Max(1, Math.Min(30, cycles)),
+                        options.ResourceSeed,
+                        Path.Combine(temporaryRoot, "visual-measurements"));
+                }
+                else
+                {
+                    // A02 storage isolation: create a fresh run-owned product
+                    // directory with an ownership marker, then obtain matching
+                    // read-only root/candidate/run proof from the exact child
+                    // candidate BEFORE any mutating child is started. A missing,
+                    // stale or mismatched proof refuses the launch here — before
+                    // normal application startup — and never authorizes any
+                    // production-profile cleanup.
+                    validationRoot = ValidationStorageProof.CreateRunOwnedRoot(
+                        temporaryRoot, validationRunId, validationCandidate);
+                    string? proofRefusal = ValidationStorageProof.VerifyChildProof(
+                        Scenarios.TabDockExe, validationRoot, validationRunId, validationCandidate);
+                    if (proofRefusal != null)
+                        throw new InvalidOperationException(
+                            $"storage isolation preflight refused the mutating launch ({proofRefusal})");
+                    // Marker/proof/manifest identity agreement, verified before any
+                    // child starts and without launching the UI soak.
+                    if (!string.Equals(validationRunId, TestRunProvenance.RunId, StringComparison.Ordinal))
+                        throw new InvalidOperationException(
+                            "storage isolation run identity drifted from the initialized run manifest");
+                    snapshots = CaptureProcessSeries(
+                        options,
+                        cycles,
+                        temporaryRoot,
+                        validationRoot,
+                        validationRunId,
+                        out targetProcess);
+                }
+
+                series = ResourceSeriesAnalyzer.Analyze(
+                    options.ResourceHeadless ? "headless-synthetic" : "tabdock-process",
+                    snapshots,
+                    new ResourceStabilityOptions
+                    {
+                        WarmupSamples = 3,
+                        MinimumSettledSamples = 5,
+                        TailSampleCount = Math.Min(8, Math.Max(5, snapshots.Count / 3)),
+                        EnforceAbsoluteCeilings = !options.ResourceHeadless,
+                    });
+            }
+            catch (OperationCanceledException)
+            {
+                harnessFailure = "resource soak exceeded the bounded driver budget or was cancelled";
+            }
+            catch (Exception ex)
+            {
+                harnessFailure = $"resource soak harness failure: {ex.GetType().Name}";
+                GuardedProc.Log($"Resource soak error: {ex.Message}");
+            }
+            finally
+            {
+                RequestClose(targetProcess);
+                GuardedProc.CleanupTrackedProcesses();
+                targetProcess?.Dispose();
+            }
+
+            DateTimeOffset ended = DateTimeOffset.UtcNow;
+            bool profilePass = profiles.Count > 0 && profiles.All(profile => profile.Passed);
+            string outcome;
+            string? failureReason;
+            if (harnessFailure != null)
+            {
+                outcome = "BLOCKED_ENVIRONMENT";
+                failureReason = harnessFailure;
+            }
+            else if (!profilePass)
+            {
+                outcome = "FAIL_PRODUCT";
+                failureReason = profiles.FirstOrDefault(profile => !profile.Passed)?.FailureReason
+                    ?? "one or more bounded lifecycle profiles failed";
+            }
+            else if (series.Outcome == ResourceStabilityOutcome.Fail)
+            {
+                outcome = "FAIL_PRODUCT";
+                failureReason = series.FailureReason;
+            }
+            else if (series.Outcome == ResourceStabilityOutcome.Blocked)
+            {
+                outcome = "BLOCKED_ENVIRONMENT";
+                failureReason = series.FailureReason;
+            }
+            else if (visualMeasurements?.Outcome == "FAIL")
+            {
+                outcome = "FAIL_PRODUCT";
+                failureReason = visualMeasurements.Limitation ?? "visual performance budget gate failed";
+            }
+            else if (visualMeasurements?.Outcome == "BLOCKED")
+            {
+                outcome = "BLOCKED_ENVIRONMENT";
+                failureReason = visualMeasurements.Limitation ?? "visual performance measurement was blocked";
             }
             else
             {
-                // A02 storage isolation: create a fresh run-owned product
-                // directory with an ownership marker, then obtain matching
-                // read-only root/candidate/run proof from the exact child
-                // candidate BEFORE any mutating child is started. A missing,
-                // stale or mismatched proof refuses the launch here — before
-                // normal application startup — and never authorizes any
-                // production-profile cleanup.
-                validationRoot = ValidationStorageProof.CreateRunOwnedRoot(
-                    temporaryRoot, validationRunId, validationCandidate);
-                string? proofRefusal = ValidationStorageProof.VerifyChildProof(
-                    Scenarios.TabDockExe, validationRoot, validationRunId, validationCandidate);
-                if (proofRefusal != null)
-                    throw new InvalidOperationException(
-                        $"storage isolation preflight refused the mutating launch ({proofRefusal})");
-                // Marker/proof/manifest identity agreement, verified before any
-                // child starts and without launching the UI soak.
-                if (!string.Equals(validationRunId, TestRunProvenance.RunId, StringComparison.Ordinal))
-                    throw new InvalidOperationException(
-                        "storage isolation run identity drifted from the initialized run manifest");
-                snapshots = CaptureProcessSeries(
-                    options,
-                    cycles,
-                    temporaryRoot,
-                    validationRoot,
-                    validationRunId,
-                    out targetProcess);
+                outcome = "PASS";
+                failureReason = null;
             }
 
-            series = ResourceSeriesAnalyzer.Analyze(
-                options.ResourceHeadless ? "headless-synthetic" : "tabdock-process",
-                snapshots,
-                new ResourceStabilityOptions
-                {
-                    WarmupSamples = 3,
-                    MinimumSettledSamples = 5,
-                    TailSampleCount = Math.Min(8, Math.Max(5, snapshots.Count / 3)),
-                    EnforceAbsoluteCeilings = !options.ResourceHeadless,
-                });
-        }
-        catch (OperationCanceledException)
-        {
-            harnessFailure = "resource soak exceeded the bounded driver budget or was cancelled";
-        }
-        catch (Exception ex)
-        {
-            harnessFailure = $"resource soak harness failure: {ex.GetType().Name}";
-            GuardedProc.Log($"Resource soak error: {ex.Message}");
-        }
-        finally
-        {
-            RequestClose(targetProcess);
-            GuardedProc.CleanupTrackedProcesses();
-            targetProcess?.Dispose();
-        }
-
-        DateTimeOffset ended = DateTimeOffset.UtcNow;
-        bool profilePass = profiles.Count > 0 && profiles.All(profile => profile.Passed);
-        string outcome;
-        string? failureReason;
-        if (harnessFailure != null)
-        {
-            outcome = "BLOCKED_ENVIRONMENT";
-            failureReason = harnessFailure;
-        }
-        else if (!profilePass)
-        {
-            outcome = "FAIL_PRODUCT";
-            failureReason = profiles.FirstOrDefault(profile => !profile.Passed)?.FailureReason
-                ?? "one or more bounded lifecycle profiles failed";
-        }
-        else if (series.Outcome == ResourceStabilityOutcome.Fail)
-        {
-            outcome = "FAIL_PRODUCT";
-            failureReason = series.FailureReason;
-        }
-        else if (series.Outcome == ResourceStabilityOutcome.Blocked)
-        {
-            outcome = "BLOCKED_ENVIRONMENT";
-            failureReason = series.FailureReason;
-        }
-        else if (visualMeasurements?.Outcome == "FAIL")
-        {
-            outcome = "FAIL_PRODUCT";
-            failureReason = visualMeasurements.Limitation ?? "visual performance budget gate failed";
-        }
-        else if (visualMeasurements?.Outcome == "BLOCKED")
-        {
-            outcome = "BLOCKED_ENVIRONMENT";
-            failureReason = visualMeasurements.Limitation ?? "visual performance measurement was blocked";
-        }
-        else
-        {
-            outcome = "PASS";
-            failureReason = null;
-        }
-
-        ResourceStabilityOptions reportOptions = new();
-        var artifact = new ResourceStabilityRunArtifact(
-            SchemaVersion: 1,
-            ArtifactKind: "resource-stability",
-            RunId: TestRunProvenance.RunId,
-            SourceSha: QualificationResultWriter.CandidateSha(),
-            DriverSha: QualificationResultWriter.DriverIdentitySha256(),
-            SyntheticMeasurements: synthetic,
-            MeasurementTarget: target,
-            StartedUtc: started,
-            EndedUtc: ended,
-            CycleCount: cycles,
-            ProfileSelection: options.ResourceProfile,
-            MetricDefinitions: ResourceStabilityArtifactWriter.Definitions(reportOptions),
-            Profiles: profiles,
-            ProcessSeries: series,
-            Snapshots: snapshots,
-            Outcome: outcome,
-            FailureReason: failureReason,
-            VisualMeasurements: visualMeasurements);
-        try
-        {
+            ResourceStabilityOptions reportOptions = new();
+            var artifact = new ResourceStabilityRunArtifact(
+                SchemaVersion: 1,
+                ArtifactKind: "resource-stability",
+                RunId: TestRunProvenance.RunId,
+                SourceSha: QualificationResultWriter.CandidateSha(),
+                DriverSha: QualificationResultWriter.DriverIdentitySha256(),
+                SyntheticMeasurements: synthetic,
+                MeasurementTarget: target,
+                StartedUtc: started,
+                EndedUtc: ended,
+                CycleCount: cycles,
+                ProfileSelection: options.ResourceProfile,
+                MetricDefinitions: ResourceStabilityArtifactWriter.Definitions(reportOptions),
+                Profiles: profiles,
+                ProcessSeries: series,
+                Snapshots: snapshots,
+                Outcome: outcome,
+                FailureReason: failureReason,
+                VisualMeasurements: visualMeasurements);
             QualificationResultWriter.WriteResourceStability(artifact);
             ScenarioOutcome runOutcome = QualificationResultWriter.WriteRunManifest();
             PrintSummary(artifact, outputRoot);

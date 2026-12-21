@@ -111,33 +111,39 @@ public class ProductMutationLeaseTests
 
         using var ownerReady = new ManualResetEventSlim(false);
         using var ownerMayExit = new ManualResetEventSlim(false);
-        Thread abandonedOwner = new(() =>
+        Mutex? abandonedMutex = null;
+        try
         {
-            Mutex mutex = MutexAcl.Create(
-                initiallyOwned: false,
-                name,
-                out _,
-                ownerSecurity!);
-            mutex.WaitOne();
-            ownerReady.Set();
-            // Deliberately do not release or dispose: Windows abandons the
-            // mutex when this owner thread exits, and the next waiter must
-            // recover ownership through AbandonedMutexException.
-            // Keep the managed handle alive until the delegate returns. Under
-            // full-suite GC pressure, allowing the local to become dead after
-            // ownerReady.Set() can finalize the handle before thread exit and
-            // turn the intended abandoned-owner ordering into an ordinary
-            // still-owned/recreated-object race.
-            ownerMayExit.Wait();
-            GC.KeepAlive(mutex);
-        });
-        abandonedOwner.Start();
-        Assert.True(ownerReady.Wait(TimeSpan.FromSeconds(2)), "abandoned-owner setup timed out");
-        ownerMayExit.Set();
-        abandonedOwner.Join();
+            Thread abandonedOwner = new(() =>
+            {
+                abandonedMutex = MutexAcl.Create(
+                    initiallyOwned: false,
+                    name,
+                    out _,
+                    ownerSecurity!);
+                abandonedMutex.WaitOne();
+                ownerReady.Set();
+                // Deliberately do not release or dispose: Windows abandons the
+                // mutex when this owner thread exits, and the next waiter must
+                // recover ownership through AbandonedMutexException.
+                ownerMayExit.Wait();
+            });
+            abandonedOwner.Start();
+            Assert.True(ownerReady.Wait(TimeSpan.FromSeconds(2)), "abandoned-owner setup timed out");
+            ownerMayExit.Set();
+            abandonedOwner.Join();
 
-        Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? recovered, name));
-        recovered!.Dispose();
+            // Keep abandonedMutex rooted until after TryAcquire succeeds so GC
+            // finalization cannot close the handle and destroy the kernel mutex
+            // before AbandonedMutexException is exercised.
+            Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? recovered, name));
+            GC.KeepAlive(abandonedMutex);
+            recovered!.Dispose();
+        }
+        finally
+        {
+            abandonedMutex?.Dispose();
+        }
     }
 
     [Fact]
@@ -203,15 +209,60 @@ public class ProductMutationLeaseTests
     [Fact]
     public void DiagnosticCommands_DoNotRequireTheMutationLease()
     {
-        string name = @"Local\TabDock-lease-diagnostics-test-" + Guid.NewGuid().ToString("N");
-        Assert.True(ProductMutationLease.TryAcquire(out ProductMutationLease? lease, name));
+        using var fixture = new TempValidationRootsFixture();
+        ProductStorage valRoot = fixture.CreateValidationStorage("diag-root", "diag-run");
 
-        using (lease)
+        using var holderReady = new ManualResetEventSlim(false);
+        using var releaseHolder = new ManualResetEventSlim(false);
+        bool holderAcquired = false;
+        Thread holder = new(() =>
         {
-            Assert.Equal(0, DiagnosticCommandLine.Run(new DiagnosticCommandRequest
+            using (ProductStorage.OverrideForTests(valRoot))
             {
-                Kind = DiagnosticCommandKind.Version,
-            }));
+                if (ProductMutationLease.TryAcquire(out ProductMutationLease? heldLease))
+                {
+                    using (heldLease)
+                    {
+                        holderAcquired = true;
+                        holderReady.Set();
+                        releaseHolder.Wait(TimeSpan.FromSeconds(30));
+                        return;
+                    }
+                }
+            }
+            holderReady.Set();
+        });
+        holder.Start();
+        try
+        {
+            Assert.True(holderReady.Wait(TimeSpan.FromSeconds(5)), "lease holder setup timed out");
+            Assert.True(holderAcquired, "holder thread must acquire the default storage-scoped mutation lease");
+
+            using (ProductStorage.OverrideForTests(valRoot))
+            {
+                Assert.False(
+                    ProductMutationLease.TryAcquire(out ProductMutationLease? contender),
+                    "test thread must not acquire the held default storage-scoped mutation lease");
+                contender?.Dispose();
+
+                Assert.Equal(0, DiagnosticCommandLine.Run(new DiagnosticCommandRequest
+                {
+                    Kind = DiagnosticCommandKind.Version,
+                }));
+                Assert.Equal(0, DiagnosticCommandLine.Run(new DiagnosticCommandRequest
+                {
+                    Kind = DiagnosticCommandKind.Doctor,
+                }));
+                Assert.Equal(0, DiagnosticCommandLine.Run(new DiagnosticCommandRequest
+                {
+                    Kind = DiagnosticCommandKind.PendingRecovery,
+                }));
+            }
+        }
+        finally
+        {
+            releaseHolder.Set();
+            holder.Join(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -281,6 +332,72 @@ public class ProductMutationLeaseTests
             valA.EffectiveDirectory.ToUpperInvariant() + Path.DirectorySeparatorChar,
             out string altSpellingNameA));
         Assert.Equal(nameA, altSpellingNameA);
+    }
+
+    [Fact]
+    public void TryBuildStorageScopedName_NullStorageFailsClosed()
+    {
+        Assert.False(ProductMutationLease.TryBuildStorageScopedName(UserSidA, storage: null, out string scopedName));
+        Assert.Equal(string.Empty, scopedName);
+    }
+
+    [Fact]
+    public void TryBuildValidationScopedName_EquivalentPathSpellingsResolveToSameMutexName()
+    {
+        using var fixture = new TempValidationRootsFixture();
+        // Use a long folder name (>8 chars with spaces) so NTFS volumes with 8.3
+        // generation enabled expose a distinct short-name alias.
+        ProductStorage valLong = fixture.CreateValidationStorage("validation root with long name", "run-alias");
+        string canonicalPath = valLong.EffectiveDirectory;
+
+        Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, canonicalPath, out string baseline));
+
+        // Case, trailing separator, forward-slash, and '.'/'..' segment aliases.
+        string upperWithTrailingSlash = canonicalPath.ToUpperInvariant() + Path.DirectorySeparatorChar;
+        string withDotSegments = Path.Combine(canonicalPath, ".", "sub", "..") + Path.AltDirectorySeparatorChar;
+        string withForwardSlashes = canonicalPath.Replace('\\', '/');
+
+        Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, upperWithTrailingSlash, out string upperName));
+        Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, withDotSegments, out string dotName));
+        Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, withForwardSlashes, out string slashName));
+        Assert.Equal(baseline, upperName);
+        Assert.Equal(baseline, dotName);
+        Assert.Equal(baseline, slashName);
+
+        // Extended/device namespaces and relative paths fail closed.
+        Assert.False(ProductMutationLease.TryBuildValidationScopedName(UserSidA, @"\\?\" + canonicalPath, out _));
+        Assert.False(ProductMutationLease.TryBuildValidationScopedName(UserSidA, Path.Combine("relative", "validation-root"), out _));
+
+        // Non-existent child paths under an existing ancestor normalize consistently
+        // (and match 8.3 short-path ancestors when the volume generates short names).
+        string missingLeaf = Path.Combine(canonicalPath, "future-child", "nested");
+        string missingLeafAlt = Path.Combine(canonicalPath.ToUpperInvariant(), "future-child", ".", "nested") + Path.DirectorySeparatorChar;
+        Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, missingLeaf, out string missingBaseline));
+        Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, missingLeafAlt, out string missingAltName));
+        Assert.Equal(missingBaseline, missingAltName);
+
+        string? shortPath = GetShortPathOrNull(canonicalPath);
+        if (shortPath != null)
+        {
+            Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, shortPath, out string shortName));
+            Assert.Equal(baseline, shortName);
+
+            string shortMissingLeaf = Path.Combine(shortPath, "future-child", "nested");
+            Assert.True(ProductMutationLease.TryBuildValidationScopedName(UserSidA, shortMissingLeaf, out string shortMissingName));
+            Assert.Equal(missingBaseline, shortMissingName);
+        }
+    }
+
+    private static string? GetShortPathOrNull(string path)
+    {
+        var buffer = new StringBuilder(1024);
+        uint length = NativeMethods.GetShortPathName(path, buffer, (uint)buffer.Capacity);
+        if (length == 0 || length >= buffer.Capacity)
+            return null;
+        string shortPath = buffer.ToString();
+        return string.Equals(shortPath, path, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : shortPath;
     }
 
     [Fact]

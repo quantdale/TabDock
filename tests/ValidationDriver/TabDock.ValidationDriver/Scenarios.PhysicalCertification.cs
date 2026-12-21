@@ -1071,10 +1071,13 @@ internal static partial class Scenarios
             ctx.Check(false, $"{phase}: container rect was unavailable before test-owned monitor placement");
             return false;
         }
-        int x = target.Work.left + Math.Max(40, (target.Work.Width - current.Width) / 2);
-
-        int y = target.Work.top + Math.Max(40, (target.Work.Height - current.Height) / 2);
-        GuardedProc.Log($"  PHYSICAL_TOPOLOGY {phase}: test-owned SetWindowPos target=({x},{y}) size={current.Width}x{current.Height}; monitor={target.Handle.ToInt64():X}");
+        uint currentDpi = NativeMethods.GetDpiForWindow(container);
+        double dpiScale = currentDpi > 0 && target.Dpi > 0 ? (double)target.Dpi / currentDpi : 1.0;
+        int expectedWidth = (int)Math.Ceiling(current.Width * Math.Max(1.0, dpiScale));
+        int expectedHeight = (int)Math.Ceiling(current.Height * Math.Max(1.0, dpiScale));
+        int x = target.Work.left + Math.Max(0, (target.Work.Width - expectedWidth) / 2);
+        int y = target.Work.top + Math.Max(0, (target.Work.Height - expectedHeight) / 2);
+        GuardedProc.Log($"  PHYSICAL_TOPOLOGY {phase}: test-owned SetWindowPos target=({x},{y}) size={current.Width}x{current.Height} expectedPostDpi={expectedWidth}x{expectedHeight}; monitor={target.Handle.ToInt64():X}");
         if (!VerifiedWindowOps.SetWindowPos(
                 GetRememberedContainerIdentity(ctx, container),
                 NativeMethods.HWND_TOP,

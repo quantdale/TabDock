@@ -14,10 +14,12 @@ internal static partial class Scenarios
 
     /// <summary>
     /// Exercises the real global PageUp/PageDown path from a captured guest,
-    /// the owning container, a presented split, and a dormant split. It then
-    /// proves that an unrelated foreground guest remains untouched. The driver
-    /// sends only guarded real input; unit policy tests cover the stale/recycled
-    /// HWND branches that cannot be safely manufactured by a desktop run.
+    /// after a real tab-strip click (verifying the eca8670 ordinary-switch
+    /// foreground grant to the selected guest), in a presented split, and in a
+    /// dormant split. It then proves that an unrelated foreground guest remains
+    /// untouched. The driver sends only guarded real input; unit policy tests
+    /// cover container-chrome-origin resolution and the stale/recycled HWND
+    /// branches that cannot be safely manufactured by a desktop run.
     /// </summary>
     private static void GlobalTabNavigation(Ctx ctx, Options opt)
     {
@@ -48,22 +50,42 @@ internal static partial class Scenarios
         ctx.Check(Util.WaitUntil(() => IsDocked(a.Hwnd, host), 3000),
             "PageUp from captured guest selects the previous tab");
 
-        // Hand foreground to the TabDock process through a REAL strip click:
-        // Windows denies programmatic foreground theft to background
-        // processes, so the harness must activate like a user. Active becomes
-        // nextOfA; the global operation must behave identically from there.
+        // A real strip click is an ordinary tab switch performed while the
+        // container holds the OS foreground. Since eca8670 ("foreground grant
+        // on ordinary tab switches") the product deliberately hands the OS
+        // foreground to the newly selected guest so typed input reaches the
+        // visible window; the chrome therefore does NOT keep foreground. The
+        // earlier "owning container holds foreground after a real strip click"
+        // check (60d01f3) predates that requirement and contradicted it.
         ClickTabByTitle(ctx, container, nextOfA.Title);
-        ctx.Check(Util.WaitUntil(() => NativeMethods.GetForegroundWindow() == container, 3000),
-            "owning container holds foreground after a real strip click");
+        ctx.Check(Util.WaitUntil(() => IsDocked(nextOfA.Hwnd, host), 3000),
+            "real strip click selects the clicked tab");
+        ctx.Check(Util.WaitUntil(() => NativeMethods.GetForegroundWindow() == nextOfA.Hwnd, 3000),
+            "real strip click grants OS foreground to the selected guest (ordinary-switch foreground grant)");
+        // Container-chrome origin: the strip click above activated the
+        // container chrome (WA_CLICKACTIVE), and the product then handed real
+        // foreground to the selected guest — both through the ordinary-switch
+        // grant and through the 120 ms WM_ACTIVATE reassert
+        // (ContainerWindow.WndProc; spec container-activation-timers). With an
+        // active guest the chrome is therefore NOT a stable foreground holder
+        // on a real desktop: a harness activation of the chrome is overtaken by
+        // the reassert ~120 ms later (physically observed as
+        // foreground-remained-wrong-after-activation, which then invalidates
+        // the desktop lease). Resolution of a chrome-foreground hotkey is
+        // covered deterministically by
+        // GlobalTabNavigationPolicyTests.ContainerChrome_ResolvesItsOwningGroupWhenNoGuestMatches.
+        // Physically, prove the navigation continues from the foreground the
+        // chrome click produced, using the same shared operation.
         GuestInfo secondNext = stripOrder[(Array.IndexOf(stripOrder, nextOfA) + 1) % stripOrder.Length];
-        sent = Input.SendHotkeyCtrlAltPageTo(container, previous: false);
-        ctx.Check(sent, "Ctrl+Alt+PageDown sent from the owning container");
+        sent = Input.SendHotkeyCtrlAltPageTo(nextOfA.Hwnd, previous: false);
+        ctx.Check(sent, "Ctrl+Alt+PageDown sent from the guest granted foreground by the chrome click");
         ctx.Check(Util.WaitUntil(() => IsDocked(secondNext.Hwnd, host), 3000),
-            "PageDown from the owning container uses the same navigation operation");
+            "PageDown after a chrome strip click uses the same navigation operation");
 
         ClickTabByTitle(ctx, container, a.Title);
-        ctx.Check(Util.WaitUntil(() => NativeMethods.GetForegroundWindow() == container, 3000),
-            "container holds foreground before split menu interaction");
+        ctx.Check(Util.WaitUntil(() => IsDocked(a.Hwnd, host)
+                && NativeMethods.GetForegroundWindow() == a.Hwnd, 3000),
+            "strip click selects A and grants it foreground before split menu interaction");
         long splitOffset = TabDockLog.RecordLogLength();
         // Three tabs are admitted here, so "Split screen" is the >=3-tab partner
         // submenu (Scenarios.Split.cs header): choosing 'Split with B' makes A

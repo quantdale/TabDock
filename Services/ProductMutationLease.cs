@@ -256,10 +256,7 @@ internal sealed class ProductMutationLease : IDisposable
         out string name)
     {
         name = string.Empty;
-        if (storage == null)
-            return TryBuildUserScopedName(sidText, out name);
-
-        if (!storage.IsUsable)
+        if (storage == null || !storage.IsUsable)
             return false;
 
         if (!storage.IsValidationRoot)
@@ -278,11 +275,12 @@ internal sealed class ProductMutationLease : IDisposable
             return false;
         if (string.IsNullOrWhiteSpace(effectiveDirectory))
             return false;
+        if (!ProductStorage.TryVerifiedIdentity(effectiveDirectory, out string verifiedDirectory))
+            return false;
 
         try
         {
-            string canonicalDir = Path.TrimEndingDirectorySeparator(
-                Path.GetFullPath(effectiveDirectory.Trim())).ToLowerInvariant();
+            string canonicalDir = verifiedDirectory.ToLowerInvariant();
             byte[] hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(canonicalDir));
             string hash16 = Convert.ToHexString(hashBytes, 0, 8).ToLowerInvariant();
             string candidate = baseName + ValidationScopeSuffix + hash16;

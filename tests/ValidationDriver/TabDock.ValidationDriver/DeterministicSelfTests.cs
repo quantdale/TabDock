@@ -2599,6 +2599,169 @@ internal static class DeterministicSelfTests
             return result != null
                 && watch.Elapsed < TimeSpan.FromSeconds(15);
         });
+
+        yield return ("scenario-storage-isolation.fail-closed-when-unprepared", () =>
+        {
+            bool previousEnabled = ScenarioStorageIsolation.Enabled;
+            string previousConfig = Scenarios.SelectedConfiguration;
+            string previousRid = Scenarios.SelectedRid;
+            string previousCandidate = Scenarios.TabDockExe;
+            string previousPig = Scenarios.PigExe;
+            string syntheticCandidate = Path.Combine(Path.GetTempPath(), "tabdock-isolation-selftest.exe");
+            try
+            {
+                ScenarioStorageIsolation.Release();
+                Scenarios.ConfigureArtifacts("Debug", "none", syntheticCandidate, null);
+                ScenarioStorageIsolation.Enabled = true;
+
+                bool productDirThrew = false;
+                try { _ = ScenarioStorageIsolation.ProductDirectory; }
+                catch (InvalidOperationException) { productDirThrew = true; }
+
+                bool tabDockApplyThrew = false;
+                try
+                {
+                    var tdPsi = new ProcessStartInfo(syntheticCandidate) { UseShellExecute = false };
+                    ScenarioStorageIsolation.Apply(tdPsi);
+                }
+                catch (InvalidOperationException) { tabDockApplyThrew = true; }
+
+                // Non-TabDock executables must pass through untouched even when unprepared.
+                var otherPsi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe")) { UseShellExecute = false };
+                otherPsi.Environment.Remove(ValidationStorageProof.RootEnvironmentVariable);
+                ScenarioStorageIsolation.Apply(otherPsi);
+                bool otherUntouched = !otherPsi.Environment.ContainsKey(ValidationStorageProof.RootEnvironmentVariable);
+
+                return productDirThrew && tabDockApplyThrew && otherUntouched;
+            }
+            finally
+            {
+                ScenarioStorageIsolation.Release();
+                ScenarioStorageIsolation.Enabled = previousEnabled;
+                if (!string.IsNullOrEmpty(previousCandidate))
+                    Scenarios.ConfigureArtifacts(previousConfig, previousRid, previousCandidate, string.IsNullOrEmpty(previousPig) ? null : previousPig);
+            }
+        });
+
+        yield return ("scenario-storage-isolation.prepare-apply-relaunch-and-release", () =>
+        {
+            bool previousEnabled = ScenarioStorageIsolation.Enabled;
+            string previousConfig = Scenarios.SelectedConfiguration;
+            string previousRid = Scenarios.SelectedRid;
+            string previousCandidate = Scenarios.TabDockExe;
+            string previousPig = Scenarios.PigExe;
+            string fixtureDir = NewRoot("iso-lifecycle");
+            string candidateExe = File.Exists(previousCandidate)
+                ? previousCandidate
+                : Path.Combine(fixtureDir, "TabDock.exe");
+            try
+            {
+                if (!File.Exists(candidateExe))
+                    File.WriteAllText(candidateExe, string.Empty);
+
+                ScenarioStorageIsolation.Release();
+                Scenarios.ConfigureArtifacts("Debug", "none", candidateExe, null);
+                ScenarioStorageIsolation.Enabled = true;
+
+                // Exercise real read-only child probe when a built TabDock.exe
+                // was supplied; otherwise use a deterministic verified proof.
+                Func<string, string, string, string, string?>? verifier = File.Exists(previousCandidate)
+                    ? null
+                    : (_, _, _, _) => null;
+                ScenarioStorageIsolation.Prepare("selftest-isolation", verifier);
+
+                string? activeRoot = ScenarioStorageIsolation.ActiveRoot;
+                if (string.IsNullOrEmpty(activeRoot) || !Directory.Exists(activeRoot))
+                    return false;
+                string markerPath = Path.Combine(activeRoot, ProductStorage.MarkerFileName);
+                if (!File.Exists(markerPath))
+                    return false;
+                if (!string.Equals(ScenarioStorageIsolation.ProductDirectory, activeRoot, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (!TabDockLog.LogPath.StartsWith(activeRoot, StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                // Initial launch: Apply must overwrite any stale ambient root env var.
+                var initialPsi = new ProcessStartInfo(candidateExe) { UseShellExecute = false };
+                initialPsi.Environment[ValidationStorageProof.RootEnvironmentVariable] = @"C:\stale-ambient-root";
+                ScenarioStorageIsolation.Apply(initialPsi);
+
+                // Relaunch within the same scenario must bind the exact same root + runId.
+                var relaunchPsi = new ProcessStartInfo(candidateExe) { UseShellExecute = false };
+                ScenarioStorageIsolation.Apply(relaunchPsi);
+
+                bool envMatches =
+                    string.Equals(initialPsi.Environment[ValidationStorageProof.RootEnvironmentVariable], activeRoot, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(initialPsi.Environment[ValidationStorageProof.RunIdEnvironmentVariable], TestRunProvenance.RunId, StringComparison.Ordinal)
+                    && string.Equals(relaunchPsi.Environment[ValidationStorageProof.RootEnvironmentVariable], activeRoot, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(relaunchPsi.Environment[ValidationStorageProof.RunIdEnvironmentVariable], TestRunProvenance.RunId, StringComparison.Ordinal);
+
+                // UseShellExecute=true must fail closed.
+                bool shellExecThrew = false;
+                try
+                {
+                    var shellPsi = new ProcessStartInfo(candidateExe) { UseShellExecute = true };
+                    ScenarioStorageIsolation.Apply(shellPsi);
+                }
+                catch (InvalidOperationException) { shellExecThrew = true; }
+
+                ScenarioStorageIsolation.Release();
+                bool cleanedUp = ScenarioStorageIsolation.ActiveRoot == null && !Directory.Exists(activeRoot);
+
+                return envMatches && shellExecThrew && cleanedUp;
+            }
+            finally
+            {
+                ScenarioStorageIsolation.Release();
+                ScenarioStorageIsolation.Enabled = previousEnabled;
+                if (!string.IsNullOrEmpty(previousCandidate))
+                    Scenarios.ConfigureArtifacts(previousConfig, previousRid, previousCandidate, string.IsNullOrEmpty(previousPig) ? null : previousPig);
+                Retain(fixtureDir);
+            }
+        });
+
+        yield return ("scenario-storage-isolation.refused-proof-cleans-up-and-stays-unprepared", () =>
+        {
+            bool previousEnabled = ScenarioStorageIsolation.Enabled;
+            string previousConfig = Scenarios.SelectedConfiguration;
+            string previousRid = Scenarios.SelectedRid;
+            string previousCandidate = Scenarios.TabDockExe;
+            string previousPig = Scenarios.PigExe;
+            string fixtureDir = NewRoot("iso-refused");
+            string candidateExe = Path.Combine(fixtureDir, "TabDock.exe");
+            string? capturedRoot = null;
+            try
+            {
+                File.WriteAllText(candidateExe, string.Empty);
+                ScenarioStorageIsolation.Release();
+                Scenarios.ConfigureArtifacts("Debug", "none", candidateExe, null);
+                ScenarioStorageIsolation.Enabled = true;
+
+                bool threw = false;
+                try
+                {
+                    ScenarioStorageIsolation.Prepare("selftest-refused", (_, root, _, _) =>
+                    {
+                        capturedRoot = root;
+                        return ValidationStorageProof.Refusal.ProofRefused;
+                    });
+                }
+                catch (InvalidOperationException) { threw = true; }
+
+                return threw
+                    && ScenarioStorageIsolation.ActiveRoot == null
+                    && !string.IsNullOrEmpty(capturedRoot)
+                    && !Directory.Exists(capturedRoot);
+            }
+            finally
+            {
+                ScenarioStorageIsolation.Release();
+                ScenarioStorageIsolation.Enabled = previousEnabled;
+                if (!string.IsNullOrEmpty(previousCandidate))
+                    Scenarios.ConfigureArtifacts(previousConfig, previousRid, previousCandidate, string.IsNullOrEmpty(previousPig) ? null : previousPig);
+                Retain(fixtureDir);
+            }
+        });
     }
 
     private static IEnumerable<(string Id, Func<bool> Test)> ResourceTests()
@@ -2829,6 +2992,28 @@ internal static class DeterministicSelfTests
                 && ff.Arguments.Contains("file:///C:/Temp/probe.html", StringComparison.Ordinal)
                 && !chr.IsFirefox
                 && string.Equals(chr.WindowClass, "Chrome_WidgetWin_1", StringComparison.Ordinal);
+        });
+
+        yield return ("R18-dip-return-passes-while-repeated-late-leak-from-dip-fails", () =>
+        {
+            var dipReturnValues = new List<long> { 726, 723, 723 };
+            dipReturnValues.AddRange(Enumerable.Repeat(723L, 18));
+            dipReturnValues.AddRange(Enumerable.Repeat(720L, 7));
+            dipReturnValues.AddRange(Enumerable.Repeat(723L, 5));
+
+            ResourceSeriesAnalysis dipReturn = ResourceSeriesAnalyzer.Analyze(
+                "dip-return",
+                ResourceSnapshots(dipReturnValues.ToArray()),
+                new ResourceStabilityOptions { WarmupSamples = 3, MinimumSettledSamples = 5, TailSampleCount = 8 });
+
+            ResourceSeriesAnalysis repeatedLeakFromDip = ResourceSeriesAnalyzer.Analyze(
+                "dip-leak",
+                ResourceSnapshots(new long[] { 120, 120, 120, 120, 120, 100, 100, 101, 102, 103, 104, 105 }));
+
+            ResourceMetricAnalysis leakMetric = repeatedLeakFromDip.Metrics.Single(m => m.Metric == ResourceMetric.HandleCount);
+            return dipReturn.Outcome == ResourceStabilityOutcome.Pass
+                && repeatedLeakFromDip.Outcome == ResourceStabilityOutcome.Fail
+                && leakMetric.Trend == ResourceTrend.LateGrowth;
         });
     }
 
