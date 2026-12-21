@@ -311,12 +311,20 @@ function Assert-SupportBundlePrivacy {
     }
 }
 
+$savedValidationStateRoot = [Environment]::GetEnvironmentVariable('TABDOCK_VALIDATION_STATE_ROOT', 'Process')
+$savedValidationRunId = [Environment]::GetEnvironmentVariable('TABDOCK_VALIDATION_RUN_ID', 'Process')
 $script:ValidationProductRoot = $null
 $script:ValidationRunId = $null
 $script:ValidationCandidate = $null
 New-Item -ItemType Directory -Path $TempRoot -Force | Out-Null
 Push-Location $RepoRoot
 try {
+    # Scrub inherited A02 validation-storage env vars for the duration of the
+    # script so stale caller settings cannot leak into dotnet build/test,
+    # ValidationStorageSafety.Tests.ps1, or stateless CLI smokes; isolated
+    # child smokes still receive explicit paired overrides via Invoke-Executable.
+    Remove-Item Env:TABDOCK_VALIDATION_STATE_ROOT -ErrorAction SilentlyContinue
+    Remove-Item Env:TABDOCK_VALIDATION_RUN_ID -ErrorAction SilentlyContinue
     if ($Fast) {
         $appAssets = Join-Path $RepoRoot 'obj\project.assets.json'
         $testAssets = Join-Path $RepoRoot 'tests\UnitTests\obj\project.assets.json'
@@ -623,6 +631,18 @@ try {
     Write-Host 'All requested validation steps completed successfully.' -ForegroundColor Green
 }
 finally {
+    if ($null -eq $savedValidationStateRoot) {
+        Remove-Item Env:TABDOCK_VALIDATION_STATE_ROOT -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:TABDOCK_VALIDATION_STATE_ROOT = $savedValidationStateRoot
+    }
+    if ($null -eq $savedValidationRunId) {
+        Remove-Item Env:TABDOCK_VALIDATION_RUN_ID -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:TABDOCK_VALIDATION_RUN_ID = $savedValidationRunId
+    }
     Pop-Location
     # S2: cleanup runs through the single ownership-checked authority on every
     # exit path (probe failure, child error, timeout, sentinel failure, normal

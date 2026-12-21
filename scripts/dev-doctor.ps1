@@ -110,7 +110,7 @@ else {
         Write-Host "        TabDock scripts automatically resolve SDK $($resolvedDotNet.SdkVersion) from:" -ForegroundColor Yellow
         Write-Host "          DOTNET_ROOT = $($resolvedDotNet.DotNetRoot)" -ForegroundColor Yellow
         Write-Host '        To use `dotnet` directly in an interactive PowerShell session, run:' -ForegroundColor Yellow
-        Write-Host "          `$env:DOTNET_ROOT = '$($resolvedDotNet.DotNetRoot)'; `$env:PATH = `"`$env:DOTNET_ROOT;`$env:PATH`"" -ForegroundColor Gray
+        Write-Host '          . .\scripts\Resolve-DotNet.ps1; Use-TabDockDotNet' -ForegroundColor Gray
     }
 
     # --- installed SDKs -----------------------------------------------------
@@ -162,8 +162,8 @@ if ($problems.Count -eq 0) {
     Write-Host '  Build    : dotnet build TabDock.sln -c Release --nologo' -ForegroundColor Gray
     Write-Host '  Validate : .\scripts\validate.ps1 -Configuration Release -Ci -Publish' -ForegroundColor Gray
     Write-Host '  Full     : .\scripts\validate.ps1 -Configuration Release -Full' -ForegroundColor Gray
-    Write-Host '  Publish  : dotnet publish TabDock.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:IncludeNativeLibrariesForSelfExtract=true' -ForegroundColor Gray
-    Write-Host '  Output   : bin\Release\net10.0-windows\win-x64\publish\TabDock.exe' -ForegroundColor Gray
+    Write-Host '  Publish  : pwsh -NoProfile -File scripts\validate.ps1 -Publish  (isolated publish check)' -ForegroundColor Gray
+    Write-Host '  Install  : pwsh -NoProfile -File scripts\install-local.ps1      (local Release install)' -ForegroundColor Gray
     exit 0
 }
 

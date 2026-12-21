@@ -17,6 +17,7 @@ namespace TabDock.UnitTests;
 /// exclusive within a namespace yet reusable across owners and users, and fail
 /// closed on every construction/access failure.
 /// </summary>
+[Collection("ValidationStorageGlobal")]
 public class ProductMutationLeaseTests
 {
     private const string UserSidA = "S-1-5-21-111111111-222222222-333333333-1001";

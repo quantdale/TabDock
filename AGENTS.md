@@ -31,6 +31,7 @@ All scripts automatically resolve the .NET 10 SDK from `global.json` via `script
 - **Focused unit test (after build):** `dotnet test tests\UnitTests\TabDock.UnitTests.csproj --no-build --filter "FullyQualifiedName~<Class>"` (`tests/UnitTests/test.runsettings` sets `TreatNoTestsAsError=true` so mistyped filters fail loudly)
 - **Standard gate (headless):** `pwsh -NoProfile -File scripts\validate.ps1` (builds all 5 projects, full xUnit suite, ABI & privacy smokes)
 - **Full offline parity (headless):** `pwsh -NoProfile -File scripts\validate.ps1 -Full` (adds `--resource-headless`, `ValidationStorageSafety.Tests.ps1`, and `ValidationDriver --selftest all`)
+- **Isolated publish smoke (headless):** `pwsh -NoProfile -File scripts\validate.ps1 -Publish` (adds isolated Release `win-x64` self-contained and framework-dependent single-file publish smokes)
 
 ## Engineering & Safety Rules
 
